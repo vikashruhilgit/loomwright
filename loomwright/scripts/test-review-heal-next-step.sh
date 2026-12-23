@@ -87,7 +87,7 @@
 #       test, held literally in this file (not read from the inventory); the inventory cross-check (a prose
 #       row naming this test with no pin is red); one mutation control per pin family (never-merge,
 #       heal-only default, never --force, fork-aware push) on a scratch copy of the skill.
-#   U   USAGE BUDGET B (AC4, AC7, AC1) against a stub budget CLI built from `usage-budget.sh seams`: a two-round
+#   U   USAGE BUDGET B (AC4, AC7, AC1) against a stub budget command named from `usage-budget.sh seams`: a two-round
 #       drain makes exactly two `drain-round` records (--repo, --session, --files from the read's changedFiles,
 #       each round's own --started/--ended, --ok true), a round ending the run ESCALATED records --ok false;
 #       none under LOOMWRIGHT_RUN_ID, none with no budget source; exit 2 ⇒ the ERROR line, exit 7 ⇒ the failed
@@ -183,14 +183,15 @@ ok() { echo "  ok: $1"; pass=$((pass + 1)); }
 no() { echo "FAIL: $1"; fail=$((fail + 1)); }
 
 # THE BUDGET: every round close records through automate-budget.sh. Every leg but U runs with the kill switch on,
-# so no leg reaches a real budget source on the machine running this test. The setting NAMES and the stub CLI's
-# relative path come from `adapters/usage-budget.sh seams`, so this file names no vendor string.
-SEAMS="$(bash "$HERE/adapters/usage-budget.sh" seams)"
+# so no leg reaches a real budget source on the machine running this test, and the budget command setting is unset
+# (U names its own stub). The setting NAMES come from the core reader's `usage-budget.sh seams`.
+SEAMS="$(bash "$HERE/usage-budget.sh" seams)"
 seam() { printf '%s\n' "$SEAMS" | sed -n "s/^$1=//p"; }
-SW_VAR="$(seam env_switch)"; CK_VAR="$(seam env_checkout)"; WD_VAR="$(seam env_watchdog)"; BUDGET_REL="$(seam budget_rel)"
-[ -n "$SW_VAR" ] && [ -n "$CK_VAR" ] && [ -n "$WD_VAR" ] && [ -n "$BUDGET_REL" ] \
-  || { echo "FAIL: adapters/usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
+SW_VAR="$(seam env_switch)"; BC_VAR="$(seam env_cmd)"; WD_VAR="$(seam env_watchdog)"
+[ -n "$SW_VAR" ] && [ -n "$BC_VAR" ] && [ -n "$WD_VAR" ] \
+  || { echo "FAIL: usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
 export "$SW_VAR=off"
+unset "$BC_VAR"
 SID_VAR=CLAUDE_CODE_SESSION_ID   # the host's session-id setting the driver reads for --session (named once here)
 
 WORK="$(mktemp -d)" || { echo "FAIL: mktemp -d"; exit 1; }

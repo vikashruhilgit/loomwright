@@ -8,19 +8,19 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 fi
 #
 # The runner's shared setup turns the budget OFF for every part (part 17's header); this part turns it back on only
-# for its own calls, through its seams file (an empty value unsets a setting). THE STUB: every vendor string (the
-# checkout setting's NAME, the CLI's relative path, the switch and watchdog NAMES) comes from
-# `adapters/usage-budget.sh seams`, so this file names none of them. A stub checkout holds an empty CLI file at
-# budget_rel; a `node` stub first on the case's PATH answers as the CLI from P19_STATE (`fit`, `record` — one exit
-# code per line, consumed one a call, the last one kept; `hang` sleeps past the watchdog) and logs every argv as
-# `budget <argv>` to argv.log. p19_case / p19_ab / p19_argv are the harness the driver's automate-item legs reuse.
+# for its own calls, through its seams file (an empty value unsets a setting). THE STUB: every setting NAME (the
+# budget command's env_cmd, the switch's env_switch, the watchdog's env_watchdog) comes from the core reader's
+# `usage-budget.sh seams`, so this file spells none of them. The budget command is a bash stub (P19_CMD, named by
+# env_cmd in the case's seams file — no `node` stub, no stub checkout) that answers from P19_STATE (`fit`, `record`
+# — one exit code per line, consumed one a call, the last one kept; `hang` sleeps past the watchdog) and logs every
+# argv as `budget <argv>` to argv.log. p19_case / p19_ab / p19_argv are the harness the driver's automate-item legs reuse.
 # LEGS (each names its acceptance criterion; PIN turns red under the brief's Pin mutations rows):
 #   R1  (AC1, AC9, PIN recorded) exit 0 ⇒ outcome=recorded, the argv in order (--repo from origin, a repeated
 #       session sent once, --ok last), the recorded line ending ` — <tag>`, no skipped line
 #   R2  (AC1, AC5, PIN worker) usage, exit 2 and no call: --kind worker / another kind, --ok missing or not
 #       true|false, an agent-* or malformed --session, a non-numeric --files, a malformed --started
 #   R3  (AC7, AC8, PIN configured=no) configured=no or the kill switch ⇒ outcome=off, no call, no line
-#   R4  (AC7) no runnable CLI / the watchdog ⇒ the skipped line, once per run (--run-file already holding one ⇒ none)
+#   R4  (AC7) no runnable command / the watchdog ⇒ the skipped line, once per run (--run-file already holding one ⇒ none)
 #   R5  (AC7, PIN failed) exit 2 ⇒ the ERROR line, also on stderr; exit 7 ⇒ `budget record failed (7): …`; exit 0
 #   C1  (AC10) LOOMWRIGHT_RUN_ID set ⇒ decision=start and no call; configured=no or the switch ⇒ start, no line
 #   C2  (AC11) a requirement with four Touches ⇒ fit --estimate auto --kind launch-pad --size M; none ⇒ --estimate 0
@@ -57,26 +57,29 @@ fi
 #   I4  (AC7) configured=no or the kill switch ⇒ the driver's record makes no gh changedFiles read; on ⇒ one
 echo "-- UB2. usage budget B: automate-budget.sh record and check"
 
-P19_SEAMS="$(bash "$HERE/adapters/usage-budget.sh" seams)"
+P19_SEAMS="$(bash "$HERE/usage-budget.sh" seams)"
 p19_seam() { printf '%s\n' "$P19_SEAMS" | sed -n "s/^$1=//p"; }
-P19_CK_VAR="$(p19_seam env_checkout)"; P19_REL="$(p19_seam budget_rel)"
-P19_SW_VAR="$(p19_seam env_switch)"; P19_WD_VAR="$(p19_seam env_watchdog)"
+P19_CMD_VAR="$(p19_seam env_cmd)"; P19_SW_VAR="$(p19_seam env_switch)"; P19_WD_VAR="$(p19_seam env_watchdog)"
+if [ -z "$P19_CMD_VAR" ] || [ -z "$P19_SW_VAR" ] || [ -z "$P19_WD_VAR" ]; then
+  no "UB2: usage-budget.sh seams is incomplete (env_cmd / env_switch / env_watchdog) — cannot stub the budget command"
+  P19_CMD_VAR=P19_NO_SEAM; P19_SW_VAR=P19_NO_SEAM; P19_WD_VAR=P19_NO_SEAM
+fi
+unset "$P19_CMD_VAR"   # a developer's own budget command never runs here; each case names the stub below
 # the host's session-id setting automate-budget.sh reads for the RUNNING STEP rule (named once here; unset by
 # default in every case, set only by the running-step legs)
 P19_SID_VAR=CLAUDE_CODE_SESSION_ID
-P19_CK="$WORK/p19-checkout"; mkdir -p "$P19_CK/$(dirname "$P19_REL")"; : > "$P19_CK/$P19_REL"
 P19_POLICY="$HERE/automate-budget.sh"
 P19_REQ=.supervisor/requirements/p19/a.md
 P19_PR=https://github.com/acme/widgets/pull/7
-P19_NODE='#!/usr/bin/env bash
-S="${P19_STATE:?}"; shift
+P19_STUB='#!/usr/bin/env bash
+S="${P19_STATE:?}"
 printf "budget %s\n" "$*" >> "$S/argv.log"
 pop() { local f="$S/$1" v; [ -s "$f" ] || { echo "$2"; return; }; v="$(head -n 1 "$f")"
   if [ "$(grep -c . "$f")" -gt 1 ]; then tail -n +2 "$f" > "$f.t"; mv "$f.t" "$f"; fi; echo "$v"; }
 case "$1" in
   record) rc="$(pop record 0)"
     case "$rc" in 0) echo "{\"v\":1,\"ok\":true}" ;; 2) echo "budget: bad --kind" >&2 ;; 7) echo "TypeError: boom" >&2 ;;
-      hang) sleep 30; rc=0 ;;   # fixed-sleep-ok: the stub CLI hanging IS the fixture (the adapter watchdog kills it), not a wait
+      hang) sleep 30; rc=0 ;;   # fixed-sleep-ok: the stub command hanging IS the fixture (the reader watchdog kills it), not a wait
     esac
     exit "$rc" ;;
   fit) rc="$(pop fit 0)"
@@ -90,9 +93,10 @@ case "$1" in
 esac
 exit 2
 '
+P19_CMD="$WORK/p19-budget-cmd"; printf '%s' "$P19_STUB" > "$P19_CMD"; chmod +x "$P19_CMD"
 
 # p19_case — a scratch checkout with an origin remote, a requirement of four Touches files (size M), a run file,
-# the node stub and a seams file turning the budget on against the stub checkout (neither LOOMWRIGHT_RUN_ID
+# and a seams file turning the budget on against the stub command (neither LOOMWRIGHT_RUN_ID
 # nor LOOMWRIGHT_UNATTENDED: the runner re-runs itself marker-free); P19_ST is the stub's state dir, P19_SF the seams file
 p19_case() {
   new_scratch "$FIX/pick-current-set-then-picked" || return 1
@@ -100,9 +104,8 @@ p19_case() {
   printf '# a\n\n## Touches\nx/a1.sh\nx/a2.sh\nx/a3.sh\nx/a4.sh\n' > "$CASE_ROOT/$P19_REQ"
   printf '# Automate Run: p19 budget\n## Status: running\n## Queue\n- [ ] %s\n## Progress\n- 2026-12-05T00:00:00Z run created\n' "$P19_REQ" > "$CASE_RF"
   git -C "$CASE_ROOT" remote add origin https://github.com/acme/widgets.git >/dev/null 2>&1 || return 1
-  printf '%s' "$P19_NODE" > "$CASE_BIN/node"; chmod +x "$CASE_BIN/node"
   P19_SF="$CASE_DIR/seams.p19"
-  printf '%s\n' "$P19_SW_VAR=" "$P19_CK_VAR=$P19_CK" "$P19_WD_VAR=2" "P19_STATE=$P19_ST" TZ=UTC \
+  printf '%s\n' "$P19_SW_VAR=" "$P19_CMD_VAR=$P19_CMD" "$P19_WD_VAR=2" "P19_STATE=$P19_ST" TZ=UTC \
     "$P19_SID_VAR=" > "$P19_SF"
 }
 p19_ab() { in_case "$DRIVER" "$P19_SF" bash "$P19_POLICY" "$@" 2>"$CASE_DIR/p19.err"; }   # sets nothing; stdout
@@ -143,7 +146,7 @@ leg_p19_usage() {
 leg_p19_off() {
   local o
   p19_case || { LEG_MSG="scratch"; return 1; }
-  printf '%s\n' "$P19_CK_VAR=" "LOOMWRIGHT_CLAUDE_SETTINGS=$CASE_DIR/no-settings.json" >> "$P19_SF"
+  printf '%s\n' "$P19_CMD_VAR=" >> "$P19_SF"
   o="$(p19_ab record --kind automate-item --session s1 --ok true --run-file "$CASE_RF" --tag t)"
   [ "$o" = outcome=off ] && [ ! -s "$P19_ST/argv.log" ] && [ ! -s "$CASE_DIR/p19.err" ] \
     || { LEG_MSG="configured=no: '$(tr '\n' '|' <<<"$o")'"; return 1; }
@@ -152,14 +155,14 @@ leg_p19_off() {
   o="$(p19_ab record --kind automate-item --session s1 --ok true)"
   [ "$o" = outcome=off ] && [ ! -s "$P19_ST/argv.log" ] || { LEG_MSG="switch off: '$(tr '\n' '|' <<<"$o")'"; return 1; }
 }
-# R4 — skipped: no runnable CLI, the watchdog; one line per run
+# R4 — skipped: no runnable command, the watchdog; one line per run
 leg_p19_skipped() {
   local o
   p19_case || { LEG_MSG="scratch"; return 1; }
-  mkdir -p "$CASE_DIR/empty-ck"; printf '%s\n' "$P19_CK_VAR=$CASE_DIR/empty-ck" >> "$P19_SF"
+  mkdir -p "$CASE_DIR/a-dir"; printf '%s\n' "$P19_CMD_VAR=$CASE_DIR/a-dir" >> "$P19_SF"
   o="$(p19_ab record --kind drain-round --session s1 --ok true --run-file "$CASE_RF")"
-  p19_has outcome=skipped "$o" && p19_progress "budget record skipped (no_cli: the budget CLI is not a regular file)" "$o" \
-    || { LEG_MSG="no cli: '$(tr '\n' '|' <<<"$o")'"; return 1; }
+  p19_has outcome=skipped "$o" && p19_progress "budget record skipped (no budget command: $P19_CMD_VAR names a directory)" "$o" \
+    || { LEG_MSG="no command: '$(tr '\n' '|' <<<"$o")'"; return 1; }
   printf '%s\n' "${o#*progress=}" | sed 's/^/- /' >> "$CASE_RF"
   o="$(p19_ab record --kind drain-round --session s1 --ok true --run-file "$CASE_RF")"
   [ "$o" = outcome=skipped ] || { LEG_MSG="second skip in the run wrote a line: '$(tr '\n' '|' <<<"$o")'"; return 1; }
@@ -191,7 +194,7 @@ leg_p19_check_nocall() {
   o="$(p19_ab check --kind launch-pad --requirement "$P19_REQ")"
   [ "$o" = decision=start ] && [ ! -s "$P19_ST/argv.log" ] || { LEG_MSG="run id: '$(tr '\n' '|' <<<"$o")'"; return 1; }
   p19_case || { LEG_MSG="scratch"; return 1; }
-  echo 10 > "$P19_ST/fit"; printf '%s\n' "$P19_CK_VAR=" "LOOMWRIGHT_CLAUDE_SETTINGS=$CASE_DIR/no-settings.json" >> "$P19_SF"
+  echo 10 > "$P19_ST/fit"; printf '%s\n' "$P19_CMD_VAR=" >> "$P19_SF"
   o="$(p19_ab check --kind drain-round --pr "$P19_PR")"
   [ "$o" = decision=start ] && [ ! -s "$P19_ST/argv.log" ] || { LEG_MSG="configured=no: '$(tr '\n' '|' <<<"$o")'"; return 1; }
   p19_case || { LEG_MSG="scratch"; return 1; }
@@ -249,11 +252,11 @@ leg_p19_check_unknown() {
   p19_case || { LEG_MSG="scratch"; return 1; }
   echo 20 > "$P19_ST/fit"
   o="$(p19_ab check --kind launch-pad --requirement "$P19_REQ")"
-  [ "$o" = "$(printf 'decision=start\nline=budget: unknown (stale reading; source=env) — fail-open, starting 1')" ] \
+  [ "$o" = "$(printf 'decision=start\nline=budget: unknown (stale reading; source=cmd) — fail-open, starting 1')" ] \
     || { LEG_MSG="exit 20: '$(tr '\n' '|' <<<"$o")'"; return 1; }
   echo 2 > "$P19_ST/fit"
   o="$(p19_ab check --kind launch-pad --requirement "$P19_REQ")"
-  [ "$o" = "$(printf 'decision=start\nline=%s\nline=budget: unknown (exit 2: budget: --estimate must be a number; source=env) — fail-open, starting 1' "$err")" ] \
+  [ "$o" = "$(printf 'decision=start\nline=%s\nline=budget: unknown (exit 2: budget: --estimate must be a number; source=cmd) — fail-open, starting 1' "$err")" ] \
     && grep -qxF -- "$err" "$CASE_DIR/p19.err" \
     || { LEG_MSG="exit 2: '$(tr '\n' '|' <<<"$o")' err '$(cat "$CASE_DIR/p19.err")'"; return 1; }
 }
@@ -261,7 +264,7 @@ leg_p19_check_unknown() {
 LEG_MSG=""; if leg_p19_recorded; then ok "UB2-R1 (AC1, AC9): record exit 0 ⇒ outcome=recorded, the argv in order (--repo from origin, one copy per session, --ok last), the recorded line with its tag, no skipped line"; else no "UB2-R1: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_usage; then ok "UB2-R2 (AC1, AC5): --kind worker or another kind, a missing or bad --ok, an agent-* or malformed --session, a bad --files / --started ⇒ exit 2, no call"; else no "UB2-R2: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_off; then ok "UB2-R3 (AC7, AC8): configured=no or the kill switch ⇒ outcome=off, no record call, no line"; else no "UB2-R3: $LEG_MSG"; fi
-LEG_MSG=""; if leg_p19_skipped; then ok "UB2-R4 (AC7): no runnable CLI or the watchdog ⇒ the skipped line, once per run"; else no "UB2-R4: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p19_skipped; then ok "UB2-R4 (AC7): no runnable command or the watchdog ⇒ the skipped line, once per run"; else no "UB2-R4: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_error_failed; then ok "UB2-R5 (AC7): record exit 2 ⇒ the ERROR line on stdout and stderr; exit 7 ⇒ budget record failed (7); exit 0 both times"; else no "UB2-R5: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_check_nocall; then ok "UB2-C1 (AC10): LOOMWRIGHT_RUN_ID, configured=no or the switch ⇒ decision=start, no fit call, no line"; else no "UB2-C1: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p19_check_size; then ok "UB2-C2 (AC11): four Touches ⇒ fit --estimate auto --kind launch-pad --size M; no requirement ⇒ fit --estimate 0"; else no "UB2-C2: $LEG_MSG"; fi
@@ -275,14 +278,13 @@ P19_DPR=https://github.com/vikashruhilgit/loomwright/pull/555
 P19_TAG="automate-item $P19_ITEM (pass 2026-10-15T04:06:28Z)"
 P19_SESS="--session auto-2026-10-15-040641 --session lp-1 --session sup-1"   # the fixture's own RUN-report line first; never the phase=driver coord-1 / old-1
 # p19_drv_case <fixture> [changedFiles] — the golden case's scratch checkout with the budget on (P19_SF) and the
-# node stub; the pass's session lines added (one before `picked`, never sent); changedFiles given ⇒ a gh row
+# stub command; the pass's session lines added (one before `picked`, never sent); changedFiles given ⇒ a gh row
 p19_drv_case() {
   local s="2026-10-15T04:06:2" t="2026-10-15T09:5"
   new_scratch "$FIX/$1" || return 1
   P19_ST="$CASE_DIR/p19-state"; mkdir -p "$P19_ST"; : > "$P19_ST/argv.log"
-  printf '%s' "$P19_NODE" > "$CASE_BIN/node"; chmod +x "$CASE_BIN/node"
   P19_SF="$CASE_DIR/seams.p19"
-  printf '%s\n' "$P19_SW_VAR=" "$P19_CK_VAR=$P19_CK" "$P19_WD_VAR=2" "P19_STATE=$P19_ST" TZ=UTC \
+  printf '%s\n' "$P19_SW_VAR=" "$P19_CMD_VAR=$P19_CMD" "$P19_WD_VAR=2" "P19_STATE=$P19_ST" TZ=UTC \
     "$P19_SID_VAR=" > "$P19_SF"
   [ -z "${2:-}" ] || printf '0\tpr view %s --json changedFiles\t{"changedFiles":%s}\n' "$P19_DPR" "$2" >> "$CASE_GH"
   awk -v b="- ${s}0Z session_id old-1 ($P19_ITEM) phase=driver" 'index($0, " picked ") && !d { print b; d = 1 } { print }' \
@@ -320,7 +322,7 @@ leg_p19_drv_sync() {
     && p19_golden_rest sync-closeout-no-trail \
     || { p19_dmsg sync; [ -s "$CASE_DIR/p19.a" ] && LEG_MSG="$LEG_MSG diff: $(diff "$CASE_DIR/p19.x" "$CASE_DIR/p19.a" | head -n 6 | tr '\n' '|')"; return 1; }
   p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
-  printf '%s\n' "$P19_CK_VAR=" "LOOMWRIGHT_CLAUDE_SETTINGS=$CASE_DIR/no-settings.json" >> "$P19_SF"
+  printf '%s\n' "$P19_CMD_VAR=" >> "$P19_SF"
   p19_drv NEXT_STEP_FROM=sync NEXT_STEP_UNTIL=sync -- --session-id auto-2026-10-15-040641
   [ "$NC_RC" = 0 ] && [ ! -s "$P19_ST/argv.log" ] && ! grep -q ' budget ' "$CASE_RF" && ! grep -q 'budget' <<<"$NC_ERR" \
     && sed -i.bak '/ session_id [a-z0-9-]* (.*) phase=/d' "$CASE_RF" && rm -f "$CASE_RF.bak" \
@@ -419,7 +421,7 @@ p19_ghlog() {
   chmod +x "$CASE_DIR/ghlog"; : > "$CASE_DIR/gh.argv"; printf '%s\n' "LOOMWRIGHT_GH_BIN=$CASE_DIR/ghlog" >> "$P19_SF"
 }
 # p19_unit_calls <tag> — the four unit-level budget calls an inline step makes, in the case root, no run id in the env;
-# 0 when none reached the CLI or gh: check (launch-pad, drain-round) ⇒ start alone; record (launch-pad, drain-round
+# 0 when none reached the budget command or gh: check (launch-pad, drain-round) ⇒ start alone; record (launch-pad, drain-round
 # --pr) ⇒ outcome=off; launch-pad-phase.sh 7 ⇒ the marker alone, nothing on stderr
 p19_unit_calls() {
   local o
@@ -430,7 +432,7 @@ p19_unit_calls() {
   o="$(in_case "$DRIVER" "$P19_SF" bash "$HERE/launch-pad-phase.sh" 7 --files 4 saved x.md 2>"$CASE_DIR/lpp.err")"
   [ "$o" = '## Phase 7: RESULT — saved x.md' ] && [ ! -s "$CASE_DIR/lpp.err" ] || { LEG_MSG="$1: launch-pad-phase 7 '$o' err '$(cat "$CASE_DIR/lpp.err")'"; return 1; }
   [ ! -s "$P19_ST/argv.log" ] && ! grep -q changedFiles "$CASE_DIR/gh.argv" \
-    || { LEG_MSG="$1: a call reached the CLI or gh: argv '$(tr '\n' '|' < "$P19_ST/argv.log")' gh '$(tr '\n' '|' < "$CASE_DIR/gh.argv")'"; return 1; }
+    || { LEG_MSG="$1: a call reached the budget command or gh: argv '$(tr '\n' '|' < "$P19_ST/argv.log")' gh '$(tr '\n' '|' < "$CASE_DIR/gh.argv")'"; return 1; }
 }
 # I1 — the --inline-phases pass: /autonomous (its Launch Pad) and the owned drain run in the coordinator's session under
 # the pass's run lock ⇒ no fit, no launch-pad / drain-round record; the driver's own automate-item record still made.
@@ -534,7 +536,7 @@ leg_p19_drv_nogh() {
     p19_drv_case sync-closeout-no-trail 5 || { LEG_MSG="scratch"; return 1; }
     p19_ghlog
     case "$v" in
-      configured=no) printf '%s\n' "$P19_CK_VAR=" "LOOMWRIGHT_CLAUDE_SETTINGS=$CASE_DIR/no-settings.json" >> "$P19_SF" ;;
+      configured=no) printf '%s\n' "$P19_CMD_VAR=" >> "$P19_SF" ;;
       switch) printf '%s\n' "$P19_SW_VAR=off" >> "$P19_SF" ;;
     esac
     p19_drv NEXT_STEP_FROM=sync NEXT_STEP_UNTIL=sync -- --session-id auto-2026-10-15-040641

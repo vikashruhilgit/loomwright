@@ -5,7 +5,7 @@
 # gate (no GitHub call out of scope or without gh), the `scope` probe, the holder rule, session-check, the
 # lease range, the strict lease_until form (fixtures/pr-claim/lease-until-vectors.json, read and written),
 # parity with fixtures/pr-claim/pr-claim-contract-v1.json, the park and its on-park hook (every closed
-# reason, the label/marker order from one shared stub log, the watchdog), the libraries it loads, a grep
+# reason, the label/marker order from one shared stub log, the watchdog, a group TERM mid-hook), the libraries it loads, a grep
 # leg that no file under loomwright/ reads another tool's park settings, and a prompt-lint against a
 # holder command prefix.
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -824,6 +824,34 @@ for p in $pids; do wait_for_pid_gone "$p" 5 || gone=0; done
 now_s="$(date +%s)"; [ "$now_s" -ge $((t0 + 7)) ] || sleep $((t0 + 7 - now_s))
 check $([ "$gone" = 1 ] && [ ! -e "$S/hook.after" ]; echo $?) \
   "the hook and its sleeping child are gone: the marker file it would write 5 s in never appears (checked 7 s in)" "pids=$pids after=$(cat "$S/hook.after" 2>/dev/null)"
+# A group TERM to pr-claim mid-hook (CI cancel, lane teardown): the hook leads its own group, so only
+# pr-claim's EXIT-trap cleanup can end a grandchild the hook backgrounded and left (re-parented).
+GHOOK="$T/hook-detach"
+cat > "$GHOOK" <<'EOF'
+#!/usr/bin/env bash
+S="${STUB_DIR:?}"
+( sleep 40 & echo "$!" > "$S/detached.pid" )
+echo "$$" > "$S/ghook.pid"
+sleep 30
+EOF
+chmod +x "$GHOOK"
+park_state; rm -f "$S/detached.pid" "$S/ghook.pid" "$T/gpc.pid"
+( set -m
+  env "${UNSET[@]}" PATH="$BIN:$PATH" STUB_DIR="$S" STUB_CREATED_AT="$NOW_ISO" LOOMWRIGHT_CLAIM_OWNERS=vikashruhilgit \
+    LOOMWRIGHT_CLAIM_NOW="$NOW" LOOMWRIGHT_CLAIM_HOLDER="$ME" LOOMWRIGHT_CLAIM_ON_PARK="$GHOOK" LOOMWRIGHT_CLAIM_WATCHDOG_S=60 \
+    "$BASH" "$SUT" release "$URL" --parked >"$T/go" 2>"$T/ge" </dev/null &
+  echo "$!" > "$T/gpc.pid" )
+gpc="$(cat "$T/gpc.pid" 2>/dev/null)"
+WAIT_LIB_WHAT="the hook's detached grandchild pid file" wait_for_cmd 10 test -s "$S/detached.pid" >/dev/null 2>&1
+dp="$(cat "$S/detached.pid" 2>/dev/null)"; hp="$(cat "$S/ghook.pid" 2>/dev/null)"
+gpg="$(ps -o pgid= -p "$gpc" 2>/dev/null | tr -d ' ')"
+[ -n "$gpc" ] && [ "$gpg" = "$gpc" ] && kill -TERM -- "-$gpc" 2>/dev/null
+gone=0; [ -n "$dp" ] && wait_for_pid_gone "$dp" 5 >/dev/null 2>&1 && gone=1
+hgone=0; [ -n "$hp" ] && wait_for_pid_gone "$hp" 5 >/dev/null 2>&1 && hgone=1
+for p in $dp $hp $gpc; do kill -KILL "$p" 2>/dev/null; done
+check $([ "$gpg" = "$gpc" ] && [ "$gone" = 1 ] && [ "$hgone" = 1 ]; echo $?) \
+  "a group TERM to pr-claim (its own group leader) mid-hook ⇒ the hook and the grandchild it detached are both gone" \
+  "pc=$gpc pgid=$gpg hook=$hp gone=$hgone detached=$dp gone=$gone"
 check $(grep -qF 'run_watched "$WATCHDOG_S"' "$SUT" && ! grep -qE '^(run_watched|kill_tree|descendants|one_line|first_line)\(\)' "$SUT"; echo $?) \
   "the hook runs under run_watched, which pr-claim.sh sources (it defines no watchdog of its own)"
 
@@ -911,41 +939,34 @@ RC=$?; OUT="$(cat "$T/o")"
 check $([ "$RC" = 12 ] && [ "$OUT" = "unreadable reason=cannot load $LONE/run-watched-lib.sh" ]; echo $?) \
   "pr-claim.sh without its lib: take fails CLOSED (unreadable, exit 12)" "rc=$RC out=$OUT"
 
-echo "== D3: no file under loomwright/ reads another tool's park settings (allow-list: the budget adapter, docs/SPIKES) =="
-# The needles and the vendor directory name are built here, so this file never contains them.
-VD="or""ca"
+echo "== D3: no file under loomwright/ reads another tool's park settings (excluded: docs/SPIKES) =="
+# The needles are built here, so this file never contains them.
 NP="LOOMWRIGHT_""OR""CA_"
 D3_ARGS=(-e "${NP}CHECKOUT" -e "${NP}MERGE_BOT" -e "${NP}DEV_BOT" -e "${NP}PARK_HANDOFF" -e "OR""CA_CLI_COMMAND"
          -e "loomwright-claim""-guard" -e "claim-step"".js" -e "orchestration"" send")
-# The allow-list, each with its reason: the usage budget adapter reads the checkout setting and the
-# guard entry until 2026-12-04-082908-the-usage-budget-answers-from-an-owner-set-command.md removes it;
-# docs/SPIKES/ is docs history.
-D3_ALLOW="loomwright/scripts/adapters/$VD/pr-claim.sh
-loomwright/scripts/adapters/$VD/$VD-lib.sh
-loomwright/scripts/adapters/$VD/usage-budget.sh
-loomwright/scripts/adapters/$VD/test-usage-budget.sh"
+# The one exclusion: docs/SPIKES/ is docs history.
 # d3_scan <repo root>: prints `scanned=<n>` then every file under loomwright/ (what CI sees: tracked plus
-# untracked-unignored) naming a needle, outside the allow-list. Outside a git work tree it greps the disk.
+# untracked-unignored) naming a needle, outside docs/SPIKES/. Outside a git work tree it greps the disk.
 d3_scan() {
   local root="$1" n
   if git -C "$root" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     n="$(git -C "$root" ls-files -z -co --exclude-standard -- loomwright | tr -cd '\0' | wc -c | tr -d ' ')"
     echo "scanned=$n"
     (cd "$root" && git ls-files -z -co --exclude-standard -- loomwright | xargs -0 grep -lF "${D3_ARGS[@]}" -- 2>/dev/null) \
-      | grep -vxF "$D3_ALLOW" | grep -v '^loomwright/docs/SPIKES/' || true
+      | grep -v '^loomwright/docs/SPIKES/' || true
   else
     n="$(find "$root/loomwright" -type f | wc -l | tr -d ' ')"
     echo "scanned=$n"
-    (cd "$root" && grep -rlF "${D3_ARGS[@]}" loomwright 2>/dev/null) | grep -vxF "$D3_ALLOW" | grep -v '^loomwright/docs/SPIKES/' || true
+    (cd "$root" && grep -rlF "${D3_ARGS[@]}" loomwright 2>/dev/null) | grep -v '^loomwright/docs/SPIKES/' || true
   fi
 }
 RS="$(d3_scan "$REPO_ROOT")"
 n="$(printf '%s\n' "$RS" | sed -n 's/^scanned=//p')"; hits="$(printf '%s\n' "$RS" | grep -v '^scanned=' || true)"
-check $([ "${n:-0}" -gt 100 ] && [ -z "$hits" ]; echo $?) "D3: no file under loomwright/ outside the allow-list reads a park setting of another tool or runs its CLI ($n files scanned)" "$hits"
-FX="$T/d3fx"; mkdir -p "$FX/loomwright/scripts/adapters/$VD" "$FX/loomwright/docs/SPIKES"
+check $([ "${n:-0}" -gt 100 ] && [ -z "$hits" ]; echo $?) "D3: no file under loomwright/ outside docs/SPIKES reads a park setting of another tool or runs its CLI ($n files scanned)" "$hits"
+FX="$T/d3fx"; mkdir -p "$FX/loomwright/scripts" "$FX/loomwright/docs/SPIKES"
 git init -q "$FX" 2>/dev/null
 echo "clean" > "$FX/loomwright/scripts/clean.sh"
-printf 'n=%s\n' "${NP}CHECKOUT" > "$FX/loomwright/scripts/adapters/$VD/usage-budget.sh"
+printf 'n=%s\n' "${NP}CHECKOUT" > "$FX/loomwright/docs/SPIKES/budget.md"
 printf 'history: %s\n' "claim-step"".js" > "$FX/loomwright/docs/SPIKES/old.md"
 git -C "$FX" add -A >/dev/null 2>&1
 clean="$(d3_scan "$FX" | grep -v '^scanned=' || true)"
@@ -953,7 +974,7 @@ printf '# reads %s\n' "${NP}CHECKOUT" > "$FX/loomwright/scripts/pr-claim.sh"
 printf 'run %s\n' "orchestration"" send" > "$FX/loomwright/docs/other.md"
 planted="$(d3_scan "$FX" | grep -v '^scanned=' | env LC_ALL=C sort | tr '\n' ' ')"
 check $([ -z "$clean" ] && [ "$planted" = "loomwright/docs/other.md loomwright/scripts/pr-claim.sh " ]; echo $?) \
-  "D3 control: clean with only allow-listed hits; a planted hit in a core script and in a non-SPIKES doc turns it red" "clean=$clean planted=$planted"
+  "D3 control: clean with hits only under docs/SPIKES; a planted hit in a core script and in a non-SPIKES doc turns it red" "clean=$clean planted=$planted"
 
 echo "== PROBE: probe-url — the scope probe URL of a checkout's origin (the one origin rule) =="
 PU="$T/pu"; git init -q "$PU" 2>/dev/null

@@ -294,6 +294,10 @@ make_stub_bin() {
 #!/usr/bin/env bash
 # Stub gh: reads canned responses from $GH_STUB_DIR.
 #   pr view <url> --json ...<reviewDecision>...   -> cat pr-view-rd.json (or exit 1 if pr-view-rd-fail marker)
+#   pr view <url> --json state,mergedAt,mergeCommit,headRefOid,baseRefName
+#                                                  -> cat pr-view-merge.json (or exit 1 if pr-view-merge-fail marker):
+#                                                     merge-verdict --replay's merge-facts read, matched on this exact
+#                                                     field set (other helpers read `state,mergedAt` from pr-view.json)
 #   pr view <url> --json ... (any OTHER field set) -> cat pr-view.json (or exit 1 if pr-view-fail marker)
 #   pr merge --squash [--match-head-commit SHA] <url>
 #                                                  -> append a line to merge.log, exit per marker;
@@ -331,6 +335,11 @@ if [ "${1:-}" = "pr" ] && [ "${2:-}" = "view" ]; then
     *reviewDecision*)
       if [ -f "$GH_STUB_DIR/pr-view-rd-fail" ]; then exit 1; fi
       cat "$GH_STUB_DIR/pr-view-rd.json"
+      exit 0
+      ;;
+    state,mergedAt,mergeCommit,headRefOid,baseRefName)
+      if [ -f "$GH_STUB_DIR/pr-view-merge-fail" ]; then exit 1; fi
+      cat "$GH_STUB_DIR/pr-view-merge.json"
       exit 0
       ;;
     *)
@@ -424,8 +433,8 @@ bash "$HERE/fixtures/automate-loop-split/assemble.sh" "$HERE/../docs/result-sche
 # an empty operand on every bash; 20-standalone-guard's SG3 pins it.
 cd() { if [ "$#" -ge 1 ] && [ -z "$1" ]; then echo "cd: empty directory operand (a fixture path is unset)" >&2; return 1; fi; builtin cd "$@"; }
 TAH_D="$HERE/test-automate-helpers.d"
-TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 05d-gate-eval-bypass 06-gate-eval-tail 20-merge-verdict 06b-overlap-gate 06c-base-current-lock 22-required-reviews 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 22-tier 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle 23-intake-lookup"
-TAH_PREREQ="05-gate-eval:05-gate-eval-harness 05d-gate-eval-bypass:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-overlap-gate:05-gate-eval-harness 06c-base-current-lock:05-gate-eval-harness 22-required-reviews:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 20-merge-verdict:05-gate-eval-harness 20-merge-verdict:05-gate-eval 20-merge-verdict:05d-gate-eval-bypass 20-merge-verdict:06-gate-eval-tail 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
+TAH_PARTS="01-config 02-runfile 03-intake 04-resume 05-gate-eval-harness 05-gate-eval 05d-gate-eval-bypass 06-gate-eval-tail 20-merge-verdict 21-merge-verdict-replay 06b-overlap-gate 06c-base-current-lock 22-required-reviews 07-rules-gate 08-learning-emit 09-brief-repair 10-reconcile-status 11-ceiling 12-meta 13-plan-waves 14-escalation 15-lane-seams 16-queue-gates 17-right-size 22-tier 18-backlog-fixture 18-backlog 18b-backlog-stamp 19-followup 20-standalone-guard 21-closeout-settle 23-intake-lookup"
+TAH_PREREQ="05-gate-eval:05-gate-eval-harness 05d-gate-eval-bypass:05-gate-eval-harness 06-gate-eval-tail:05-gate-eval-harness 06b-overlap-gate:05-gate-eval-harness 06c-base-current-lock:05-gate-eval-harness 22-required-reviews:05-gate-eval-harness 07-rules-gate:05-gate-eval-harness 20-merge-verdict:05-gate-eval-harness 20-merge-verdict:05-gate-eval 20-merge-verdict:05d-gate-eval-bypass 20-merge-verdict:06-gate-eval-tail 21-merge-verdict-replay:05-gate-eval-harness 21-merge-verdict-replay:05-gate-eval 21-merge-verdict-replay:05d-gate-eval-bypass 21-merge-verdict-replay:06-gate-eval-tail 21-merge-verdict-replay:20-merge-verdict 18-backlog:18-backlog-fixture 18b-backlog-stamp:18-backlog-fixture"
 tah_prereq() { local e; for e in $TAH_PREREQ; do [ "${e%%:*}" = "$1" ] && echo "${e#*:}"; done; }
 # A part that does not parse would make `.` fail, skip every leg in it and leave the suite green, which
 # the one-file base could not do. So a part must also pass `-n` before anything is sourced, under the
@@ -463,7 +472,7 @@ tah_have="$(grep -E '^tah_run |\. "\$TAH_D/' "${BASH_SOURCE[0]}")"
 # leg: every part in exactly one group, a sibling
 # per group >= 2. One process ran every part in 437 s on a quiet CI runner and timed out at 900 s on a
 # loaded wave build (2026-12-11).
-TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,05d-gate-eval-bypass,06-gate-eval-tail,20-merge-verdict,06b-overlap-gate,06c-base-current-lock,22-required-reviews,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,22-tier,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle,23-intake-lookup"
+TAH_GROUPS="1=01-config,02-runfile,03-intake,04-resume,05-gate-eval-harness,05-gate-eval,05d-gate-eval-bypass,06-gate-eval-tail,20-merge-verdict,21-merge-verdict-replay,06b-overlap-gate,06c-base-current-lock,22-required-reviews,07-rules-gate 2=08-learning-emit,09-brief-repair,10-reconcile-status,11-ceiling,12-meta,13-plan-waves,14-escalation,15-lane-seams,16-queue-gates 3=17-right-size,22-tier,18-backlog-fixture,18-backlog 4=18b-backlog-stamp,19-followup,20-standalone-guard,21-closeout-settle,23-intake-lookup"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_tick: each part's wall time in the log
 case "${1:-}" in
   ''|--group|--all) pg_select "$HERE/test-automate-helpers.sh" "$TAH_PARTS" "$TAH_GROUPS" "$@" || exit 1
@@ -519,6 +528,7 @@ fi
 tah_run 05d-gate-eval-bypass && . "$TAH_D/05d-gate-eval-bypass.sh"
 tah_run 06-gate-eval-tail && . "$TAH_D/06-gate-eval-tail.sh"
 tah_run 20-merge-verdict && . "$TAH_D/20-merge-verdict.sh"
+tah_run 21-merge-verdict-replay && . "$TAH_D/21-merge-verdict-replay.sh"
 tah_run 06b-overlap-gate && . "$TAH_D/06b-overlap-gate.sh"
 tah_run 06c-base-current-lock && . "$TAH_D/06c-base-current-lock.sh"
 tah_run 22-required-reviews && . "$TAH_D/22-required-reviews.sh"
@@ -584,7 +594,17 @@ if [ -n "$TAH_ONLY" ]; then rm -rf "$SPLIT_D"; fi
 # drain-backed conditions that refusal's reason under merge-verdict (gate-eval parks at the refusal first, so it reads
 # no later condition either way); condition 2's dead second `__MISSING__` test is gone (the branch above it returns
 # on that case). No gate-eval decision, stdout line, order or park text changed.
-GE_BODY_CKSUM="1368018663 52776"
+# Re-pinned for merge-verdict-replay-mode: the _GE_REPLAY_CLASS table, _GE_REPLAY_OBSERVED and _ge_replay_class beside
+# _GE_DRAIN_IDS, a third `replay` branch of _ge_run (between the unchanged gate and verdict branches) and condition 6's
+# optional base argument (no argument: the unchanged `origin/$base_b` line). No gate-eval decision, stdout line, order or
+# park text changed (every gate part and the gate-eval-* next-step goldens pass unedited).
+# Re-pinned for merge-verdict-replay-mode review iteration 1: _ge_replay_class reads _GE_REPLAY_CLASS through a here-string
+# instead of a `printf | awk …exit` pipe (an early-exiting reader could SIGPIPE the writer under pipefail). Same output;
+# no gate-eval decision, stdout line, order or park text changed.
+# Re-pinned for merge-verdict-replay-mode review iteration 3: a whitespace-only indent fix in _gec_cond6_risk's `else`
+# line, and a comment above _GE_REPLAY_CLASS saying cond2_base's sha_fixed class compares against today's base-branch
+# resolution. No code, gate-eval decision, stdout line, order or park text changed.
+GE_BODY_CKSUM="439110483 56839"
 ge_got="$(tah_gate_code "$HERE/automate-helpers.sh" | cksum | tr -s ' \t' ' ')"
 if [ "$ge_got" = "$GE_BODY_CKSUM" ]; then ok "gate decision code unchanged: _GE_CONDITION_IDS through gate_eval() (cksum $GE_BODY_CKSUM)"
 else no "gate decision code (_GE_CONDITION_IDS through gate_eval()) changed: cksum '$ge_got', pinned '$GE_BODY_CKSUM'"; fi
