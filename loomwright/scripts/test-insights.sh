@@ -533,7 +533,7 @@ rsec2="$(sed -n '/^## Missing-drain reconciliation/,/^## /p' "$R/.supervisor/ins
 grep -qE "\| $URL/90 \|" < <(printf '%s' "$rsec2") && no "mutation control: pinned pull/90 still listed" || ok "mutation control: same marker with regime=pinned reconciles pull/90"
 rm -rf "$R"
 
-echo "== 15.Corpus health — renders with correct counts (both corpora present) =="
+echo "== 15. Corpus health — renders with correct counts (both corpora present) =="
 # Churn ledger fixture: 2 data lines (one with a hard-coded stale 2020 ts) + 2 curation records
 # BOTH targeting the same data entry (curated must count DISTINCT target_key values → 1).
 # Lessons fixture: 2 lesson lines (one fresh trailer computed at runtime so the fixture never ages,
