@@ -1,0 +1,25 @@
+{
+  "_what": "Live probe of whether a plain headless print-mode session has the ask tool, run 2026-12-23 on macOS against the installed CLI. A print-mode session was started in an empty mktemp -d directory outside any repo, with every run-marker and host-session variable of the calling lane session removed from its environment, so it had no relay hook and no permission host; its `system/init` stream-json event lists the session's tool set. `ask_tool_present` records whether the ask tool (the name the Question-gate inventory greps for) is in that list. This is the evidence behind docs/ARCHITECTURE_CONTRACTS.md §\"Question-gate inventory\" saying a gate in HP cannot ask even without the flag, and behind /automate's ask-tool-absent trigger (skills/automate-loop/intake.md §2).",
+  "_how_to_reproduce": "From an empty dir outside any repo, with every variable the caller's own plugin run and host session export removed (`env -u <each>`, stdin from /dev/null): run the headless CLI in print mode on the prompt 'Reply with the single word ok.' with `--output-format stream-json --verbose --max-turns 1` (once with `--model haiku`, once with the default model), then read the first line whose type is system and subtype init and check whether its `tools` array holds the ask tool. The CLI's `--version` gives `host`. docs/evidence/headless-named-outcomes.md (repo root) carries the exact command and the init excerpts.",
+  "runs": [
+    {
+      "host": "2.1.353",
+      "model": "claude-haiku-5-5",
+      "permissionMode": "auto",
+      "tools_count": 254,
+      "ask_tool_present": false,
+      "result": "success",
+      "reading": "the init tool list (built-in tools plus every connected MCP server's tools, the tool-search tool included) has no ask tool: a plain print-mode session cannot ask"
+    },
+    {
+      "host": "2.1.353",
+      "model": "claude-opus-5-5",
+      "permissionMode": "auto",
+      "tools_count": 26,
+      "ask_tool_present": false,
+      "result": "success",
+      "reading": "same answer on the default model (25 built-in tools and one MCP tool; the account's remote MCP servers had not connected at init): the ask tool's absence is the print-mode host's, not the model's or the MCP set's"
+    }
+  ],
+  "_not_probed": "A print-mode session started by a host that supplies a relay or permission host (the /automate phase sessions, a lane session) was not probed here; such a session can carry the ask tool, which is why the inventory keeps HR separate from HP. Older or newer CLI versions were not probed; re-run on a host upgrade and append a run."
+}
