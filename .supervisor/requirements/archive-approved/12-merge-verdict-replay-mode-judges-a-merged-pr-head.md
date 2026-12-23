@@ -1,6 +1,7 @@
 # Merge-verdict replay mode judges a merged PR head
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1283
 
 Source: `loomwright-archive/requirements/batchA/2026-10-30-070224-gate-verdict-replay-mode-judges-a-merged-pr-head.md` (plan doc `_BACKLOG-2026-10-30-070224-batch-a-replay-evals-and-narrow-worker-tokens.md`, item R1). Rebased onto story 05 (`merge-verdict`, `TRUSTED_MERGE_VERDICT`). Refreshed against main `8ec200e` / v17.35.1.
 
@@ -120,3 +121,9 @@ changelog.d/merge-verdict-replay-mode.md
 - **Classes named by default:** the source deliberately listed no classes; this item proposes them (conditions 5 and 7 are `live_state`, reasons above), pinned by the suite and open to owner review.
 - **Gate changes since the source** (v17.33–v17.35): the paid-plan 403 classifier, the empty-required-list rollup read and the empty `reviewDecision` read as `none` all sit inside `live_state` conditions here, so they show in `observed_now` and change no replay score. Story 04's ruleset and bypass reads are also `live_state`.
 - **Added:** the CI refusal, the `--ctx` / `--verify-run` usage error, the not-merged and no-fetch cases, and concrete Touches (the leg file, the harness, the help golden) in place of the source's directory entries. `RESULT_SCHEMAS.md` is no longer touched: story 05 adds the index row.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-23T02:03:57Z
+- **Brief:** .supervisor/jobs/done/2026-12-22-merge-verdict-replay-mode.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1283
