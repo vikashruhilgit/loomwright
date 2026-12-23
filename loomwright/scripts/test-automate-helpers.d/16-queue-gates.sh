@@ -77,6 +77,37 @@ qg_is "QG1g queue-confirm --runfile counts the run file's own - [ ] Queue rows (
 qg_is "QG1g' … a missing or non-run file reads as no count (ask); a --runfile with no file, or in the wrong place, is a usage error" \
   "$(qc "$H" backlog --runfile "$QG/none.md" 43)|$(printf 'x\n' > "$QG/plain.md"; qc "$H" backlog --runfile "$QG/plain.md" 43)|$(qc "$H" backlog --runfile | cut -c1-4)|$(qc "$H" --runfile "$QG_RF" backlog 43 | cut -c1-4)" \
   "rc=0 ask|rc=0 ask|rc=1|rc=1"
+
+# ---- QG1h. queue-confirm --cant-ask <flag|no_ask_tool> — the AUT-QUEUE can't-ask branch: a run that cannot ask
+# (the flag, or the ask tool absent) skips at every source and count, --limit caps it, and --lane-backlog still wins.
+# The QG1a–QG1g legs above run without --cant-ask and their E_* expectations are unedited (no-flag output unchanged).
+QC_CA="skip — cannot ask (flag), limit 5 caps the run"
+QC_CA_N="skip — cannot ask (no_ask_tool), limit 5 caps the run"
+qc_ca_src() { printf '%s|%s|%s|%s' "$(qc "$1" --cant-ask flag prompt 3 5)" "$(qc "$1" --cant-ask flag folder 3 5)" "$(qc "$1" --cant-ask flag backlog 3 5)" "$(qc "$1" --cant-ask flag nonsense 3 5)"; }
+qc_ca_cnt() {  # a plain count, n > limit, a non-integer, a --runfile count, an unreadable --runfile; the flag first, mid, last
+  qg_rf "$QG/ca-run.md" 21
+  printf '%s|%s|%s|%s|%s' "$(qc "$1" backlog 3 5 --cant-ask no_ask_tool)" "$(qc "$1" backlog --cant-ask no_ask_tool 9 5)" \
+    "$(qc "$1" --cant-ask no_ask_tool backlog abc 5)" "$(qc "$1" backlog --runfile "$QG/ca-run.md" --cant-ask no_ask_tool 43)" \
+    "$(qc "$1" folder --runfile "$QG/none.md" 5 --cant-ask no_ask_tool)"
+}
+qc_ca_lane() { printf '%s|%s|%s' "$(qc "$1" --lane-backlog --cant-ask flag)" "$(qc "$1" --cant-ask no_ask_tool --lane-backlog)" "$(qc "$1" --lane-backlog --cant-ask flag x | cut -c1-4)"; }
+qc_ca_usage() {  # a missing value, an unknown one, an empty one, a repeated flag, a value then too few positionals
+  printf '%s|%s|%s|%s|%s' "$(qc "$1" backlog 3 5 --cant-ask | cut -c1-4)" "$(qc "$1" --cant-ask yes backlog 3 5 | cut -c1-4)" \
+    "$(qc "$1" --cant-ask '' backlog 3 5 | cut -c1-4)" "$(qc "$1" --cant-ask flag --cant-ask flag backlog 3 5 | cut -c1-4)" \
+    "$(qc "$1" --cant-ask flag backlog 3 | cut -c1-4)"
+}
+E_CA_SRC="rc=0 $QC_CA|rc=0 $QC_CA|rc=0 $QC_CA|rc=0 $QC_CA"
+E_CA_CNT="rc=0 $QC_CA_N|rc=0 $QC_CA_N|rc=0 $QC_CA_N|rc=0 skip — cannot ask (no_ask_tool), limit 43 caps the run|rc=0 $QC_CA_N"
+E_CA_LANE="rc=0 $QC_LANE|rc=0 $QC_LANE|rc=1"
+E_CA_USAGE="rc=1|rc=1|rc=1|rc=1|rc=1"
+qg_is "QG1h queue-confirm --cant-ask flag ⇒ exactly 'skip — cannot ask (flag), limit 5 caps the run' for prompt / folder / backlog / an unknown source, exit 0" "$(qc_ca_src "$H")" "$E_CA_SRC"
+qg_is "QG1h' queue-confirm --cant-ask no_ask_tool, anywhere among the arguments ⇒ the skip at a plain count, n > limit, a non-integer, a --runfile count and an unreadable run file" "$(qc_ca_cnt "$H")" "$E_CA_CNT"
+qg_is "QG1h'' queue-confirm --lane-backlog with --cant-ask ⇒ the lane reason unchanged (the lane wins); a positional beside it is still a usage error" "$(qc_ca_lane "$H")" "$E_CA_LANE"
+qg_is "QG1h''' queue-confirm --cant-ask missing / unknown / empty / repeated value, or too few positionals ⇒ usage error exit 1" "$(qc_ca_usage "$H")" "$E_CA_USAGE"
+qg_mut_check "QG1h: the --cant-ask arm dropped" '      --cant-ask) [ "$cv" = 0 ]' __DELETE__ qc_ca_src "$E_CA_SRC"
+qg_mut_check "QG1h'': the cannot-ask print moved above the lane check" '  if [ "$lane" = 1 ]; then' \
+  '  if [ "$cv" = 2 ]; then echo "skip — cannot ask ($ca), limit $limit caps the run"; return 0; fi; if [ "$lane" = 1 ]; then' qc_ca_lane "$E_CA_LANE"
+qg_mut_check "QG1h''': the --cant-ask value check deleted" '    *) die "queue-confirm: --cant-ask takes flag or no_ask_tool' __DELETE__ qc_ca_usage "$E_CA_USAGE"
 # rs_run <helper> — run-started on a fresh copy of the run's shape under the run's own zone (IST), printing the line's
 # shape with its stamp judged against `date -u` read just before and after (so the leg is deterministic)
 rs_run() {
