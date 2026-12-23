@@ -26,22 +26,22 @@ else no "U3 LOOMWRIGHT_RUN_ID — argv [$(tr '\n' '|' < "$U_STATE/argv.log")]"; 
 
 u_on 0 ""; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
 if [ "$(u_argv)" = 0 ] && [ ! -s "$U_STATE/argv.log" ] && ! grep -q 'budget' <<<"$U_ERR" && u_ref_same; then
-  ok "U4 (AC7) configured=no (no checkout set, no settings file) ⇒ no CLI call at all, no budget line, the run unchanged"
+  ok "U4 (AC7) configured=no (no budget command set) ⇒ no budget call at all, no budget line, the run unchanged"
 else no "U4 configured=no — argv [$(tr '\n' '|' < "$U_STATE/argv.log")] stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
 
 u_on 2; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
 if [ "$(u_argv)" = 2 ] && [ "$(grep -c 'budget record ERROR (exit 2): budget: bad --kind' <<<"$U_ERR")" = 2 ] && u_ref_same; then
-  ok "U5 (AC7) CLI exit 2 ⇒ one ERROR line per round on stderr; instructions, result block and exit codes unchanged"
+  ok "U5 (AC7) command exit 2 ⇒ one ERROR line per round on stderr; instructions, result block and exit codes unchanged"
 else no "U5 exit 2 — stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
 u_on 7; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
 if [ "$(grep -c 'budget record failed (7): TypeError: boom' <<<"$U_ERR")" = 2 ] && u_ref_same; then
-  ok "U6 (AC7) CLI exit 7 ⇒ the failed line per round on stderr; the run unchanged"
+  ok "U6 (AC7) command exit 7 ⇒ the failed line per round on stderr; the run unchanged"
 else no "U6 exit 7 — stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
-mkdir -p "$WORK/budget-nocli"
+mkdir -p "$WORK/budget-nocli"   # a directory: set, but not an executable regular file
 u_on 0 "$WORK/budget-nocli"; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
 if [ "$(u_argv)" = 0 ] && grep -q 'budget record skipped (' <<<"$U_ERR" && u_ref_same; then
-  ok "U7 (AC7) a configured source with no runnable CLI ⇒ the skipped line, no call; the run unchanged"
-else no "U7 no CLI — stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
+  ok "U7 (AC7) a budget command that is not an executable file (a directory) ⇒ the skipped line, no call; the run unchanged"
+else no "U7 not runnable — stderr [$(grep budget <<<"$U_ERR" | tr '\n' '|')]"; fi
 u_on 0; export "$SID_VAR=agent-a1b2c3"; u_case fix-round-pushed; u_drive fix-round-pushed; u_off
 if [ "$(u_argv)" = 0 ] && grep -q 'budget record refused (exit 2)' <<<"$U_ERR" && u_ref_same; then
   ok "U8 (AC1) a subagent transcript id is refused by record: no call, the refusal on stderr, the run unchanged"

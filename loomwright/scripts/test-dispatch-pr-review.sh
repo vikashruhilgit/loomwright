@@ -82,7 +82,7 @@
 #      LOOMWRIGHT_RUN_ID by inheritance; from a clean (env -i) dispatching env the run id
 #      stays unset (never invented); mutation controls: `env -i` on the runner spawn drops
 #      the inherited run id, a flipped kind word reaches the runner.
-#  52. (usage budget B) step ①b against a stub budget CLI: fits ⇒ one `fit --estimate auto --kind drain-round
+#  52. (usage budget B) step ①b against a stub budget command: fits ⇒ one `fit --estimate auto --kind drain-round
 #      --size M` and the dispatch as before; does-not-fit ⇒ no dispatch, nothing under .supervisor/review-dispatch/
 #      (Supervisor's awk finds no match), the .supervisor/review-dispatch-deferred/<pr_hash> file and a
 #      REVIEW_HEAL_RESULT budget_deferred, and a later dispatch is not blocked; LOOMWRIGHT_RUN_ID, no budget
@@ -153,14 +153,15 @@ ok() { echo "  ok: $1"; pass=$((pass+1)); }
 no() { echo "  FAIL: $1"; fail=$((fail+1)); }
 
 # THE BUDGET: the dispatcher's step ①b runs automate-budget.sh check. Every section but 52 runs with the kill switch
-# on, so no section reaches a real budget source on the machine running this test. The setting NAMES and the stub
-# CLI's relative path come from `adapters/usage-budget.sh seams`, so this file names no vendor string.
-SEAMS="$(bash "$HERE/adapters/usage-budget.sh" seams)"
+# on, so no section reaches a real budget source on the machine running this test, and the budget command setting is
+# unset (52 names its own stub). The setting NAMES come from the core reader's `usage-budget.sh seams`.
+SEAMS="$(bash "$HERE/usage-budget.sh" seams)"
 seam() { printf '%s\n' "$SEAMS" | sed -n "s/^$1=//p"; }
-SW_VAR="$(seam env_switch)"; CK_VAR="$(seam env_checkout)"; WD_VAR="$(seam env_watchdog)"; BUDGET_REL="$(seam budget_rel)"
-[ -n "$SW_VAR" ] && [ -n "$CK_VAR" ] && [ -n "$WD_VAR" ] && [ -n "$BUDGET_REL" ] \
-  || { echo "  FAIL: adapters/usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
+SW_VAR="$(seam env_switch)"; BC_VAR="$(seam env_cmd)"; WD_VAR="$(seam env_watchdog)"
+[ -n "$SW_VAR" ] && [ -n "$BC_VAR" ] && [ -n "$WD_VAR" ] \
+  || { echo "  FAIL: usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
 export "$SW_VAR=off"
+unset "$BC_VAR"
 
 PR="https://github.com/acme/widgets/pull/42"
 PR2="https://github.com/acme/widgets/pull/99"
@@ -2142,14 +2143,14 @@ else
 fi
 
 echo "== 52. (usage budget B) step ①b: the start check before the lock — defer to review-dispatch-deferred/, never a marker; no check under LOOMWRIGHT_RUN_ID; mutation controls =="
-# A stub checkout holding an empty CLI file at the seams path, a `node` stub answering as the CLI (logs `budget <argv>`,
-# exits with the code in rc; exit 10 answers a binding and a resume time) and a `gh` stub answering the PR's
-# changedFiles (5 ⇒ size M; logs every call). Every run is a DRY_RUN dispatch in a fresh repo with the budget ON.
+# A stub budget command named by env_cmd (logs `budget <argv>`, exits with the code in rc; exit 10 answers a binding
+# and a resume time) and a `gh` stub answering the PR's changedFiles (5 ⇒ size M; logs every call). Every run is a
+# DRY_RUN dispatch in a fresh repo with the budget ON.
 B52="$(mktemp -d)"
-mkdir -p "$B52/ck/$(dirname "$BUDGET_REL")" "$B52/bin" "$B52/state"; : > "$B52/ck/$BUDGET_REL"
-cat > "$B52/bin/node" <<'NODE'
+mkdir -p "$B52/bin" "$B52/state"
+cat > "$B52/budget-cmd" <<'STUB'
 #!/usr/bin/env bash
-S="${B52_STATE:?}"; shift
+S="${B52_STATE:?}"
 printf 'budget %s\n' "$*" >> "$S/argv.log"
 rc="$(cat "$S/rc" 2>/dev/null || echo 0)"
 case "$rc" in
@@ -2158,20 +2159,20 @@ case "$rc" in
   20) echo '{"v":1,"reason":"no readings yet"}' ;;
 esac
 exit "$rc"
-NODE
+STUB
 cat > "$B52/bin/gh" <<'GH'
 #!/usr/bin/env bash
 printf 'gh %s\n' "$*" >> "${B52_STATE:?}/gh.log"
 case "$*" in "pr view "*" --json changedFiles") echo '{"changedFiles":5}' ;; *) exit 1 ;; esac
 GH
-chmod +x "$B52/bin/node" "$B52/bin/gh"
-# b52_run <cli rc> <dispatcher> [VAR=value…] — sets RUN_OUT RUN_ERR RUN_RC B52_WD B52_ARGV B52_GH
+chmod +x "$B52/budget-cmd" "$B52/bin/gh"
+# b52_run <command rc> <dispatcher> [VAR=value…] — sets RUN_OUT RUN_ERR RUN_RC B52_WD B52_ARGV B52_GH
 b52_run() {
   local rc="$1" disp="$2" envs=(); shift 2
   envs=("$@")
   : > "$B52/state/argv.log"; : > "$B52/state/gh.log"; printf '%s\n' "$rc" > "$B52/state/rc"
   B52_WD="$(fresh_repo)"
-  RUN_OUT="$( cd "$B52_WD" && env -u LOOMWRIGHT_CLAUDE_SETTINGS "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" \
+  RUN_OUT="$( cd "$B52_WD" && env -u LOOMWRIGHT_CLAUDE_SETTINGS "$SW_VAR=" "$BC_VAR=$B52/budget-cmd" "$WD_VAR=5" \
       HOME="$B52_WD/.fakehome" B52_STATE="$B52/state" PATH="$B52/bin:$PATH" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 \
       ${envs[@]+"${envs[@]}"} bash "$disp" "$PR" 2>"$B52/state/err" )"
   RUN_RC=$?
@@ -2203,7 +2204,7 @@ if [ "$RUN_RC" -eq 0 ] && [ "$B52_ARGV" = "budget fit --estimate auto --kind dra
 else no "does-not-fit — rc=$RUN_RC argv [$B52_ARGV] out [$RUN_OUT] dispatch dir [$(ls -A "$B52_WD/.supervisor/review-dispatch" 2>/dev/null)] deferral [$(cat "$DF52" 2>/dev/null)]"; fi
 # a later dispatch of the same PR is not blocked by the deferral (existing-marker-wins reads only the marker)
 : > "$B52/state/argv.log"; printf '0\n' > "$B52/state/rc"
-RUN_OUT="$( cd "$B52_WD" && env "$SW_VAR=" "$CK_VAR=$B52/ck" "$WD_VAR=5" HOME="$B52_WD/.fakehome" \
+RUN_OUT="$( cd "$B52_WD" && env "$SW_VAR=" "$BC_VAR=$B52/budget-cmd" "$WD_VAR=5" HOME="$B52_WD/.fakehome" \
     B52_STATE="$B52/state" PATH="$B52/bin:$PATH" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 bash "$DISPATCH" "$PR" 2>/dev/null )"
 if b52_dispatched; then ok "a later dispatch of the deferred PR (now fitting) is not blocked: it dispatches and writes its marker"
 else no "a later dispatch after the deferral did not dispatch (out [$RUN_OUT])"; fi
@@ -2215,7 +2216,7 @@ if [ -z "$B52_ARGV" ] && [ -z "$B52_GH" ] && b52_dispatched && [ ! -e "$(b52_def
 else no "LOOMWRIGHT_RUN_ID — argv [$B52_ARGV] gh [$B52_GH] out [$RUN_OUT]"; fi
 rm -rf "$B52_WD"
 
-b52_run 10 "$DISPATCH" "$CK_VAR="
+b52_run 10 "$DISPATCH" "$BC_VAR="
 if [ -z "$B52_ARGV" ] && [ -z "$B52_GH" ] && b52_dispatched && ! grep -q 'budget' <<<"$RUN_ERR"; then
   ok "configured=no (no budget source): no fit call, no gh pr view, no budget line, dispatches as before"
 else no "configured=no — argv [$B52_ARGV] gh [$B52_GH] err [$RUN_ERR]"; fi
@@ -2226,7 +2227,7 @@ else no "kill switch — argv [$B52_ARGV] gh [$B52_GH]"; fi
 rm -rf "$B52_WD"
 
 b52_run 20 "$DISPATCH"
-if b52_dispatched && grep -qF 'dispatch-pr-review: budget: unknown (no readings yet; source=env) — fail-open, starting 1' <<<"$RUN_ERR"; then
+if b52_dispatched && grep -qF 'dispatch-pr-review: budget: unknown (no readings yet; source=cmd) — fail-open, starting 1' <<<"$RUN_ERR"; then
   ok "unknown (exit 20): the fail-open unknown line logged, the dispatch proceeds"
 else no "unknown — out [$RUN_OUT] err [$RUN_ERR]"; fi
 rm -rf "$B52_WD"

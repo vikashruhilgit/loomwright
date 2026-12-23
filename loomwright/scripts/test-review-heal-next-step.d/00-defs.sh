@@ -96,29 +96,31 @@ leg_c() { # <driver> — 0 when the fix worker and fallback spawns carry model s
   else no "C: --cheap fallback ⇒ $(printf '%s' "$cheap" | jq -c '{what, model}' 2>/dev/null)"; r=1; fi
   return "$r"
 }
-U_CK="$WORK/budget-ck"; U_STATE="$WORK/budget-state"
-mkdir -p "$U_CK/$(dirname "$BUDGET_REL")" "$U_STATE"; : > "$U_CK/$BUDGET_REL"
-U_NODE='#!/usr/bin/env bash
-S="${U_STATE:?}"; shift
+U_CMD="$WORK/budget-cmd"; U_STATE="$WORK/budget-state"
+mkdir -p "$U_STATE"
+U_STUB='#!/usr/bin/env bash
+S="${U_STATE:?}"
 printf "budget %s\n" "$*" >> "$S/argv.log"
 rc="$(cat "$S/rc" 2>/dev/null || echo 0)"
 case "$rc" in 0) echo "{\"v\":1,\"ok\":true}" ;; 2) echo "budget: bad --kind" >&2 ;; 7) echo "TypeError: boom" >&2 ;; esac
 exit "$rc"
 '
+printf '%s' "$U_STUB" > "$U_CMD"; chmod +x "$U_CMD"
 U_ISO='[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z'
-# A stub checkout holding an empty CLI file at the seams path and a `node` stub in the case's bin answering as the
-# CLI: it logs `budget <argv>` to $U_STATE/argv.log and exits with the code in $U_STATE/rc.
-# u_on <cli rc> [<checkout>] — the budget ON against the stub for the next drv calls (u_off restores the switch)
+# A stub budget command ($U_CMD, named by env_cmd): it logs `budget <argv>` to $U_STATE/argv.log and exits with the
+# code in $U_STATE/rc.
+# u_on <command rc> [<command path>] — the budget ON against the stub command (default) for the next drv calls; ""
+# ⇒ no command (configured=no), a directory ⇒ not executable (unknown); u_off restores the switch
 u_on() {
   : > "$U_STATE/argv.log"; printf '%s\n' "$1" > "$U_STATE/rc"
-  export "$SW_VAR=" "$CK_VAR=${2-$U_CK}" "$WD_VAR=5" U_STATE "$SID_VAR=sess-1"
+  export "$SW_VAR=" "$BC_VAR=${2-$U_CMD}" "$WD_VAR=5" U_STATE "$SID_VAR=sess-1"
   unset LOOMWRIGHT_CLAUDE_SETTINGS; U_RUN_ID=""
 }
-u_off() { export "$SW_VAR=off"; unset "$CK_VAR" "$WD_VAR" "$SID_VAR"; U_RUN_ID=""; }
-# u_case <case> — setup_case plus the node stub and the read's changedFiles (5); U_ERR collects every call's stderr
+u_off() { export "$SW_VAR=off"; unset "$BC_VAR" "$WD_VAR" "$SID_VAR"; U_RUN_ID=""; }
+# u_case <case> — setup_case plus the read's changedFiles (5); U_ERR collects every call's stderr
 u_case() {
   local row out json
-  setup_case "$FIX/$1"; printf '%s' "$U_NODE" > "$C_BIN/node"; chmod +x "$C_BIN/node"
+  setup_case "$FIX/$1"
   out="$(awk -F'\t' '$3 == "pr view * --json statusCheckRollup*" { print $4 }' "$C/gh.table")"
   case "$out" in @*) json="$(jq -c '. + {changedFiles: 5}' "$FIX/$1/${out#@}")" ;; *) json="$(printf '%s' "$out" | jq -c '. + {changedFiles: 5}')" ;; esac
   gh_row 'pr view * --json statusCheckRollup*' 0 "$json"

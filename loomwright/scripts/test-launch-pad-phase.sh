@@ -30,7 +30,7 @@ fi
 #       relative scripts/ path.
 #   H.  the unknown-id refusal's hint names every id `--list` prints.
 #   B.  usage budget B, phase 7's `launch-pad` record (AC3, AC7, AC18) against a
-#       stub budget CLI: the argv (--session, --files, --ok true only for
+#       stub budget command: the argv (--session, --files, --ok true only for
 #       saved), no call under LOOMWRIGHT_RUN_ID / budget_deferred /
 #       configured=no / the kill switch / the run lock held by a live /automate
 #       run of this session (an --inline-phases Launch Pad; another session, no
@@ -51,14 +51,15 @@ TMP="$(mktemp -d "${TMPDIR:-/tmp}/test-lpp.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 
 # THE BUDGET: phase 7 records through automate-budget.sh. Every leg but B runs with the kill switch on, so no
-# leg reaches a real budget source on the machine running this test. The setting NAMES and the stub CLI's
-# relative path come from `adapters/usage-budget.sh seams`, so this file names no vendor string.
-SEAMS="$(bash "$HERE/adapters/usage-budget.sh" seams)"
+# leg reaches a real budget source on the machine running this test, and the budget command setting is unset
+# (leg B names its own stub). The setting NAMES come from the core reader's `usage-budget.sh seams`.
+SEAMS="$(bash "$HERE/usage-budget.sh" seams)"
 seam() { printf '%s\n' "$SEAMS" | sed -n "s/^$1=//p"; }
-SW_VAR="$(seam env_switch)"; CK_VAR="$(seam env_checkout)"; WD_VAR="$(seam env_watchdog)"; REL="$(seam budget_rel)"
-[ -n "$SW_VAR" ] && [ -n "$CK_VAR" ] && [ -n "$WD_VAR" ] && [ -n "$REL" ] \
-  || { echo "  FAIL: adapters/usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
+SW_VAR="$(seam env_switch)"; BC_VAR="$(seam env_cmd)"; WD_VAR="$(seam env_watchdog)"
+[ -n "$SW_VAR" ] && [ -n "$BC_VAR" ] && [ -n "$WD_VAR" ] \
+  || { echo "  FAIL: usage-budget.sh seams is incomplete — cannot keep the budget off"; exit 1; }
 export "$SW_VAR=off"
+unset "$BC_VAR"
 # the host's session-id setting launch-pad-phase.sh reads for --session (named once here)
 SID_VAR=CLAUDE_CODE_SESSION_ID
 # agents/launch-pad.md is an index: Phases 2.5-6 live in skills/supervisor-readiness/launch-pad/*.md.
@@ -165,31 +166,30 @@ for id in $ids; do
 done
 
 echo "B. phase 7 budget record (usage budget B)"
-# A scratch project with an origin remote (--repo), a stub checkout holding an empty CLI file at the seams path,
-# and a `node` stub first on PATH answering as the CLI: it logs `budget <argv>` and exits with the code in rc.
+# A scratch project with an origin remote (--repo) and a stub budget command (named by env_cmd): it logs
+# `budget <argv>` and exits with the code in rc.
 BD="$TMP/budget"
-mkdir -p "$BD/ck/$(dirname "$REL")" "$BD/bin" "$BD/proj" "$BD/state" "$BD/home"
-: > "$BD/ck/$REL"
-cat > "$BD/bin/node" <<'NODE'
+mkdir -p "$BD/bin" "$BD/proj" "$BD/state" "$BD/home"
+cat > "$BD/bin/budget-cmd" <<'STUB'
 #!/usr/bin/env bash
-S="${LPP_STATE:?}"; shift
+S="${LPP_STATE:?}"
 printf 'budget %s\n' "$*" >> "$S/argv.log"
 rc="$(cat "$S/rc" 2>/dev/null || echo 0)"
 case "$rc" in 0) echo '{"v":1,"ok":true}' ;; 2) echo 'budget: bad --kind' >&2 ;; 7) echo 'TypeError: boom' >&2 ;; esac
 exit "$rc"
-NODE
-chmod +x "$BD/bin/node"
+STUB
+chmod +x "$BD/bin/budget-cmd"
 git -C "$BD/proj" init -q 2>/dev/null && git -C "$BD/proj" remote add origin https://github.com/acme/widgets.git 2>/dev/null \
   || no "B setup: cannot make the scratch project"
-# brun <cli rc> [VAR=value…] -- <script args…> — the script in the scratch project with the budget ON against the
+# brun <command rc> [VAR=value…] -- <script args…> — the script in the scratch project with the budget ON against the
 # stub (LOOMWRIGHT_RUN_ID and the session-id setting unset unless given); sets BOUT, BERR, BRC and BARGV
 brun() {
   local rc="$1" envs=(); shift
   while [ "$#" -gt 0 ] && [ "$1" != -- ]; do envs+=("$1"); shift; done
   shift
   : > "$BD/state/argv.log"; printf '%s\n' "$rc" > "$BD/state/rc"
-  BOUT="$(cd "$BD/proj" && env -u "$SID_VAR" "$SW_VAR=" "$CK_VAR=$BD/ck" "$WD_VAR=5" \
-    HOME="$BD/home" LPP_STATE="$BD/state" PATH="$BD/bin:$PATH" ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>"$BD/err")"
+  BOUT="$(cd "$BD/proj" && env -u "$SID_VAR" "$SW_VAR=" "$BC_VAR=$BD/bin/budget-cmd" "$WD_VAR=5" \
+    HOME="$BD/home" LPP_STATE="$BD/state" ${envs[@]+"${envs[@]}"} bash "$SCRIPT" "$@" 2>"$BD/err")"
   BRC=$?
   BERR="$(cat "$BD/err")"; BARGV="$(cat "$BD/state/argv.log")"
 }
@@ -227,17 +227,17 @@ brun 0 "$SID_VAR=sess-1" -- 7 saved .supervisor/jobs/pending/x-budget_deferred.m
 bwant "B6b (AC3) a saved path merely containing budget_deferred still records" \
   '## Phase 7: RESULT — saved .supervisor/jobs/pending/x-budget_deferred.md' \
   'budget record --kind launch-pad --repo acme/widgets --session sess-1 --ok true'
-brun 0 "$CK_VAR=" "$SID_VAR=sess-1" -- 7 saved
-bwant "B7 (AC7) configured=no (no checkout set, no settings file) ⇒ no record call, no line" \
+brun 0 "$BC_VAR=" "$SID_VAR=sess-1" -- 7 saved
+bwant "B7 (AC7) configured=no (no budget command set) ⇒ no record call, no line" \
   '## Phase 7: RESULT — saved' '' ''
 brun 0 "$SW_VAR=off" "$SID_VAR=sess-1" -- 7 saved
 bwant "B8 (AC7) the kill switch ⇒ no record call, no line" '## Phase 7: RESULT — saved' '' ''
 brun 2 "$SID_VAR=sess-1" -- 7 saved
-bwant "B9 (AC7) CLI exit 2 ⇒ the ERROR line once on stderr; marker and exit 0 unchanged" '## Phase 7: RESULT — saved' \
+bwant "B9 (AC7) command exit 2 ⇒ the ERROR line once on stderr; marker and exit 0 unchanged" '## Phase 7: RESULT — saved' \
   'budget record --kind launch-pad --repo acme/widgets --session sess-1 --ok true' \
   'budget record ERROR (exit 2): budget: bad --kind'
 brun 7 "$SID_VAR=sess-1" -- 7 saved
-bwant "B10 (AC7) CLI exit 7 ⇒ the failed line on stderr; marker and exit 0 unchanged" '## Phase 7: RESULT — saved' \
+bwant "B10 (AC7) command exit 7 ⇒ the failed line on stderr; marker and exit 0 unchanged" '## Phase 7: RESULT — saved' \
   'budget record --kind launch-pad --repo acme/widgets --session sess-1 --ok true' \
   'budget record failed (7): TypeError: boom'
 brun 0 "$SID_VAR=agent-a1b2c3" -- 7 saved

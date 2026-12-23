@@ -4,9 +4,9 @@
 # coordinator's wave launch (skills/automate-loop/lanes.md, the planned items in Queue order). It sizes
 # each item, asks for its estimate, finds the largest Queue-order prefix that fits, applies the fail-open
 # one-unit rule, writes nothing it was not asked to, and runs `budget plan` on a deferral. It reaches the
-# budget CLI ONLY through the vendor-neutral shim scripts/adapters/usage-budget.sh (that shim's
-# implementation header is the authority for the CLI, its normalized answer line and the settings it
-# reads; docs/ARCHITECTURE_CONTRACTS.md names the env contract). Running steps — phase launches, the
+# budget command ONLY through the core reader scripts/usage-budget.sh (named SHIM below; its header is the
+# authority for the command, its normalized answer line and the settings it reads;
+# docs/ARCHITECTURE_CONTRACTS.md specifies the command's protocol). Running steps — phase launches, the
 # fix-now re-drain, heal rounds, anything inside a lane — never call `fit` (the start boundary was their
 # check). Usage budget B adds `record` (one line per finished top-level unit: the /automate driver's
 # automate-item, a standalone Launch Pad, a standalone drain round) and `check` (the one start check of a
@@ -131,7 +131,7 @@ set -f   # no globbing: the adapter's fields are word-split below
 export LC_ALL=C
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SHIM="$HERE/adapters/usage-budget.sh"
+SHIM="$HERE/usage-budget.sh"
 H="$HERE/automate-helpers.sh"
 
 ab_usage() {
