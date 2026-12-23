@@ -32,7 +32,7 @@
 # nothing when there is none (a planner failure still prints its `unknown —` line). fleet-closeout's `refill —`
 # line and guard-lane-wait-armed.sh's REFILL DUE block read it (run automate-2026-12-17-202218, 2026-12-19).
 # Read-only without --write. --write appends ONE `## Progress` line `<ts> fill: running K of N lanes[ — slot 1:
-# …; slot 2: …][ — <K> more wait: <short item> — <reason>; …]` (the tail: every other waiting item, _lanes_fill_tail)
+# …; slot 2: …][ — <W> more wait: <short item> — <reason>; …]` (the tail: every other waiting item, _lanes_fill_tail)
 # through progress-append when that line differs from the last one
 # recorded (a re-run with nothing new writes nothing: `lane-fill: unchanged`), and rewrites the sidecar
 # <primary>/.supervisor/automate/<run_id>.fill.json (docs/result-schemas/lane-status-json.md, `fill`).
@@ -291,7 +291,7 @@ _lanes_fill_items() {
   return 0
 }
 
-# _lanes_fill_tail — the recorded line's tail: ` — <K> more wait: <short> — <reason>; …[; and <m> more (lane-fill
+# _lanes_fill_tail — the recorded line's tail: ` — <W> more wait: <short> — <reason>; …[; and <m> more (lane-fill
 # --json lists every item)]`, or nothing. Its rows are the --json items[] rows ($LF_TMP/items, _lanes_fill_items), never
 # re-derived: every queued item that holds no lane and no slot row of this fill, in Queue order, at most
 # LF_TAIL_CAP named, the rest counted. <short> is the item's file name without `.md`; the reason is the
