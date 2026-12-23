@@ -113,7 +113,9 @@
 #      clean, a refusal writing $DIED_MARKER — each turns its leg red. A head absent at the read but present by
 #      `git worktree add` (a concurrent fetch, modelled by a git wrapper failing only `cat-file -e`) ⇒ skipped:
 #      exit 0, NO marker, no lock, no worktree, no claude; mutation control: that else branch's `exit 0` deleted
-#      launches the runner unjudged.
+#      launches the runner unjudged. 55i: a present head with a clean answer whose `git worktree add` alone
+#      fails (a PATH git wrapper) ⇒ the step-④ skip line, exit 0, no claude, no marker, no lock, no RUN_LOG;
+#      mutation control: that branch's `exit 0` deleted falls through to the RUN_LOG header — 55i goes red.
 #  56. ISOLATION_FLAGS: the DRY_RUN_DISPATCH line and the real launch both carry `--setting-sources user
 #      --strict-mcp-config` and no `--mcp-config`. Mutation controls: either flag removed from (or
 #      `--mcp-config {}` appended to) the shared constant, or the constant dropped from either site.
@@ -807,10 +809,11 @@ fi
 WT="$(expected_wt_path "$FX_REPO")"; wait_for_no_worktree "$FX_REPO" "$WT" || true
 rm -rf "$(dirname "$FX_REPO")"
 
-echo "== 16. (G3/AC4a) failed 'git worktree add' => NO marker, lock released, exit 0 =="
+echo "== 16. (G3/AC4a) head SHA absent locally => skipped at step ③b, NO marker, lock released, exit 0 =="
 fresh_git_repo >/dev/null
 # Sabotage: stub gh returns a head SHA that does NOT exist in the repo, so step ③b
-# finds no local head and skips before `git worktree add` (the same observable outcome).
+# finds no local head and skips before `git worktree add`. (The `git worktree add`
+# failure branch itself is reached by case 55i, with a present head and a clean answer.)
 cat > "$FX_BIN/gh" <<'GHEOF'
 #!/usr/bin/env bash
 if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
@@ -828,9 +831,9 @@ NO_MARKER=0; [ ! -e "$FX_REPO/.supervisor/review-dispatch/$H" ] && NO_MARKER=1
 LOCK_GONE=0; [ ! -d "$FX_REPO/.supervisor/review-dispatch/$H.lock" ] && LOCK_GONE=1
 NO_CLAUDE=0; [ ! -s "$FX_CLAUDE_LOG" ] && NO_CLAUDE=1
 if [ "$RC16" -eq 0 ] && [ "$NO_MARKER" -eq 1 ] && [ "$LOCK_GONE" -eq 1 ] && [ "$NO_CLAUDE" -eq 1 ]; then
-  ok "G3 worktree-add-fail: exit 0, NO marker, lock released, no launch (truthful marker state)"
+  ok "G3 absent-head skip: exit 0, NO marker, lock released, no launch (truthful marker state)"
 else
-  no "G3 worktree-add-fail wrong (rc=$RC16 no_marker=$NO_MARKER lock_gone=$LOCK_GONE no_claude=$NO_CLAUDE)"
+  no "G3 absent-head skip wrong (rc=$RC16 no_marker=$NO_MARKER lock_gone=$LOCK_GONE no_claude=$NO_CLAUDE)"
 fi
 rm -rf "$(dirname "$FX_REPO")"
 
@@ -2652,6 +2655,46 @@ if M55="$(g55_mutant absent '  exit 0   # (3b) head absent: no answer, nothing l
   else no "55 MUTATION CONTROL (absent head): 55h stayed green or the mutant did not launch ($F55)"; fi
   rm -rf "$(dirname "$FX_REPO")" "$R55" "$M55"
 else no "55 MUTATION CONTROL (absent head): mutant not built"; fi
+
+# 55i — a present head with a clean trusted-root answer whose `git worktree add` alone fails (a git wrapper first on
+# PATH failing only `worktree add`): the step-④ fail-safe skip, the one path that reaches that branch since ③b now
+# stops an absent head first. g55_wtfail <root> — one real dispatch; sets F55 (failed facts) and E55 (stderr).
+g55_wtfail() {
+  local r="$1" wt h lock mk rg
+  rg="$(command -v git)"
+  printf '#!/usr/bin/env bash\n[ "$1" = worktree ] && [ "$2" = add ] && exit 128\nexec %q "$@"\n' "$rg" > "$FX_BIN/git"; chmod +x "$FX_BIN/git"
+  wt="$(expected_wt_path "$FX_REPO")"; h="$(pr_hash)"; lock="$FX_REPO/.supervisor/review-dispatch/$h.lock"
+  mk="$FX_REPO/.supervisor/review-dispatch/$h"; F55=""
+  E55="$( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$FX_REPO/.fakehome" LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$r/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"; RC55=$?
+  if grep -qF 'dispatched review-pr-runner' <<<"$E55"; then
+    F55="$F55 launched"
+    wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$wt" 15 >/dev/null 2>&1 || true
+    wait_for_teardown "$FX_REPO" "$wt" "$lock" || true
+  fi
+  rm -f "$FX_BIN/git"
+  [ "$RC55" -eq 0 ] || F55="$F55 rc=$RC55"
+  ! grep -qF 'cwd=' "$FX_CLAUDE_LOG" 2>/dev/null || F55="$F55 claude-ran"
+  [ ! -d "$wt" ] && worktree_gone "$FX_REPO" "$wt" || F55="$F55 worktree"
+  [ ! -e "$lock" ] || F55="$F55 lock"
+  [ ! -e "$mk" ] || F55="$F55 marker($(tr '\t' ' ' < "$mk" 2>/dev/null))"
+  ! ls "$FX_REPO"/.supervisor/logs/review-pr-dispatch-*-"$h".log >/dev/null 2>&1 || F55="$F55 run-log"
+  ! grep -qF 'refused:' <<<"$E55" || F55="$F55 refused-line"
+  grep -qF "dispatch-pr-review: git worktree add failed for $wt @ $FX_HEAD_SHA — skipping (no marker)" <<<"$E55" || F55="$F55 no-skip-line"
+  [ -z "$F55" ]
+}
+R55="$(g54_root "$DISPATCH")"; fresh_git_repo >/dev/null
+if g55_wtfail "$R55"; then
+  ok "55i: a clean, present head whose 'git worktree add' fails ⇒ skipped at step ④: exit 0, no claude, no worktree, no lock, NO marker, no RUN_LOG"
+else no "55i: worktree-add failure ⇒$F55 (err='$E55')"; fi
+rm -rf "$(dirname "$FX_REPO")" "$R55"
+if M55="$(g55_mutant wtfail '  exit 0   # (4) worktree add failed: nothing launched' '  :')"; then
+  R55="$(g54_root "$M55")"; fresh_git_repo >/dev/null
+  if ! g55_wtfail "$R55" && case "$F55" in *run-log*) true ;; *) false ;; esac; then
+    ok "55 MUTATION CONTROL: deleting the worktree-add failure's exit 0 falls through to the RUN_LOG header — 55i goes red ($F55)"
+  else no "55 MUTATION CONTROL (worktree add): 55i stayed green or the mutant did not fall through ($F55)"; fi
+  rm -rf "$(dirname "$FX_REPO")" "$R55" "$M55"
+else no "55 MUTATION CONTROL (worktree add): mutant not built"; fi
 
 echo "== 56. ISOLATION_FLAGS: the DRY_RUN_DISPATCH line and the real launch carry --setting-sources user + --strict-mcp-config, never --mcp-config =="
 # g56_iso <dispatcher> — 0 when both invocation sites carry both isolation flags and no --mcp-config; sets F56

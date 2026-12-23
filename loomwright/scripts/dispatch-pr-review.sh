@@ -958,7 +958,7 @@ git worktree prune >/dev/null 2>&1 || true
 if ! git worktree add --detach "$WT_PATH" "$HEAD_SHA" >/dev/null 2>&1; then
   log "git worktree add failed for $WT_PATH @ $HEAD_SHA — skipping (no marker)"
   rm -rf "$LOCK_DIR" 2>/dev/null || true
-  exit 0
+  exit 0   # (4) worktree add failed: nothing launched
 fi
 # Record the creation in the worktree audit log (v15.66.0): the PostToolUse
 # observer only ever sees `bash …/dispatch-pr-review.sh …`, never the
