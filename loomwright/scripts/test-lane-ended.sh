@@ -23,10 +23,12 @@
 #   (R6) a record wins over the lines (`source: "record"`), and a corrupt record falls back to them (fail-SAFE).
 #        R6c: a record whose reason_code names several gates ("LP-SCOPE, AUT-OVERLAP") reads the most specific one.
 #        R6d: records for two lanes (L19, L20) both read `source: "record"` in one call (the merge keeps each one).
+#        R6e: L20's record merge forced to fail (a jq wrapper) ⇒ L19 still reads record, L20 progress, in one call.
 #   (R7) a closed PR abandoned by --abandon reads stopped / pr_closed, item dropped.
 #   (R8) fail-SAFE: an unreadable parent run file still gives each ended lane an `end`; a document that is not JSON
 #        comes back unchanged.
 #   MUTATION CONTROL (RM): the record reader disabled ⇒ R6 reads `progress`, so R6 sees the record.
+#   MUTATION CONTROL (RM2): the merge reset back to `|| recs="{}"` ⇒ R6e reads L19 progress, so R6e sees the reset.
 # NOT CHECKED: the lane-status plumbing (09-status-json); the writers (08-scope-regate SE*, this file's W*).
 # usage: test-lane-ended.sh. bash 3.2 + BSD userland; jq. Exit 0 = pass, 1 = fail.
 
@@ -170,6 +172,29 @@ check "R6c L19's record names two gates (LP-SCOPE, AUT-OVERLAP) ⇒ reason_code 
   "$(endof "$DOC" L19 | jq -c '[.reason_code, (.reason | startswith("Deferred to a later wave: it changes the same files as"))]')" '["AUT-OVERLAP",true]'
 check "R6d records for L19 and L20 both read source record in one call" \
   "$( ( . "$LANES"; _lanes_end_doc "$DOC" "$P" "$R" ) | jq -r '[.lanes[] | select(.lane == "L19" or .lane == "L20") | .end.source] | join("|")')" "record|record"
+# R6e: both records are valid (they pass the `jq -e` check), but a jq wrapper fails the per-lane merge
+# (`--slurpfile`) for L20 only. Lanes run in document order, so L19's record is already merged when L20's fails.
+REALJQ="$(command -v jq)"; mkdir -p "$T/jqfail"
+cat > "$T/jqfail/jq" <<EOF
+#!/bin/bash
+sf=0; l20=0
+for a in "\$@"; do
+  case "\$a" in --slurpfile) sf=1 ;; *L20.ended.json) l20=1 ;; esac
+done
+[ "\$sf" = 1 ] && [ "\$l20" = 1 ] && exit 1
+exec "$REALJQ" "\$@"
+EOF
+chmod +x "$T/jqfail/jq"
+srcs() { ( PATH="$T/jqfail:$PATH"; . "$1"; _lanes_end_doc "$DOC" "$P" "$R" ) \
+  | jq -r '[.lanes[] | select(.lane == "L19" or .lane == "L20") | .end.source] | join("|")'; }
+check "R6e L20's record merge fails ⇒ L19 keeps its record, L20 falls back to the lines (one call)" "$(srcs "$LANES")" "record|progress"
+mkdir -p "$T/rm2"; cp "$LANES" "$T/rm2/al.sh"; cp -R "$HERE/automate-lanes.d" "$T/rm2/automate-lanes.d"
+cp "$HERE"/resolve-loomwright-root.sh "$T/rm2/" 2>/dev/null
+sed -i.bak 's/ && \[ -n "\$nr" \] && recs="\$nr"/ \&\& recs="$nr" || recs="{}"/' "$T/rm2/automate-lanes.d/ended.sh"
+if ! cmp -s "$HERE/automate-lanes.d/ended.sh" "$T/rm2/automate-lanes.d/ended.sh"; then
+  check "RM2 a failed merge resets every record (the old \`|| recs=\"{}\"\`) ⇒ R6e sees L19 read progress" \
+    "$(srcs "$T/rm2/al.sh")" "progress|progress"
+else bad "RM2 the mutant did not apply"; fi
 rm -f "$LR/L19.ended.json" "$LR/L20.ended.json"
 
 echo "== R7 a closed PR, abandoned"
