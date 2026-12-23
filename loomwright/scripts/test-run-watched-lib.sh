@@ -6,11 +6,13 @@
 #   S.  sourcing defines the six functions and the three output variables, and runs nothing.
 #   R.  run_watched: stdout / stderr land in <tmpdir>/<tag>.out / .err, the stdin file is the child's
 #       stdin, RUN_RC is the child's exit code, RUN_TIMED_OUT 0, RUN_PID empty afterwards; a child that
-#       backgrounds a grandchild and exits leaves nothing alive; a caller with -m off and one with -m on
+#       nohups a grandchild and exits (0 or 1) leaves it alive by default — a handover is never killed —
+#       and with --reap-leftovers leaves nothing alive; a caller with -m off and one with -m on
 #       (each a fresh shell, its first call) both keep their options unchanged.
 #   W.  the watchdog: a child past <seconds> ⇒ RUN_TIMED_OUT 1, RUN_RC 124, back well before the child
 #       would end; the child and its sleeping grandchild are gone, proven by a marker file the grandchild
-#       would write after the kill (it never appears).
+#       would write after the kill (it never appears); a grandchild re-parented out of descendants'
+#       reach is gone too (the timeout kills the child's process group).
 #   K.  kill_tree / descendants: a process tree is listed and killed whole.
 #   T.  one_line and first_line.
 #
@@ -55,13 +57,32 @@ run_watched 10 "$T" /dev/null two bash -c 'cat; echo done'
 check $([ "$RUN_RC" = 0 ] && [ "$(cat "$T/two.out")" = done ]; echo $?) "stdin /dev/null ⇒ the child reads nothing, exit 0" "rc=$RUN_RC out=$(cat "$T/two.out")"
 rc=0; run_watched 10 "$T" /dev/null three bash -c 'exit 7' || rc=$?
 check $([ "$rc" = 0 ] && [ "$RUN_RC" = 7 ]; echo $?) "run_watched itself returns 0 whatever the child's exit (RUN_RC carries it)" "rc=$rc RUN_RC=$RUN_RC"
-run_watched 10 "$T" /dev/null orphan bash -c 'sleep 60 & echo $! > "$1/orphan.pid"; exit 1' _ "$T"
-op="$(cat "$T/orphan.pid" 2>/dev/null)"
-gone=0; [ -n "$op" ] && wait_for_pid_gone "$op" 2 >/dev/null 2>&1 && gone=1
-[ "$gone" = 1 ] || { [ -z "$op" ] || kill -KILL "$op" 2>/dev/null; }
-check $([ "$gone" = 1 ] && [ "$RUN_RC" = 1 ]; echo $?) \
-  "a child that backgrounds a grandchild and exits 1 ⇒ the grandchild is gone when run_watched returns" \
-  "rc=$RUN_RC orphan=$op gone=$gone"
+# a child that ENDS on its own hands over: what it backgrounded and left is the child's to own, so
+# run_watched never signals it (the on-park hook's `nohup worker &` handover). Only a timeout or the
+# caller's abort reaches the group (W and A below). Checked twice: the grandchild alive when run_watched
+# returns AND still alive 2 s later (a kill_group TERM/KILL takes 1 s).
+for ex in 0 1; do
+  rm -f "$T/handover.pid"
+  run_watched 10 "$T" /dev/null "handover-$ex" bash -c 'nohup sleep 30 >/dev/null 2>&1 & echo $! > "$1/handover.pid"; exit "$2"' _ "$T" "$ex"
+  hp="$(cat "$T/handover.pid" 2>/dev/null)"
+  a1=0; [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && a1=1
+  sleep 2
+  a2=0; [ -n "$hp" ] && kill -0 "$hp" 2>/dev/null && a2=1
+  [ -z "$hp" ] || kill -KILL "$hp" 2>/dev/null
+  check $([ "$a1" = 1 ] && [ "$a2" = 1 ] && [ "$RUN_RC" = "$ex" ] && [ -z "$RUN_PID" ]; echo $?) \
+    "a child that nohups a grandchild and exits $ex ⇒ the grandchild survives run_watched (alive at return and 2 s on)" \
+    "rc=$RUN_RC handover=$hp alive_at_return=$a1 alive_2s=$a2"
+done
+# --reap-leftovers (the usage-budget reader's choice): the same child, and what it left in its group is
+# gone when run_watched returns (2 s to be reaped); the option word is never passed to the child.
+rm -f "$T/handover.pid"
+run_watched --reap-leftovers 10 "$T" /dev/null reap bash -c 'nohup sleep 30 >/dev/null 2>&1 & echo $! > "$1/handover.pid"; echo "argv=$*"; exit 1' _ "$T"
+hp="$(cat "$T/handover.pid" 2>/dev/null)"
+gone=0; [ -n "$hp" ] && wait_for_pid_gone "$hp" 2 >/dev/null 2>&1 && gone=1
+[ "$gone" = 1 ] || { [ -z "$hp" ] || kill -KILL "$hp" 2>/dev/null; }
+check $([ "$gone" = 1 ] && [ "$RUN_RC" = 1 ] && [ "$(cat "$T/reap.out")" = "argv=$T" ]; echo $?) \
+  "--reap-leftovers: a child that backgrounds a grandchild and exits 1 ⇒ the grandchild is gone when run_watched returns" \
+  "rc=$RUN_RC grandchild=$hp gone=$gone out=$(cat "$T/reap.out")"
 # the caller's -m state, both ways: each in a fresh shell whose first run_watched call is this one, so the
 # baseline is the caller's own state, never one an earlier call left behind
 for st in off on; do
@@ -92,6 +113,21 @@ now_s="$(date +%s)"; [ "$now_s" -ge $((t0 + 7)) ] || sleep $((t0 + 7 - now_s))
 check $([ "$gone" = 1 ] && [ ! -e "$T/after" ]; echo $?) \
   "the timed-out child and its sleeping grandchild are gone: the marker it would write 5 s in never appears (checked 7 s in)" \
   "pids=$pids after=$(cat "$T/after" 2>/dev/null)"
+
+# a timed-out child's grandchild that was re-parented (its subshell parent exited) is out of
+# descendants' reach: only the group kill ends it, so this proves the timeout path reaches the group.
+cat > "$T/hang-detach.sh" <<'EOF'
+( sleep 30 & echo "$!" > "$1/detached.pid" )
+sleep 30
+EOF
+rm -f "$T/detached.pid"
+run_watched 1 "$T" /dev/null hangd bash "$T/hang-detach.sh" "$T"
+dp="$(cat "$T/detached.pid" 2>/dev/null)"
+gone=0; [ -n "$dp" ] && wait_for_pid_gone "$dp" 5 >/dev/null 2>&1 && gone=1
+[ "$gone" = 1 ] || { [ -z "$dp" ] || kill -KILL "$dp" 2>/dev/null; }
+check $([ "$RUN_TIMED_OUT" = 1 ] && [ "$RUN_RC" = 124 ] && [ "$gone" = 1 ]; echo $?) \
+  "a timed-out child's re-parented grandchild (out of descendants' reach) is gone too: the timeout kills the group" \
+  "to=$RUN_TIMED_OUT rc=$RUN_RC detached=$dp gone=$gone"
 
 echo "== K: descendants and kill_tree =="
 bash -c '( sleep 30 ) & echo $! > "$1/k.child"; wait' _ "$T" &
