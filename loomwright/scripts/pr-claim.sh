@@ -95,6 +95,10 @@
 # origin (out of the claim scope, fail-OPEN); exit 2 for a bad argument. The one copy of the origin
 # rule: the driver and the lane launcher both ask this query.
 #
+# DEAD HOLDER (LIVENESS RECORD below; PR_CLAIM.md "A dead holder on this machine"): take records the claiming
+# process on this host; a later take here releases a holder whose recorded process is gone, then takes the PR
+# (` reclaimed_dead=<holder>` on the taken line). LOOMWRIGHT_CLAIM_LOCAL_DIR is where the records live.
+#
 # TEST SEAMS: LOOMWRIGHT_GH_BIN (the gh binary), LOOMWRIGHT_CLAIM_NOW (epoch seconds standing in
 # for the clock; digits only). Self-test: test-pr-claim.sh. Portability: bash 3.2, BSD + GNU.
 
@@ -539,16 +543,96 @@ renew_apply() {
   done
 }
 
+# ---------------------------------------------------------------- the holder's process (LIVENESS RECORD)
+# A drain that is killed (kill -9 runs no trap), crashes or loses its session never calls release, so its
+# marker stayed live until the lease ran out and every other drain or lane on that PR was told `held`. So a
+# successful take records the process the claim lives as long as, in a host-local file per holder under
+# LOCAL_DIR (TSV: holder, host, pid, pid_start): LOOMWRIGHT_HOLDER_PID when it is a live pid, else CLAUDE_PID
+# (the session's `claude`, the drain's own process under Claude Code), else nothing is recorded and the lease
+# alone decides, as before. pid_start is `env TZ=UTC0 LC_ALL=C ps -o lstart=`, trimmed — run-lock.sh's
+# fingerprint, so a pid the OS gave to another process reads dead. The next take on THIS host that finds the
+# PR held by a holder with a record (same holder id, same host) whose process is not alive deletes that
+# holder's markers and takes the PR as free; a delete that fails is `held` (fail CLOSED). No record (a holder
+# on another machine, a bot, a holder that named no process) is never judged. A renew or renew-if-due of a
+# live claim re-records (a resumed session, or a drain under --claim-outer, that keeps the same holder names its
+# own live process). release, and a park the on-park hook took
+# over, delete our record.
+LOCAL_DIR="${LOOMWRIGHT_CLAIM_LOCAL_DIR:-${HOME:-}/.claude/loomwright/pr-claim-holders}"
+RECLAIMED=""
+local_rec() { printf '%s/%s' "$LOCAL_DIR" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"; }
+this_host() { local h; h="$(hostname -s 2>/dev/null)" || h=""; printf '%s' "${h%.local}"; }
+proc_lstart() {
+  env TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' | head -n 1
+}
+# a recordable pid: decimal, no leading zero, > 1 (run-lock.sh is_holder_pid), and alive now
+holder_pid_ok() { case "${1:-}" in ''|*[!0-9]*|0*|1) return 1 ;; esac; kill -0 "$1" 2>/dev/null; }
+# holder_proc_alive <pid> <pid_start> — run-lock.sh's holder_alive rule: kill -0 succeeds AND the pid's
+# current start time equals the recorded one.
+holder_proc_alive() {
+  [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null || return 1
+  [ -n "${2:-}" ] && [ "$(proc_lstart "$1")" != "$2" ] && return 1
+  return 0
+}
+rec_get() { awk -F'\t' -v k="$2" '$1==k {print $2; exit}' "$1" 2>/dev/null; }
+# record_holder — best effort, after a successful take; never changes the take's answer
+record_holder() {
+  local pid="" start host rec
+  if holder_pid_ok "${LOOMWRIGHT_HOLDER_PID:-}"; then pid="$LOOMWRIGHT_HOLDER_PID"
+  elif holder_pid_ok "${CLAUDE_PID:-}"; then pid="$CLAUDE_PID"; fi
+  [ -n "$pid" ] || return 0
+  start="$(proc_lstart "$pid")"; host="$(this_host)"
+  [ -n "$start" ] && [ -n "$host" ] || return 0
+  rec="$(local_rec "$HOLDER")"
+  mkdir -p "$LOCAL_DIR" 2>/dev/null || return 0
+  printf 'holder\t%s\nhost\t%s\npid\t%s\npid_start\t%s\n' "$HOLDER" "$host" "$pid" "$start" >"$rec.$$" 2>/dev/null \
+    && mv -f "$rec.$$" "$rec" 2>/dev/null || rm -f "$rec.$$" 2>/dev/null
+  return 0
+}
+forget_holder() { rm -f "$(local_rec "$1")" 2>/dev/null; return 0; }
+# holder_dead <holder> — 0 only when THIS host recorded <holder>'s process and it is not alive
+holder_dead() {
+  local rec host
+  rec="$(local_rec "$1")"
+  [ -f "$rec" ] || return 1
+  [ "$(rec_get "$rec" holder)" = "$1" ] || return 1
+  host="$(this_host)"
+  [ -n "$host" ] && [ "$(rec_get "$rec" host)" = "$host" ] || return 1
+  [ -n "$(rec_get "$rec" pid)" ] || return 1
+  holder_proc_alive "$(rec_get "$rec" pid)" "$(rec_get "$rec" pid_start)" && return 1
+  return 0
+}
+# reclaim_dead_holder — the winner's process is dead: delete every marker of that holder and re-read.
+# Returns 1 (the caller answers held) when a delete or the re-read fails.
+reclaim_dead_holder() {
+  local id dead="$W_HOLDER"
+  for id in $(printf '%s' "$CLAIMS" | jq -r --arg h "$dead" '.[] | select(.holder == $h) | .id'); do
+    delete_comment "$id" || { warn "could not delete dead holder $dead's marker comment $id: $GH_ERR"; return 1; }
+  done
+  warn "reclaimed holder=$dead pr=$SLUG#$PRNUM: its process (pid $(rec_get "$(local_rec "$dead")" pid)) is no longer running"
+  forget_holder "$dead"
+  RECLAIMED="${RECLAIMED} reclaimed_dead=$dead"
+  read_claims || return 1
+  winner
+  return 0
+}
+
 # ---------------------------------------------------------------- subcommands
 cmd_take() {
   local id mine
   read_claims || unreadable "$GH_ERR"
   winner
+  # A holder whose recorded process died on this host holds nothing (LIVENESS RECORD); at most 5 in a row.
+  local n=0
+  while [ -n "$W_ID" ] && [ "$W_HOLDER" != "$HOLDER" ] && [ "$n" -lt 5 ] && holder_dead "$W_HOLDER"; do
+    reclaim_dead_holder || { print_held; exit 10; }
+    n=$((n + 1))
+  done
   if [ -n "$W_ID" ] && [ "$W_HOLDER" != "$HOLDER" ]; then print_held; exit 10; fi
   if [ -n "$W_ID" ]; then
     # Taking what we already hold is a renew: one marker, edited in place.
     renew_apply
     drop_parked_label
+    record_holder
     printf 'renewed holder=%s lease_until=%s comment=%s%s\n' "$HOLDER" "$NEW_LEASE" "$W_ID" "$PARKED_NOTE"
     exit 0
   fi
@@ -577,7 +661,8 @@ cmd_take() {
     label_note=" claimed_label=add_failed"
   fi
   drop_parked_label
-  printf 'taken holder=%s lease_until=%s comment=%s%s%s\n' "$HOLDER" "$NEW_LEASE" "$mine" "$label_note" "$PARKED_NOTE"
+  record_holder
+  printf 'taken holder=%s lease_until=%s comment=%s%s%s%s\n' "$HOLDER" "$NEW_LEASE" "$mine" "$label_note" "$PARKED_NOTE" "$RECLAIMED"
   exit 0
 }
 
@@ -588,10 +673,12 @@ cmd_renew() { # <if_due 0|1>
   # An expired claim is never revived: take again, so a late renew cannot beat a fresh taker.
   if [ -z "$W_ID" ]; then print_not_live; exit 11; fi
   if [ "$1" = 1 ] && [ $(( (W_EPOCH - NOW) * 2 )) -ge $((LEASE_MIN * 60)) ]; then
+    record_holder
     printf 'not_due holder=%s lease_until=%s remaining_s=%s\n' "$HOLDER" "$W_LEASE" $((W_EPOCH - NOW))
     exit 0
   fi
   renew_apply
+  record_holder
   printf 'renewed holder=%s lease_until=%s comment=%s\n' "$HOLDER" "$NEW_LEASE" "$W_ID"
   exit 0
 }
@@ -615,6 +702,7 @@ cmd_assert() {
 REL_REMOVED=0; REL_FAILED=0; REL_LABEL=kept
 release_plain() {
   local id live_left=0
+  forget_holder "$HOLDER"
   for id in $(claim_ids '.holder == $me'); do
     if delete_comment "$id"; then
       REL_REMOVED=$((REL_REMOVED + 1))
@@ -714,7 +802,9 @@ cmd_release_parked() {
   fi
   if [ "$RUN_RC" = 0 ] \
     && jq -se 'length == 1 and (.[0] | type == "object") and .[0].ok == true' <"$TMPD/hook.out" >/dev/null 2>&1; then
-    # the hook took the PR over: it owns every marker now, so none is deleted here.
+    # the hook took the PR over: it owns every marker now, so none is deleted here — and our liveness
+    # record goes, so our process ending can never free a PR the hook now holds.
+    forget_holder "$HOLDER"
     add_parked_label
     printf 'released parked=%s handover=done\n' "$PARKED_STATUS"
     exit 0
