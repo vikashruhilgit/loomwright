@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test-session-isolation-lib.sh — session-isolation-lib.sh is the ONE definition of the flags that start a
-# detached `claude -p` session isolated from its checkout (LW_ISOLATION_FLAGS), and every launcher uses it.
+# detached headless session isolated from its checkout (LW_ISOLATION_FLAGS), and every launcher uses it.
 #
 #   1. the library sets LW_ISOLATION_FLAGS to exactly `--setting-sources user --strict-mcp-config`, and
 #      sourcing it prints nothing and defines no function.

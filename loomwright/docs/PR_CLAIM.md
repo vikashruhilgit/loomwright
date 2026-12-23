@@ -71,7 +71,7 @@ session env only: no printed instruction or prompt carries a `LOOMWRIGHT_CLAIM_H
 A drain that is killed (`kill -9` runs no trap), crashes or loses its session never runs `release`, so its
 marker would stay live until its lease ran out. So `take`, `renew` and `renew-if-due` (also when not due) record, in a file of
 this machine (`LOOMWRIGHT_CLAIM_LOCAL_DIR`), the process the claim lives as long as: `LOOMWRIGHT_HOLDER_PID`
-when it names a live process, else `CLAUDE_PID` (the session's own `claude`), else nothing. The record holds the
+when it names a live process, else the harness's own session pid (the one `run-lock.sh` records as `claude_pid`), else nothing. The record holds the
 holder id, the host, the pid and the pid's start time (`env TZ=UTC0 LC_ALL=C ps -o lstart=`, as `run-lock.sh`
 records it).
 
@@ -176,8 +176,8 @@ inheritance, never as a command prefix inside a prompt.
 | `LOOMWRIGHT_CLAIM_HOLDER` | This session's holder id (`loomwright@…`). | none: `take` and its kin need it |
 | `LOOMWRIGHT_CLAIM_LEASE_MIN` | Lease length in whole minutes, 10–120. | 60 |
 | `LOOMWRIGHT_CLAIM_WATCHDOG_S` | The on-park hook's watchdog, whole seconds 1–999 (any other value: the default). | 20 |
-| `LOOMWRIGHT_CLAIM_LOCAL_DIR` | Where this machine's holder records live (see "A dead holder on this machine"). | `~/.claude/loomwright/pr-claim-holders` |
-| `LOOMWRIGHT_HOLDER_PID` | The process a claim taken from this session lives as long as. | unset: `CLAUDE_PID`, else no record |
+| `LOOMWRIGHT_CLAIM_LOCAL_DIR` | Where this machine's holder records live (see "A dead holder on this machine"). | `pr-claim-holders` under `LOOMWRIGHT_MACHINE_STATE_DIR` (`~/.local/state/loomwright/machine`) |
+| `LOOMWRIGHT_HOLDER_PID` | The process a claim taken from this session lives as long as. | unset: the harness's session pid, else no record |
 | `LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS` | Seconds to wait before each retry of a transient GitHub error; empty is no retry. | `5 15 30 60` |
 
 Test seams, not settings: `LOOMWRIGHT_GH_BIN` (the `gh` binary) and `LOOMWRIGHT_CLAIM_NOW` (epoch seconds

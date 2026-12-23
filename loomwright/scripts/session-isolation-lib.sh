@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# session-isolation-lib.sh — the ONE definition of the flags that start a detached `claude -p` session
+# session-isolation-lib.sh — the ONE definition of the flags that start a detached headless session
 # isolated from the checkout it runs in. SOURCED, never run: it sets one variable and defines nothing else.
 #
 #   LW_ISOLATION_FLAGS   --setting-sources user --strict-mcp-config

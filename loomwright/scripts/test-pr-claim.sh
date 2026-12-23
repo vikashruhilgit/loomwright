@@ -1090,7 +1090,7 @@ check $([ "$RC" = 12 ]; echo $?) "N6 an empty LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS 
 echo "== DH: a holder whose process died on this host leaves the PR free (a killed drain) =="
 # The leftover claim: a drain that is killed (kill -9 runs no trap), crashes or loses its session never
 # calls release, so its marker stays live until the lease runs out and every other drain or lane is told
-# `held`. take records the claiming process (LOOMWRIGHT_HOLDER_PID, else CLAUDE_PID) with its start time
+# `held`. take records the claiming process (LOOMWRIGHT_HOLDER_PID, else the harness session pid) with its start time
 # in the host-local liveness record; the next take on this host treats a holder whose recorded process
 # is gone, or whose pid now belongs to another process (start time differs), as free.
 DH_H="loomwright@test-host/review-7-killed"
@@ -1145,12 +1145,12 @@ pc STUB_FAIL="DELETE#1" STUB_ERR="HTTP 403: Forbidden" -- take "$URL"
 check $([ "$RC" = 10 ] && [ "$(dh_marker_of "$DH_H")" = 1 ] && [ "$(dh_marker_of "$ME")" = 0 ]; echo $?) \
   "DH6 the dead marker's delete fails ⇒ held (exit 10), no marker of ours" "rc=$RC out=$OUT"
 
-# DH7 release clears the record; CLAUDE_PID is the fallback when LOOMWRIGHT_HOLDER_PID is unset
+# DH7 release clears the record; the harness session pid is the fallback when LOOMWRIGHT_HOLDER_PID is unset
 reset_state; rm -rf "$T/local"
 sleep 600 & DH_PID=$!
 pc LOOMWRIGHT_CLAIM_HOLDER="$DH_H" CLAUDE_PID="$DH_PID" -- take "$URL"
 check $([ "$RC" = 0 ] && awk -F'\t' -v p="$DH_PID" '$1=="pid" && $2==p {f=1} END {exit !f}' "$(dh_rec "$DH_H")" 2>/dev/null; echo $?) \
-  "DH7 CLAUDE_PID is recorded when LOOMWRIGHT_HOLDER_PID is unset" "rc=$RC out=$OUT"
+  "DH7 the harness session pid is recorded when LOOMWRIGHT_HOLDER_PID is unset" "rc=$RC out=$OUT"
 pc LOOMWRIGHT_CLAIM_HOLDER="$DH_H" CLAUDE_PID="$DH_PID" -- release "$URL"
 check $([ "$RC" = 0 ] && [ ! -e "$(dh_rec "$DH_H")" ]; echo $?) "DH7 release removes the holder's local record" "rc=$RC out=$OUT"
 dh_kill

@@ -3,8 +3,8 @@ A killed drain's PR claim frees on the next take, the postmortem session gets a 
 **Leftover PR claim.** A drain that was killed (`kill -9` runs no trap), crashed or lost its session kept its PR
 claim until the lease ran out, so every other drain or lane on that PR was told `held` for up to an hour.
 `pr-claim.sh` now records, on `take` / `renew` / `renew-if-due`, the process the claim lives as long as
-(`LOOMWRIGHT_HOLDER_PID`, else `CLAUDE_PID`) with its start time, in a file of this machine
-(`LOOMWRIGHT_CLAIM_LOCAL_DIR`, default `~/.claude/loomwright/pr-claim-holders`). A later `take` on the same host
+(`LOOMWRIGHT_HOLDER_PID`, else the harness session pid) with its start time, in a file of this machine
+(`LOOMWRIGHT_CLAIM_LOCAL_DIR`, default `pr-claim-holders` under the machine state dir). A later `take` on the same host
 that finds the PR held by a holder whose recorded process is gone, or whose pid now names another process,
 deletes that holder's markers and takes the PR (` reclaimed_dead=<holder>` on the `taken` line); a failed delete
 answers `held`. A holder with no record here (another machine, a bot) is still judged by its lease alone.

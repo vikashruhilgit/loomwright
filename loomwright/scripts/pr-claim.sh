@@ -547,8 +547,8 @@ renew_apply() {
 # A drain that is killed (kill -9 runs no trap), crashes or loses its session never calls release, so its
 # marker stayed live until the lease ran out and every other drain or lane on that PR was told `held`. So a
 # successful take records the process the claim lives as long as, in a host-local file per holder under
-# LOCAL_DIR (TSV: holder, host, pid, pid_start): LOOMWRIGHT_HOLDER_PID when it is a live pid, else CLAUDE_PID
-# (the session's `claude`, the drain's own process under Claude Code), else nothing is recorded and the lease
+# LOCAL_DIR (TSV: holder, host, pid, pid_start): LOOMWRIGHT_HOLDER_PID when it is a live pid, else the harness's own
+# session pid (run-lock.sh's claude_pid tier: the drain's own process), else nothing is recorded and the lease
 # alone decides, as before. pid_start is `env TZ=UTC0 LC_ALL=C ps -o lstart=`, trimmed — run-lock.sh's
 # fingerprint, so a pid the OS gave to another process reads dead. The next take on THIS host that finds the
 # PR held by a holder with a record (same holder id, same host) whose process is not alive deletes that
@@ -557,7 +557,7 @@ renew_apply() {
 # live claim re-records (a resumed session, or a drain under --claim-outer, that keeps the same holder names its
 # own live process). release, and a park the on-park hook took
 # over, delete our record.
-LOCAL_DIR="${LOOMWRIGHT_CLAIM_LOCAL_DIR:-${HOME:-}/.claude/loomwright/pr-claim-holders}"
+LOCAL_DIR="${LOOMWRIGHT_CLAIM_LOCAL_DIR:-${LOOMWRIGHT_MACHINE_STATE_DIR:-${HOME:-}/.local/state/loomwright/machine}/pr-claim-holders}"
 RECLAIMED=""
 local_rec() { printf '%s/%s' "$LOCAL_DIR" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"; }
 this_host() { local h; h="$(hostname -s 2>/dev/null)" || h=""; printf '%s' "${h%.local}"; }
@@ -578,7 +578,10 @@ rec_get() { awk -F'\t' -v k="$2" '$1==k {print $2; exit}' "$1" 2>/dev/null; }
 record_holder() {
   local pid="" start host rec
   if holder_pid_ok "${LOOMWRIGHT_HOLDER_PID:-}"; then pid="$LOOMWRIGHT_HOLDER_PID"
-  elif holder_pid_ok "${CLAUDE_PID:-}"; then pid="$CLAUDE_PID"; fi
+  else
+    local session_pid="${CLAUDE_PID:-}"   # the harness's session pid (run-lock.sh holder_pid, tier claude_pid)
+    holder_pid_ok "$session_pid" && pid="$session_pid"
+  fi
   [ -n "$pid" ] || return 0
   start="$(proc_lstart "$pid")"; host="$(this_host)"
   [ -n "$start" ] && [ -n "$host" ] || return 0

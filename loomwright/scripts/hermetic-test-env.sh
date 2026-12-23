@@ -168,7 +168,7 @@ if [ -n "${HERMETIC_SHIM_DIR:-}" ]; then
   export PATH
   export HERMETIC_EGRESS_LOG="${HERMETIC_EGRESS_LOG:-$HERMETIC_SHIM_DIR/egress.log}"
   # (d2) pr-claim.sh's host-local liveness record (its LIVENESS RECORD) lives under $HOME by default; a test
-  # that takes a claim through a stub gh while CLAUDE_PID is set (a run from inside a Claude Code session)
+  # that takes a claim through a stub gh from inside a harness session (whose session pid is in the env)
   # would write one there. Always the shim dir in tests; a test of the record sets its own dir.
   export LOOMWRIGHT_CLAIM_LOCAL_DIR="$HERMETIC_SHIM_DIR/pr-claim-holders"
 fi
