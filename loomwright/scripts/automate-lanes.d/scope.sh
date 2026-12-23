@@ -319,23 +319,6 @@ lanes_scope_check() {
   printf '%s\n' "$SG_OUT"
 }
 
-# lane-append-files <lane_dir> — READ-ONLY: the owner's `append_files` this lane may share with other work, one path per
-# line, by the scope re-gate's own rule (_lanes_sg_append: the parent run records `- wave_mode: off`, the list read from
-# the automation profile for the primary's repo). Nothing — exit 0 — when <lane_dir> is not a lane, the run is a wave
-# run, no list is set, or the profile cannot be read: an empty answer means "no exemption", every shared file stays an
-# overlap. Supervisor's Phase 1.5 PRE-FLIGHT SYNC route reads it (supervisor-next-step.sh sn_preflight_append_only), so
-# the in-lane overlap gate, the fill planner and the scope re-gate agree on which files never block. Exit 2 on usage.
-lanes_append_files() {
-  [ "$#" -eq 1 ] && [ -n "$1" ] || { echo "lane-append-files: usage: lane-append-files <lane_dir>" >&2; return 2; }
-  local tmp
-  _lane_ctx "$1" 2>/dev/null || return 0
-  tmp="$(mktemp "${TMPDIR:-/tmp}/lane-append.XXXXXX" 2>/dev/null)" || return 0
-  _lanes_sg_append "$tmp"
-  cat "$tmp" 2>/dev/null
-  rm -f "$tmp"
-  return 0
-}
-
 # _lanes_sg_release <lane runfile> <release tail> — `## Status: running` + `pause_reason: null` in ONE validated
 # runfile-write of a staged copy, then the lane line `scope re-gate released <tail>`; 1 with SG_WHY on a failure
 _lanes_sg_release() {
