@@ -75,3 +75,22 @@ OLD=automate-2026-12-22-182504; ol_parent "$OLD"; OLRFD="$P/.supervisor/automate
 run lane-create "$OLRFD" reqs/b.md 15 --parallel 5 >/dev/null
 printf -- '- 2026-12-22T18:51:17Z scope re-gate: L19 defer to next wave — reqs/a.md left unchecked for the next plan-waves (shared scripts/t.sh with L15)\n- 2026-12-22T19:00:00Z scope re-gate: L21 defer to next wave — reqs/a.md left unchecked for the next plan-waves\n' >> "$OLRFD"
 has "OL5 the item's last defer shares nothing ⇒ no hold" "$(run lane-create "$OLRFD" reqs/a.md 22 --parallel 5)" "lane-create: L22 "
+# OL6 the defer named two DISTINCT other live lanes (each on its own item): refused in the plural, naming both; once
+#     the first is removed, still refused, now in the single-lane wording naming only the second; once both are
+#     removed the item takes a lane. One wording helper (_lanes_defer_lanes_words) serves lane-fill and lane-create.
+OLE=automate-2026-12-22-182505; OLRFE="$P/.supervisor/automate/$OLE.md"; OLTE="$P/.supervisor/automate/$OLE.lanes"
+printf '# Automate Run: %s\n\n## Run Config\n- parallel: 5\n\n## Queue\n- [ ] reqs/a.md\n- [ ] %s\n- [ ] %s\n\n## Progress\n- 2026-12-22T18:00:00Z run created\n' \
+  "$OLE" "$(tal_item 3)" "$(tal_item 4)" > "$OLRFE"
+run lane-create "$OLRFE" "$(tal_item 3)" 3 --parallel 5 >/dev/null
+run lane-create "$OLRFE" "$(tal_item 4)" 4 --parallel 5 >/dev/null
+check "OL6 fixture: L3 and L4 are live, each on its own item" "$(ol_rows "$OLE" "$(tal_item 3)"):$(ol_rows "$OLE" "$(tal_item 4)")" "1:1"
+printf -- '- 2026-12-22T18:51:17Z scope re-gate: L9 defer to next wave — reqs/a.md left unchecked for the next plan-waves (shared scripts/t.sh with L3, L4)\n' >> "$OLRFE"
+out="$(run lane-create "$OLRFE" reqs/a.md 10 --parallel 5)"; rc=$?
+has "OL6b two lanes still hold their slots ⇒ refused, naming both in the plural" "$rc:$out" \
+  "1:lane-create: refused — reqs/a.md was deferred to the next wave by L9's scope re-gate at 2026-12-22T18:51:17Z for sharing scripts/t.sh with L3 (created), L4 (created), which still hold their slots — it starts once each of L3, L4 merges and is removed (lane-fill names it); nothing created"
+awk -F'\t' -v OFS='\t' '$1 == "L3" { $8 = "removed" } { print }' "$OLTE" > "$T/ole.t" && mv "$T/ole.t" "$OLTE"
+out="$(run lane-create "$OLRFE" reqs/a.md 10 --parallel 5)"; rc=$?
+has "OL6c L3 removed, L4 still live ⇒ still refused, in the single-lane wording naming only L4" "$rc:$out" \
+  "1:lane-create: refused — reqs/a.md was deferred to the next wave by L9's scope re-gate at 2026-12-22T18:51:17Z for sharing scripts/t.sh with L4 (created), which still holds its slot — it starts once that lane merges and is removed (lane-fill names it); nothing created"
+awk -F'\t' -v OFS='\t' '$1 == "L4" { $8 = "removed" } { print }' "$OLTE" > "$T/ole.t" && mv "$T/ole.t" "$OLTE"
+has "OL6d L4 removed too ⇒ the deferred item takes a lane" "$(run lane-create "$OLRFE" reqs/a.md 10 --parallel 5)" "lane-create: L10 "

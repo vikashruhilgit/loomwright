@@ -14,7 +14,7 @@
 
 # _lanes_create_claim <table> <lane> <item> <parent_runfile> — 0 with the stamp written; 1 with LC_WHY set.
 _lanes_create_claim() {
-  local table="$1" lane="$2" item="$3" rf="$4" d="$1.creating" f h it live dh
+  local table="$1" lane="$2" item="$3" rf="$4" d="$1.creating" f h it live dh LDW_N LDW_HOLD LDW_WHO
   LC_WHY=""
   _lt_lock "$table" || { LC_WHY="lane table lock busy (live holder): $table.lock"; return 1; }
   mkdir -p "$d" 2>/dev/null || :   # mkdir-ok: a missing dir fails the stamp write below
@@ -35,7 +35,9 @@ _lanes_create_claim() {
   if [ -z "$LC_WHY" ]; then
     dh="$(_lanes_defer_holds "$rf" "$live" | CL_ITEM="$item" awk -F'\t' '$1 == ENVIRON["CL_ITEM"] { print; exit }')"
     if [ -n "$dh" ]; then
-      LC_WHY="$item was deferred to the next wave by $(printf '%s' "$dh" | cut -f3)'s scope re-gate at $(printf '%s' "$dh" | cut -f2) for sharing $(printf '%s' "$dh" | cut -f4) with $(printf '%s' "$dh" | cut -f5), which still holds its slot — it starts once that lane merges and is removed (lane-fill names it); nothing created"
+      _lanes_defer_lanes_words "$(printf '%s' "$dh" | cut -f5)"
+      [ "$LDW_N" -gt 1 ] || LDW_WHO="that lane"
+      LC_WHY="$item was deferred to the next wave by $(printf '%s' "$dh" | cut -f3)'s scope re-gate at $(printf '%s' "$dh" | cut -f2) for sharing $(printf '%s' "$dh" | cut -f4) with $(printf '%s' "$dh" | cut -f5), which still $LDW_HOLD — it starts once $LDW_WHO merges and is removed (lane-fill names it); nothing created"
     fi
   fi
   rm -f "$live"

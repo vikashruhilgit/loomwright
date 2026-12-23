@@ -95,6 +95,19 @@ _lanes_defer_holds() {
     done
 }
 
+# _lanes_defer_lanes_words <lanes field> — the ONE wording of a defer hold's lanes field (field 5 of
+# _lanes_defer_holds, `L<m> (state), L<n> (state), …`), so lane-fill's `deferred` slot and lane-create's refusal can
+# never word one hold two ways. Sets LDW_N (how many lanes), LDW_HOLD (`holds its slot` | `hold their slots`) and
+# LDW_WHO (the one bare lane, `L3`, or `each of L3, L4` for several: what must merge before the item starts).
+_lanes_defer_lanes_words() {
+  case "$1" in
+    *", "*)
+      LDW_WHO="each of $(printf '%s\n' "$1" | sed 's/ ([^)]*)//g')"; LDW_HOLD="hold their slots"
+      LDW_N=$(printf '%s\n' "$1" | awk -F', ' '{ print NF }') ;;
+    *) LDW_WHO="${1%% (*}"; LDW_HOLD="holds its slot"; LDW_N=1 ;;
+  esac
+}
+
 # _lanes_fill_sidecar <primary> <parent> — the sidecar path.
 _lanes_fill_sidecar() { printf '%s/.supervisor/automate/%s.fill.json' "$1" "$2"; }
 
@@ -140,7 +153,7 @@ _lanes_fill_lane_of() {
 # row per queued item, so a slot and that item's row can never word one reason two ways. Returns 1 for a kind
 # that is not a reason (`full`, or one this reader does not know). Reads $LF_LANES.
 _lanes_fill_reason() {
-  local item="$1" kind="$2" b="$3" c="$4" d="$5" e="$6" g="$8" lane q line fx
+  local item="$1" kind="$2" b="$3" c="$4" d="$5" e="$6" g="$8" lane q line fx LDW_N LDW_HOLD LDW_WHO
   LR_KIND=""; LR_TEXT=""; LR_FIXABLE=0; LR_FIX=""; LR_ITEM="$item"; LR_LANE=""; LR_CARD=""
   case "$kind" in
     conflict)
@@ -185,15 +198,10 @@ _lanes_fill_reason() {
       # $e is `L<m> (state), L<n> (state), …` (_lanes_defer_holds): LR_LANE (--json companion_lane) is the first;
       # with several, the text and the fix name every one of them.
       LR_KIND=deferred; LR_LANE="${e%% (*}"; LR_FIXABLE=0
-      case "$e" in
-        *", "*)
-          lane="$(printf '%s\n' "$e" | sed 's/ ([^)]*)//g')"
-          LR_TEXT="$item: deferred to the next wave by $c's scope re-gate at $b for sharing $d with $e, which still hold their slots"
-          LR_FIX="it starts once each of ${lane} merges and fleet-closeout removes it, or is abandoned" ;;
-        *)
-          LR_TEXT="$item: deferred to the next wave by $c's scope re-gate at $b for sharing $d with $e, which still holds its slot"
-          LR_FIX="it starts once ${LR_LANE} merges and fleet-closeout removes it, or its lane is abandoned" ;;
-      esac ;;
+      _lanes_defer_lanes_words "$e"
+      LR_TEXT="$item: deferred to the next wave by $c's scope re-gate at $b for sharing $d with $e, which still $LDW_HOLD"
+      if [ "$LDW_N" -gt 1 ]; then LR_FIX="it starts once $LDW_WHO merges and fleet-closeout removes it, or is abandoned"
+      else LR_FIX="it starts once $LDW_WHO merges and fleet-closeout removes it, or its lane is abandoned"; fi ;;
     *) return 1 ;;
   esac
   return 0
