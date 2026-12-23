@@ -48,7 +48,9 @@
 #   stayed         none of the above and the window has closed (--now is past window_end).
 #   pending        none of the above and the window is still open. reverted / follow_up_fix are final at once.
 #   unknown        the history is ambiguous or unreadable; never guessed into another label. `reason`:
-#                    git_unavailable         git missing, or --root is not a git repository
+#                    git_unavailable         git missing, --root is not a git repository, no temp dir could
+#                                            be made, or a read while labelling (git rev-list / diff / log,
+#                                            or the awk pass over its output) failed partway
 #                    ignore_list_unreadable  the ignore file is missing, empty, malformed, or a key is not a
 #                                            non-empty array / string (never read as "nothing is hot")
 #                    shallow_history         --root is a shallow clone

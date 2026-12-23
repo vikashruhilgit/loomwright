@@ -304,6 +304,30 @@ chk_ac16_policy() (
   is .status ok && is .replayed 2 && [ "$(lines_of "$STUB/probe.log")" -eq 2 ] && [ "$(sort -u "$STUB/probe.log")" = "refused	refused" ]
 )
 
+# subshell body: HDIR and the profile-store export never leak into the next case. A helpers copy with no
+# automation-profile.sh beside it (the LOOMWRIGHT_REPLAY_EVAL_HELPERS override) still keys the cache on a fixed,
+# non-null risk_policy_hash — the hash of the absence marker — distinct from the real reader's.
+chk_ac16_policy_absent() (
+  local S="$TMP/apstore-empty" N="$TMP/helpers-noap" r_real a1 a2 want
+  build ac16pa; list 1 2
+  rm -rf "$S" "$N"; mkdir -p "$S"; cp -R "$HDIR" "$N"; rm -f "$N/automation-profile.sh"
+  [ ! -e "$N/automation-profile.sh" ] && [ -x "$N/automate-helpers.sh" ] || return 1
+  export LOOMWRIGHT_AUTOMATION_PROFILE_DIR="$S"
+  run --now "$NOW1" --no-record
+  [ "$RC" -eq 0 ] && is .status ok || return 1
+  r_real="$(q .risk_policy_hash)"; [ -n "$r_real" ] && [ "$r_real" != null ] || return 1
+  HDIR="$N"
+  : >"$STUB/mv.log"; run --now "$NOW1"
+  [ "$RC" -eq 0 ] && is .status ok && is .replayed 2 && ! grep -q 'unbound variable' "$ERR" || return 1
+  a1="$(q .risk_policy_hash)"
+  want="$(printf 'automation-profile.sh absent\n' | git hash-object --stdin)"
+  [ "$a1" = "$want" ] && [ "$a1" != "$r_real" ] || return 1
+  [ "$(head -n 1 "$(EVAL_PRS)" | jq -r .risk_policy_hash)" = "$a1" ] || return 1
+  : >"$STUB/mv.log"; run --now "$NOW1"
+  a2="$(q .risk_policy_hash)"
+  [ "$RC" -eq 0 ] && [ "$a2" = "$a1" ] && is .cache_hits 2 && [ "$(lines_of "$STUB/mv.log")" -eq 0 ]
+)
+
 # ---------------------------------------------------------------------------- AC17 .. AC18
 # snap <repo> — everything AC17 says must not change in the caller (files outside .git and .supervisor/eval)
 snap() {
@@ -452,6 +476,7 @@ CASE="AC15 no would_block gives precision n/a"; check chk_ac15_na
 CASE="AC16 trend + cache lines, cached rerun, pending resolved by --now, --no-record"; check chk_ac16_history
 CASE="AC16 a family-file byte misses the cache, an outcome-label.sh byte does not"; check chk_ac16_hash
 CASE="AC16 the replay clone reads the owner's risk_paths offline; a risk_paths edit misses the cache"; check chk_ac16_policy
+CASE="AC16 no automation-profile.sh beside the helpers: a fixed non-null risk_policy_hash, stable, cached"; check chk_ac16_policy_absent
 CASE="AC17 scratch clones outside the checkout, caller unchanged, temp root empty"; check chk_ac17_clone
 CASE="AC18 an unreadable verdict is unscorable/verdict_unreadable, never scored"; check chk_ac18_unreadable
 CASE="AC19 gh failing, jq or git missing: one stderr line, unverified, nothing written"; check chk_ac19_failsafe
@@ -479,6 +504,7 @@ mutant no_ci_refusal '/^  _re_fail refused_ci ci /d' chk_ac20_ci
 mutant no_cache_lookup '/hit="\$(_re_cache_get /d' chk_ac16_history
 mutant origin_removed 's/remote set-url origin "\$up"/remote remove origin/' chk_ac16_policy
 mutant no_per_protocol_guard 's/^  for pn in file git ssh http https ftp ftps ext; do$/  for pn in; do/' chk_ac16_policy
+mutant absent_policy_unhashed 's/^    printf .automation-profile.sh absent\\n. | _re_git hash-object --stdin 2>\/dev\/null$/    :/' chk_ac16_policy_absent
 mutant config_env_passed 's/ -u GIT_CONFIG_PARAMETERS -u GIT_CONFIG_COUNT / /' chk_ac16_policy
 
 echo "RESULT: $pass passed, $fail failed"
