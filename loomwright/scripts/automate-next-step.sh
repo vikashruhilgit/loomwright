@@ -2106,7 +2106,7 @@ ns_coordinator_next_json() {
          command: ("bash " + $h + "/automate-lanes.sh lane-status " + $rf),
          message: ("reconcile — " + ($live | tostring) + " lane(s) of this run are not closed out: run `bash " + $h + "/automate-lanes.sh lane-status " + $rf
            + "` (lanes.md §14 step 3) and act on each lane line: a lane `merged` ⇒ `lane-convert-ready <lane_dir>` then `bash " + $h + "/automate-lanes.sh fleet-closeout " + $rf
-           + "` (step 10); every wave lane converted ⇒ wave-build (step 9); a lane running or held ⇒ arm lane-wait (step 8). Once fleet-closeout prints `lock kept`, call automate-next-step again: it names the next wave")}
+           + "` (step 10); a lane `no_pr_stop` ⇒ raise its AUT-NOPR question (Defer / Drop) from `lane-status " + $rf + " --inbox`, never as closing text (cannot ask ⇒ leave it there), while the other lanes go on; every wave lane converted ⇒ wave-build (step 9); a lane running or held ⇒ arm lane-wait (step 8). Once fleet-closeout prints `lock kept`, call automate-next-step again: it names the next wave")}
       elif $left > 0 then
         {next: "plan_wave", queue_left: $left, first_lane: $first,
          command: ("bash " + $h + "/automate-helpers.sh plan-waves " + $rf + " --max " + $n),
