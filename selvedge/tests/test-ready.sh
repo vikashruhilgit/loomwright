@@ -45,7 +45,6 @@ export SELVEDGE_TEST_KEY="$TMP/key.pem" SELVEDGE_TEST_CERT="$TMP/cert.pem"
 cat >"$TMP/driver.mjs" <<'JS'
 import http from 'node:http';
 import https from 'node:https';
-import net from 'node:net';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 const lib = process.env.SELVEDGE_LIB;
@@ -123,9 +122,9 @@ out.constants = { interval: R.READY_POLL_INTERVAL_MS, excerpt: R.READY_BODY_EXCE
   const res = await R.pollReady({ config: { origins: ['http://localhost:1'], allow_remote: false, allow_remote_mutation: false, read_only: false, comment: { read_values: false, redact: ['SECRET-[a-z]+\\n[a-z]+'] }, ready: { url, status: 200, timeout_s: 1 } }, now: clock.now, sleep: clock.sleep });
   out.first_line = { ...res, redacted: C.REDACTED };
 }
-{ // a down app (a closed port): no answer
-  const probe = net.createServer(); await new Promise((r) => probe.listen(0, '127.0.0.1', r));
-  const port = probe.address().port; await new Promise((r) => probe.close(r));
+{ // a down app (a closed port): no answer. Port 2, never a released listen(0) port: the poll's own
+  // guard proxy can be given that one, and would answer 400 itself.
+  const port = 2;
   const clock = fakeClock();
   out.down = await R.pollReady({ config: cfg(`http://localhost:${port}/health`, { timeout_s: 1 }), now: clock.now, sleep: clock.sleep });
 }

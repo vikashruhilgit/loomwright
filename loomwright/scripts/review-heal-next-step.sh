@@ -1441,8 +1441,34 @@ rh_ready_head() {
   return 1
 }
 
+# rh_is_git_push <command> — 0 when the command is a `git push` in any spelling: words split on spaces and tabs,
+# leading NAME=value env assignments skipped, `git` (or a path ending /git) the first word, git's global options
+# skipped (-C, -c and a bare --git-dir/--work-tree/--namespace take a separate value; any other -x or
+# --x[=v] is one word), then `push` as a whole word. A refused push in any of those forms is a push failure.
+rh_is_git_push() {
+  local w i=0 n
+  IFS=$' \t' read -r -a w <<<"$1" || true
+  n=${#w[@]}
+  while [ "$i" -lt "$n" ]; do
+    case "${w[$i]}" in
+      [A-Za-z_]*=*) case "${w[$i]%%=*}" in *[!A-Za-z0-9_]*) break ;; esac; i=$((i + 1)) ;;
+      *) break ;;
+    esac
+  done
+  [ "$i" -lt "$n" ] || return 1
+  case "${w[$i]}" in git|*/git) i=$((i + 1)) ;; *) return 1 ;; esac
+  while [ "$i" -lt "$n" ]; do
+    case "${w[$i]}" in
+      -C|-c|--git-dir|--work-tree|--namespace) i=$((i + 2)) ;;
+      -*) i=$((i + 1)) ;;
+      *) break ;;
+    esac
+  done
+  [ "$i" -lt "$n" ] && [ "${w[$i]}" = push ]
+}
+
 rh_fix() {
-  local why af pf ws live
+  local why af pf ws live cmd
   if [ "$(rj "$ANSWER" pushed)" != true ]; then
     why="$(rj "$ANSWER" refold_refused)"; pf="$(rj "$ANSWER" push_failed)"; ws="$(rj "$ANSWER" worker_stopped)"
     if [ -n "$ws" ]; then
@@ -1472,6 +1498,28 @@ rh_fix() {
     elif [ "${pf#write_seat_}" != "$pf" ]; then
       # a write seat failed or was tampered with: no push was attempted — never a push to retry
       rh_escalate_to push_failed other "$(st last_fixable_count)" "push_failed — $pf"
+    elif [ "${pf#command_refused}" != "$pf" ] && cmd="${pf#command_refused}" && cmd="${cmd#:}" && cmd="${cmd%% — *}" \
+         && rh_is_git_push "$cmd"; then
+      # a refused `git push` reported as command_refused (in any form: `git -C <p> push`, an env prefix, extra
+      # whitespace) is still the push failure below (cause `push`, the command kept in the detail): its fix commit
+      # is on the checkout, and RECONCILE's push retry keys on it
+      rh_escalate_to push_failed push "$(st last_fixable_count)" "push_failed — $pf"
+    elif [ "${pf#command_refused}" != "$pf" ]; then
+      # the allowlist refused a command the worker needed (#1113): nothing was committed for a push to retry, so
+      # cause `other`, never `push_failed`. The live head is read first: the refusal was seen on the round's head,
+      # and a head that moved since was never judged — its checks are not this drain's to report.
+      live="$(rh_gh pr view "$PR" --json headRefOid | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+      if ! rh_sha_ok "$live"; then
+        # pr_unreadable is a network-capable reason (rh_net_step, automate-next-step.sh ns_net_detail): its detail
+        # carries gh's own error and the command only — never the worker's why, whose words could turn a refused
+        # read (a 401) into a `network` cause; a command that itself reads as network is left out too
+        cmd="${pf%% — *}"; ! net_transient "$cmd" || cmd="command_refused (its command line left out: it reads as a network error)"
+        rh_escalate_to pr_unreadable other "$(st last_fixable_count)" "pr_unreadable — the fix worker reported $cmd and gh pr view could not read the PR head$(rh_read_why)"
+      elif [ "$live" != "$(st head_sha)" ]; then
+        rh_escalate_to command_refused other "$(st last_fixable_count)" "$pf (seen on head $(st head_sha); the PR head has since moved to $live, which this drain did not judge — its checks are not reported here)" "$(st head_sha)"
+      else
+        rh_escalate_to command_refused other "$(st last_fixable_count)" "$pf (seen on head $(st head_sha), still the PR head)" "$(st head_sha)"
+      fi
     else
       # the push itself was refused (a publish-guard deny, a rejected push): escalation_cause push_failed — the
       # precise cause /automate's RECONCILE keys its push retry on (the fix commit is on the checkout, unpushed)
@@ -1743,7 +1791,8 @@ rh_result() {
        "  escalation_run_id: " + (if (.escalation_run_id // "null") == "null" then "null" else (.escalation_run_id | tojson) end),
        "  escalation_attempt: " + (if ((.escalation_attempt // "") | test("^[0-9]+$")) then .escalation_attempt else "null" end),
        "  escalation_sha: " + (if (.escalation_sha // "null") == "null" then "null" else (.escalation_sha | tojson) end),
-       (if .escalation_cause == "network" then "  escalation_error: " + ((.escalation_error // "") | tojson) else empty end)
+       (if .escalation_cause == "network" then "  escalation_error: " + ((.escalation_error // "") | tojson) else empty end),
+       (if .esc_reason == "command_refused" then "  summary: " + ((.esc_detail // "") | tojson) else empty end)
      else empty end),
     (if (.checks_untrusted // []) | length > 0 then "  checks_untrusted:", (.checks_untrusted[] | "    - {check: " + (.check | tojson)
         + ", reason: " + (.reason | bare) + ", run_id: " + (if .run_id == null then "null" else (.run_id | tojson) end) + "}") else empty end),
@@ -1781,10 +1830,10 @@ rh_finish() {
     case "${sd##*/}" in loomwright-drain-seat-rh-*) [ -d "$sd" ] && rm -rf -- "$sd" ;; esac
   fi
   # a claim exit's message is its detail (`claimed by <holder> …`, or the fix for a missing holder); so are the
-  # unarmed guard's (`test_guard_unarmed: <reason> — …`) and the trusted-root refusal's (the paths, or the cause),
-  # the slug still leading each
+  # unarmed guard's (`test_guard_unarmed: <reason> — …`), the trusted-root refusal's (the paths, or the cause) and a
+  # refused command's (`command_refused: <command> — <why> (seen on head …)`), the slug still leading each
   r="$(st esc_reason)"
-  case "$r" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session|test_guard_unarmed|trusted_root_changed|trusted_root_unreadable) r="$(st esc_detail)" ;; esac
+  case "$r" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session|test_guard_unarmed|trusted_root_changed|trusted_root_unreadable|command_refused) r="$(st esc_detail)" ;; esac
   rh_emit done finish "$("$JQ" -cn --arg d "$(st decision)" --arg t "$(st termination_reason)" --arg f "$RESULT_PATH" \
       --arg b "$(st result_text)" --arg r "$r" '{decision: $d,
       termination_reason: (if $t == "" then null else $t end), result_file: $f, review_heal_result: $b}

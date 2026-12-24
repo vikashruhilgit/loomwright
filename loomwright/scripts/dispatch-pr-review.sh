@@ -158,7 +158,11 @@
 #   in either list protects or grants nothing (probe: fixtures/drain-allowlist-probe.json
 #   `edit_rules_cover_write`),
 #   the EXACT `Bash(git push origin HEAD:<head-ref>)` — NEVER a bare or wildcarded
-#   `git push` — `Bash(gh pr view|diff|comment:*)`, `Bash(jq *)`, one absolute-path
+#   `git push` — `Bash(gh pr view|diff|comment:*)`, the two read-only CI reads
+#   (`DRAIN_CI_READS`: `gh run view` and `gh pr checks`, each a `:*` prefix rule, in every drain;
+#   no other `gh run` subcommand), the default test entry points (`DRAIN_TEST_COMMANDS`: the
+#   checkout's `bash scripts/ci-local.sh --affected` prefix rule and `bash loomwright/scripts/test-<name>.sh`
+#   with or without arguments; normal drains only), `Bash(jq *)`, one absolute-path
 #   `Bash(bash <scripts>/<name> *)` per drain script (GitHub API reads via the
 #   read-only `drain-gh-read.sh`; NO raw `gh api` entry, which would admit a merge; the claim entries: exactly seven
 #   `<scripts>/pr-claim.sh <sub> *` — assert, scope, holder, session-check, take, renew-if-due, release;
@@ -175,8 +179,9 @@
 #   `LOOMWRIGHT_PR_IS_FORK=1`, `drain_review_only`) gets no write rule at all: no
 #   `Edit(./**)`, no `git add` / `git commit` / `git push`, no write-run.sh, no
 #   release-refold.sh (it commits and runs the checkout's bump-version.sh), no
-#   double-declared test/lint runner (it runs the checkout's code) and no seat
-#   scratch dir — its push is denied by the tool list, not only by the driver's step
+#   default test entry point and no double-declared test/lint runner (each runs the
+#   checkout's code) and no seat scratch dir; the two CI reads stay — its push is
+#   denied by the tool list, not only by the driver's step
 #   choice. If this `claude` build's `--help` no longer advertises a headless
 #   allowlist-honouring mode (`--permission-mode` / `dontAsk` / `--allowedTools` /
 #   `--disallowedTools` all present), the dispatcher exits 0 printing
@@ -420,6 +425,17 @@ DRAIN_SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 # are one copy. Never widen the allowlist to a second folder instead. The real launch
 # refuses (PLUGIN_ROOT_UNRESOLVED, step ②c) when this is not a loomwright plugin root.
 DRAIN_PLUGIN_ROOT="$(cd "$DRAIN_SCRIPT_DIR/.." 2>/dev/null && pwd)"
+# DRAIN_CI_READS — the two read-only CI reads, in EVERY drain (review-only included: a drain that cannot fix
+# needs them most, to say why a check is red). Only `view` of `gh run`: rerun, cancel and delete stay refused,
+# and there is still no raw `gh api` (drain-gh-read.sh is the API read path). Probed under dontAsk:
+# drain-allowlist-probe.json `default_ci_reads_and_tests`.
+DRAIN_CI_READS="Bash(gh run view:*),Bash(gh pr checks:*)"
+# DRAIN_TEST_COMMANDS — the default test entry points, NORMAL drains only (each runs the checkout's code,
+# which on a fork PR is the author's). Plugin code, not a repo file, so decision R2 holds: a repo alone still
+# cannot widen the list. The affected plan only, never the full ci-local.sh pool; the suite rule needs both
+# forms, because a `*` inside the path makes the trailing ` *` need at least one argument (probed, same arm).
+# A rule naming a path another repo does not have grants nothing there.
+DRAIN_TEST_COMMANDS="Bash(bash scripts/ci-local.sh --affected:*),Bash(bash loomwright/scripts/test-*.sh),Bash(bash loomwright/scripts/test-*.sh *)"
 
 # build_allowed_tools <head_ref> — the single shared construction for the
 # heal loop's exact tool needs. $1 is the resolved PR head ref for the scoped
@@ -452,10 +468,11 @@ DRAIN_PLUGIN_ROOT="$(cd "$DRAIN_SCRIPT_DIR/.." 2>/dev/null && pwd)"
 #     Normal drains only: a review-only drain runs no write seat. Its admission under
 #     dontAsk is pinned by test 57's list shape only, not by a live probe.
 #   - REVIEW-ONLY (drain_review_only): no Edit(./**), no git add/commit/push, no
-#     DRAIN_WRITE_SCRIPTS entry (write-run.sh, release-refold.sh), no seat dir rule and
-#     no drain_allowed_commands_extra runner (a test/lint runner executes the checkout's
-#     code — on a fork PR, the PR author's); reads, PR comments and the other plugin
-#     scripts stay. build_disallowed_tools adds the push deny.
+#     DRAIN_WRITE_SCRIPTS entry (write-run.sh, release-refold.sh), no seat dir rule, no
+#     DRAIN_TEST_COMMANDS entry and no drain_allowed_commands_extra runner (a test/lint
+#     runner executes the checkout's code — on a fork PR, the PR author's); reads (the
+#     DRAIN_CI_READS pair included), PR comments and the other plugin scripts stay.
+#     build_disallowed_tools adds the push deny.
 # drain_review_only — the ONE review-only predicate: a fork PR (IS_FORK, read at step ④)
 # or a refused permission regime. On the DRY_RUN path IS_FORK is still the blank set beside
 # DISALLOWED_TOOLS (step ④ has not run), so the preview narrows on REGIME_REFUSED alone (the
@@ -487,13 +504,13 @@ build_allowed_tools() {
     scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/pr-claim.sh ${s} *)"
   done
   if [ "$ro" -eq 1 ]; then
-    printf 'Read,Grep,Glob,Task,Bash(git fetch:*),Bash(git checkout:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s' \
-      "$scripts"
+    printf 'Read,Grep,Glob,Task,Bash(git fetch:*),Bash(git checkout:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),%s,Bash(jq *)%s' \
+      "$DRAIN_CI_READS" "$scripts"
     return 0
   fi
   [ -z "${SEAT_DIR:-}" ] || scripts="${scripts},Edit(/${SEAT_DIR}/**)"
-  printf 'Read,Grep,Glob,Task,Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git rev-parse HEAD),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
-    "$href" "$scripts" "$(drain_allowed_commands_extra)"
+  printf 'Read,Grep,Glob,Task,Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git rev-parse HEAD),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),%s,%s,Bash(jq *)%s%s' \
+    "$href" "$DRAIN_CI_READS" "$DRAIN_TEST_COMMANDS" "$scripts" "$(drain_allowed_commands_extra)"
 }
 
 # ---- Regime probe (decision R1 — refuse under a permissive ambient default) --

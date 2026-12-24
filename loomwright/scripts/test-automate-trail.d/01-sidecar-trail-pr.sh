@@ -43,6 +43,14 @@ r="$(bash "$H" sidecar-check "$SD/rh-escalation.md")"
 { printf '%s\n' "$RH_GOOD"; echo '- escalation_reason: check_pending'; } > "$SD/rh-escreason.md"
 r="$(bash "$H" sidecar-check "$SD/rh-escreason.md")"
 case "$r" in "fail $SD/rh-escreason.md: "*"non-schema key escalation_reason") ok "a non-schema escalation_reason key still fails" ;; *) no "escalation_reason: $r" ;; esac
+# an ESCALATED command_refused drain carries `summary` (the command and why): a schema key there; on READY it fails
+{ printf '%s\n' "$RH_GOOD" | sed 's/^- decision: READY/- decision: ESCALATED/'; printf '%s\n' '- escalation_cause: other' \
+    '- summary: "command_refused: gh run view 1 --log — needs a CI log (seen on head 1e35336, still the PR head)"'; } > "$SD/rh-cmdref.md"
+r="$(bash "$H" sidecar-check "$SD/rh-cmdref.md")"
+[ "$r" = "ok $SD/rh-cmdref.md" ] && ok "an ESCALATED summary passes sidecar-check" || no "rh-cmdref: $r"
+{ printf '%s\n' "$RH_GOOD"; echo '- summary: "x"'; } > "$SD/rh-readysum.md"
+r="$(bash "$H" sidecar-check "$SD/rh-readysum.md")"
+case "$r" in "fail $SD/rh-readysum.md: "*"summary outside decision"*) ok "a READY summary fails sidecar-check" ;; *) no "rh-readysum: $r" ;; esac
 # the PR claim: `claim` is a schema key in v2 (the drain) and v1 (the default loop, whose claim exits also
 # carry `termination_reason`), so a sidecar carrying it passes; an unknown key still fails (ready_sha above).
 { printf '%s\n' "$RH_GOOD"; printf '%s\n' '- claim: held'; } > "$SD/rh-claim-v2.md"
