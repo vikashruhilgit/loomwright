@@ -1,4 +1,4 @@
-## CONFIG_INTEGRITY_CHECK
+## CONFIG_INTEGRITY_CHECK (run-start config check, the approved-state file and `config_integrity_check`)
 
 The result `scripts/config-integrity.sh check` prints: the ONE run-start config check that the Supervisor INIT and every `/automate` PICK call before an unattended run starts, and that the SessionStart hook runs as an advisory. Part 08a judges two legs — the Claude Code CLI against the floor in `docs/cli-floor.json` (and the owner-approved version), and whether Loomwright's hooks loaded in this session. The script's header is the code-level authority for the surface table, the item kinds, the statuses, their precedence and the park reasons; this file is the contract for the keys. It also defines the approved-state file and the `config_integrity_check` session-log event.
 
