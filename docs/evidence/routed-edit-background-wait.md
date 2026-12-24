@@ -124,4 +124,9 @@ newer than the run's start).
 
 `bash loomwright/scripts/adapters/providers/test-write-run.sh` passes (blocks D, KD and MW are the detached form).
 Each row of the brief's Pin mutations table was applied to a scratch copy of `loomwright/`, and the suite went red
-for every one of them (12 of 12).
+for every one of them (12 of 12). The refusal row's literal `refuse "write_launch_in_progress"` appears exactly once in
+code, in `launch_lock_refuse`, which both launch-lock checks call (the early check-only one and the last one, where
+`--start` takes the lock), so deleting that one line turns both off. Two cases pin the last check on its own: D6 (a
+live run's lock appears between the two checks) and D6b (two `--start` calls racing on one worktree: exactly one runs,
+the other refuses naming the running one's `--out`). WR12 pins that a `--wait` recovery never signals a recorded id
+now held by another program's group leader: each id is recorded with its `ps -o lstart=` start time.

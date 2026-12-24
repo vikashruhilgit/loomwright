@@ -107,7 +107,12 @@
 #                                 tree to clean; checked by --start, its runner and
 #                                 the blocking form. Checked again LAST, where
 #                                 --start alone takes the lock (and refuses here if
-#                                 another --start took it in between)
+#                                 another --start took it in between). `notes`
+#                                 name the holding run's --out when its lock
+#                                 records one. Unlike every other refusal, the
+#                                 tree is NOT the caller's: a live provider may be
+#                                 editing it, so the caller runs --wait on that
+#                                 --out, never a fix or a retry there
 #     write_tree_dirty            the worktree had uncommitted or untracked
 #                                 non-ignored changes (so a restore could not tell
 #                                 the provider's files from the caller's)
@@ -285,7 +290,8 @@
 #   error, any other pre-launch exit) writes write_failed, tree_restored true
 #   ("no CLI was started") to --out on its way out.
 #   A runner that died with no result (its pid gone, re-read after): --wait
-#   stops the provider's and the runner's process groups it recorded, then runs
+#   stops the provider's and the runner's process groups it recorded (each id
+#   with its start time, so a reused id is never signalled), then runs
 #   the same evaluate-and-restore (finish_post_launch) from the runner's saved
 #   pre-launch state and reports write_failed with tree_restored true, or
 #   write_git_tampered with tree_restored false when the restore cannot be
@@ -311,8 +317,12 @@
 # clamp) and leaves its registry entry, which the next run prunes as a dead
 # pid. A SIGKILL of the detached runner is recovered by the next --wait from
 # `<out>.run/`, which the provider could also write; it stops the provider's
-# group only when the runner had recorded it (pgrep and ps find it), and a pid
-# that another write-run.sh has reused reads as a live runner. With neither
+# group only when the runner had recorded it (pgrep and ps find it) and the group
+# is still the recorded one (its leader's `ps -o lstart=` start time, or with the
+# leader gone a member running write-run.sh or the provider CLI). A group that
+# is not is left alone and named in notes, so with no start time recorded (ps
+# could not read it) a provider still running is not stopped. A pid that
+# another write-run.sh has reused reads as a live runner. With neither
 # perl nor python3 the runner shares the caller's process group, so a kill of
 # that group stops it, unrestored until a --wait recovers it. The runner is not
 # registered in proc-registry.sh, so /janitor and the SessionStart summary do
@@ -396,6 +406,20 @@ json_str() {
   printf '"%s"' "$s"
 }
 
+# id_lstart <pid> — <pid>'s start time (`ps -o lstart=`, C locale, trimmed), or
+# nothing (no such process, or ps cannot read it).
+id_lstart() {
+  env LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'
+}
+
+# record_id <file> <pid> — <pid> to <file> atomically: line 1 the id (what every
+# reader takes with `head -n 1`), line 2 `lstart=<its start time>`, which
+# detached_stop_groups matches before it signals that group.
+record_id() {
+  printf '%s\nlstart=%s\n' "$2" "$(id_lstart "$2")" > "$1.tmp.$$" 2>/dev/null \
+    && mv -f "$1.tmp.$$" "$1" 2>/dev/null
+}
+
 # ---- parse args ---------------------------------------------------------------
 PROVIDER_ARG=""; SEAT=""; WORKTREE=""; PROMPT_FILE=""; OUT_FILE=""; RESTORE_SHA=""; RESTORE_MODE=0; CHECK_MODE=0
 START_MODE=0; WAIT_MODE=0; MAX_WAIT_ARG=""; MAX_WAIT_SET=0; RUNNER_ID=""
@@ -441,8 +465,7 @@ elif [ -n "$RUNNER_ID" ]; then
   DETACHED="runner"; RUN_ID="$RUNNER_ID"
   # Detached from the caller: a hangup of its terminal or session never stops the runner.
   trap '' HUP
-  printf '%s\n' "$$" > "$STATE_DIR/runner.pid.tmp.$$" 2>/dev/null \
-    && mv -f "$STATE_DIR/runner.pid.tmp.$$" "$STATE_DIR/runner.pid" 2>/dev/null
+  record_id "$STATE_DIR/runner.pid" "$$"
 elif [ "$WAIT_MODE" = "1" ]; then
   DETACHED="wait"
 fi
@@ -458,6 +481,8 @@ NAME=""; MODEL=""
 # (a temp file in the same dir, then mv), so a --wait never reads half of it.
 write_json() {
   local status="$1" changed="$2" restored="$3" notes="${4:-}" model_json dst="$OUT_FILE"
+  # A recovery's result names every recorded group it left alone (detached_stop_groups).
+  [ "$RECOVER" = "1" ] && [ -n "$STOP_NOTES" ] && notes="${notes:-$status}; $STOP_NOTES"
   if [ -n "$MODEL" ]; then model_json="$(json_str "$MODEL")"; else model_json="null"; fi
   [ -n "$DETACHED" ] && dst="$OUT_FILE.tmp.$$"
   {
@@ -510,23 +535,54 @@ run_unfinished() {
   [ -z "$st" ] || [ "$st" = "running" ]
 }
 
+# group_is_recorded <pgid> <id-file> — 0 when process group <pgid> is still the
+# one <id-file> recorded (record_id): its leader is live with the recorded start
+# time, or, the leader gone, a member still runs write-run.sh or the provider
+# CLI named in meta. A recovery runs exactly when the recorded runner is gone,
+# so the id may since have been reused by another program's group leader.
+group_is_recorded() {
+  local rec now cli
+  rec="$(st_get lstart "$2")"
+  now="$(id_lstart "$1")"
+  if [ -n "$now" ]; then
+    [ -n "$rec" ] && [ "$now" = "$rec" ]
+    return
+  fi
+  cli="$(st_get cli "$STATE_DIR/meta")"
+  case "$cli" in *[!A-Za-z0-9._-]*) cli="" ;; esac
+  ps -A -o pgid=,command= 2>/dev/null | awk -v g="$1" -v c="$cli" '
+    $1 == g && (index($0, "write-run.sh") || (c != "" && index($0, c))) { f = 1 }
+    END { exit (f ? 0 : 1) }'
+}
+
 # detached_stop_groups — a dead runner's leftovers: the provider's process group
 # and the runner's own, as recorded in the state dir. A group is signalled only
-# when it is still alive, is not this process's group, and is not 0 or 1.
+# when it is still alive, is not this process's group, is not 0 or 1, and is
+# still the recorded one (group_is_recorded); a group that is not is left alone
+# and named in STOP_NOTES, which a recovery's result carries. The KILL goes to a
+# group verified at the TERM that still has a member: a group id is not reused
+# while any member lives.
+STOP_NOTES=""
 detached_stop_groups() {
-  local self g live="" i=0
+  local self f g e live="" i=0
   self="$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')"
-  for g in "$(head -n 1 "$STATE_DIR/provider.pgid" 2>/dev/null)" "$(head -n 1 "$STATE_DIR/runner.pid" 2>/dev/null)"; do
+  for f in provider.pgid runner.pid; do
+    g="$(head -n 1 "$STATE_DIR/$f" 2>/dev/null)"
     case "$g" in ""|*[!0-9]*|0|1) continue ;; esac
     [ "$g" = "$self" ] && continue
     kill -0 -- -"$g" 2>/dev/null || continue
+    if ! group_is_recorded "$g" "$STATE_DIR/$f"; then
+      STOP_NOTES="${STOP_NOTES:+$STOP_NOTES; }process group $g (from $f) was not signalled: it is not the group that was recorded (start time differs or was never recorded), so it may be another program's, and a provider still running under it was not stopped"
+      continue
+    fi
     kill -s TERM -- -"$g" 2>/dev/null
     live="$live $g"
   done
   [ -n "$live" ] || return 0
   while [ "$i" -lt 10 ]; do
-    for g in $live; do kill -0 -- -"$g" 2>/dev/null && break; g=""; done
-    [ -z "$g" ] && return 0
+    e=""
+    for g in $live; do kill -0 -- -"$g" 2>/dev/null && { e="$g"; break; }; done
+    [ -z "$e" ] && return 0
     sleep 0.2; i=$((i + 1))
   done
   for g in $live; do kill -s KILL -- -"$g" 2>/dev/null; done
@@ -970,11 +1026,21 @@ launch_lock_busy() {
   fi
   [ "$DETACHED" = "start" ] && [ "$mode" = "take" ] || return 1
   if ! ( set -C; printf 'pid=%s\nrun_id=%s\nout=%s\n' "$$" "$RUN_ID" "$OUT_FILE" > "$LAUNCH_LOCK" ) 2>/dev/null; then
-    LL_NOTES="another --start took this worktree's launch lock first"
+    i=0
+    while [ ! -s "$LAUNCH_LOCK" ] && [ "$i" -lt 10 ]; do sleep 0.1; i=$((i + 1)); done
+    rid="$(st_get run_id "$LAUNCH_LOCK")"; lout="$(st_get out "$LAUNCH_LOCK")"
+    LL_NOTES="another --start (${rid:-unknown run}) took this worktree's launch lock first; wait for it with write-run.sh --wait --out ${lout:-<its --out>}"
     return 0
   fi
   LAUNCH_LOCK_TAKEN=1
   return 1
+}
+
+# launch_lock_refuse [check] — the ONE write_launch_in_progress refusal site,
+# called by both checks below (launch_lock_busy says which).
+launch_lock_refuse() {
+  launch_lock_busy "$@" && refuse "write_launch_in_progress" "$LL_NOTES"
+  return 0
 }
 
 # ---- pre-launch refusals (cheapest first; none starts a CLI or touches the tree)
@@ -1020,7 +1086,7 @@ if [ "$RECOVER" = "0" ]; then
 
   # Before write_tree_dirty: a live run's provider edits are not a dirty tree the
   # caller should clean. Check only; the lock is taken by the last refusal.
-  launch_lock_busy check && refuse "write_launch_in_progress" "$LL_NOTES"
+  launch_lock_refuse check
 
   [ -z "$(wgit status --porcelain --untracked-files=all 2>/dev/null)" ] \
     || refuse "write_tree_dirty" "the worktree has uncommitted or untracked changes; commit or remove them first"
@@ -1046,7 +1112,7 @@ if [ "$RECOVER" = "0" ]; then
 
   # Last, so no refusal after the take leaves the lock held: the re-check, then
   # --start's O_EXCL take (a --start that raced past the check refuses here).
-  launch_lock_busy && refuse "write_launch_in_progress" "$LL_NOTES"
+  launch_lock_refuse
 fi
 
 # ---- --start: hand the launch to a detached runner (header §"DETACHED MODE") ------
@@ -1065,7 +1131,7 @@ if [ "$DETACHED" = "start" ]; then
   # --out is left as it is, and only this run's own lock goes. A meta that is
   # NOT a live run's (a leftover that could not be removed) is a plain start
   # failure, written, so --out never keeps an older run's final status.
-  if ! ( set -C; printf 'run_id=%s\nname=%s\nmodel=%s\nseat=%s\nstart_pid=%s\n' "$RUN_ID" "$NAME" "$MODEL" "$SEAT" "$$" > "$STATE_DIR/meta" ) 2>/dev/null; then
+  if ! ( set -C; printf 'run_id=%s\nname=%s\nmodel=%s\nseat=%s\nstart_pid=%s\ncli=%s\n' "$RUN_ID" "$NAME" "$MODEL" "$SEAT" "$$" "$PROVIDER_CLI_NAME" > "$STATE_DIR/meta" ) 2>/dev/null; then
     if run_unfinished "$OUT_FILE"; then
       [ "$LAUNCH_LOCK_TAKEN" = "1" ] && rm -f "$LAUNCH_LOCK" 2>/dev/null
       out_held_exit
@@ -1082,8 +1148,7 @@ if [ "$DETACHED" = "start" ]; then
   ( _lpc_exec bash "$SCRIPT_DIR/write-run.sh" --runner "$RUN_ID" --provider "$PROVIDER_ARG" --seat "$SEAT" \
       --worktree "$WT" --prompt "$STATE_DIR/prompt" --out "$OUT_FILE" ) </dev/null >"$STATE_DIR/runner.log" 2>&1 &
   START_RUNNER_PID=$!
-  printf '%s\n' "$START_RUNNER_PID" > "$STATE_DIR/runner.pid.tmp.$$" 2>/dev/null \
-    && mv -f "$STATE_DIR/runner.pid.tmp.$$" "$STATE_DIR/runner.pid" 2>/dev/null
+  record_id "$STATE_DIR/runner.pid" "$START_RUNNER_PID"
   # The lock now names the runner (atomic replace), so it stays held after --start
   # exits — unless the runner has already finished and released it.
   if [ "$(st_get run_id "$LAUNCH_LOCK")" = "$RUN_ID" ]; then
@@ -1614,7 +1679,7 @@ if [ "$RECOVER" = "1" ]; then
     exit 0
   fi
   LAUNCHED=1
-  finish_post_launch "write_failed" "the detached runner died before it wrote a result (pid ${R_RUNNER_PID:-unknown}); --wait stopped the process groups it had recorded and checked the tree against the runner's saved pre-launch state"
+  finish_post_launch "write_failed" "the detached runner died before it wrote a result (pid ${R_RUNNER_PID:-unknown}); --wait stopped the process groups it had recorded that were still the recorded ones and checked the tree against the runner's saved pre-launch state"
   printf 'write-run.sh --wait: the detached runner died; %s — the result is in %s\n' "$(out_status)" "$OUT_FILE"
   exit 0
 fi
@@ -1704,8 +1769,7 @@ detached_record_pgid() {
     for c in $(pgrep -P "$RUNNER_SELF" 2>/dev/null); do
       pg="$(ps -o pgid= -p "$c" 2>/dev/null | tr -d ' ')"
       if [ -n "$pg" ] && [ "$pg" = "$c" ]; then
-        printf '%s\n' "$c" > "$STATE_DIR/provider.pgid.tmp" 2>/dev/null \
-          && mv -f "$STATE_DIR/provider.pgid.tmp" "$STATE_DIR/provider.pgid" 2>/dev/null
+        record_id "$STATE_DIR/provider.pgid" "$c"
         return 0
       fi
     done

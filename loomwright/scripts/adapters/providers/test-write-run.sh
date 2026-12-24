@@ -72,7 +72,10 @@
 #      the live run's own --out leaves it reading running (D3e); the caller's
 #      whole process group SIGKILLed mid-wait leaves a runner that still ends
 #      write_timeout with the tree clean (D4); a SIGKILLed runner -> --wait stops
-#      the provider's group, restores and reports write_failed (D5)
+#      the provider's group, restores and reports write_failed (D5); a lock a
+#      live run took between the two launch-lock checks, and two --start calls
+#      racing, give exactly one run and one write_launch_in_progress naming the
+#      live run's --out (D6)
 #   KD. the detached bound: default 1800, clamp 3600, the config key read, the
 #      env overriding it, invalid values -> 1800, a marked worktree reading its
 #      run root's config, and the blocking form ignoring the key (420)
@@ -87,6 +90,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WRITE="$HERE/write-run.sh"
+# shellcheck source=../../wait-lib.sh
+. "$HERE/../../wait-lib.sh"
 
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass+1)); }
@@ -150,7 +155,8 @@ reap_runners() {
   local d g p
   for d in "$TMP"/*.run; do
     [ -d "$d" ] || continue
-    for g in $(cat "$d/provider.pgid" "$d/runner.pid" 2>/dev/null); do reap_group "$g"; done
+    # Line 1 of each is the id (line 2 its recorded start time).
+    for g in $(head -n 1 "$d/provider.pgid" 2>/dev/null) $(head -n 1 "$d/runner.pid" 2>/dev/null); do reap_group "$g"; done
   done
   for g in $(cat "$TMP/runners.list" "$TMP/callers.list" 2>/dev/null); do reap_group "$g"; done
   # The WR cases' fake runners (`sleep` named write-run.sh), only while still that.
@@ -873,8 +879,10 @@ D5_STATE="$TMP/out-d5.json.run"
 poll_for "$D5_STATE/provider.pgid" 15; poll_for "$TMP/ran-d5" 15
 D5_PG="$(head -n 1 "$D5_STATE/provider.pgid" 2>/dev/null)"; D5_RUNNER="$(head -n 1 "$D5_STATE/runner.pid" 2>/dev/null)"
 assert_eq "D5 the runner recorded the provider's process group" "1" "$( [ -n "$D5_PG" ] && [ "$D5_PG" != "$D5_RUNNER" ] && echo 1 || echo 0)"
+assert_eq "D5 both recorded ids carry their start time" "1:1" \
+  "$(sed -n '2s/^lstart=..*/1/p' "$D5_STATE/provider.pgid" 2>/dev/null):$(sed -n '2s/^lstart=..*/1/p' "$D5_STATE/runner.pid" 2>/dev/null)"
 kill -s KILL "$D5_RUNNER" 2>/dev/null
-sleep 1
+wait_for_pid_gone "$D5_RUNNER" 10
 assert_eq "D5 with the runner dead, the provider still runs" "running:alive" "$(jf d5 .write_status):$(kill -0 -- -"$D5_PG" 2>/dev/null && echo alive || echo gone)"
 run_wait d5 30
 assert_eq "D5 --wait exits 0: write_failed, tree_restored true" "0:write_failed:true" "$WRC:$(jf d5 .write_status):$(jf d5 .tree_restored)"
@@ -886,6 +894,53 @@ assert_eq "D5 the state dir and the launch lock are removed" "absent:absent" "$(
 mkstub d5b "printf 'after\\n' > src.txt"
 run_start d5b "$P_MAIN" worker; wait_final d5b
 assert_eq "D5 a new --start runs after the recovery" "0:ok" "$WRC:$(jf d5b .write_status)"
+reset_d
+# D6: the LAST launch-lock check. A live run takes the lock after the early
+# check — planted here by the jq wrapper repo_settings_check runs on the
+# checkout's .claude/settings.json, between the two checks: --start refuses
+# write_launch_in_progress there, its notes name the live run's --out, and it
+# leaves no state dir and the live run's lock as it was.
+( exec -a write-run.sh sleep 60 ) &
+D6_FAKE=$!
+echo "$D6_FAKE" >> "$TMP/fakes.list"
+D6_JQ="$TMP/d6-jq"
+cat > "$D6_JQ" <<EOF
+#!/bin/bash
+case "\$*" in
+  *'.claude/settings.json'*) [ -e '$LOCK' ] || printf 'pid=%s\nrun_id=wr-d6-live\nout=%s\n' '$D6_FAKE' '$TMP/out-d6-live.json' > '$LOCK' ;;
+esac
+exec '$(command -v jq)' "\$@"
+EOF
+chmod +x "$D6_JQ"
+mkdir -p "$WT/.claude"; printf '{}\n' > "$WT/.claude/settings.json"
+mkstub d6 "printf 'raced\\n' > src.txt"
+run_start d6 "$P_MAIN" worker LOOMWRIGHT_JQ_BIN="$D6_JQ"
+assert_refusal d6 "D6 a lock taken between the two checks" "write_launch_in_progress"
+assert_has "D6 the notes name the live run's --out" "$(jf d6 .notes)" "--wait --out $TMP/out-d6-live.json"
+assert_eq "D6 no state dir; the live run's lock untouched; no CLI ran" "absent:wr-d6-live:no" \
+  "$(present "$TMP/out-d6.json.run"):$(sed -n 's/^run_id=//p' "$LOCK" 2>/dev/null):$(ran d6)"
+kill -s KILL "$D6_FAKE" 2>/dev/null; wait "$D6_FAKE" 2>/dev/null
+rm -f "$WT/.claude/settings.json"
+reset_d
+# D6b: two --start calls racing on one worktree: exactly one runs, the other
+# refuses write_launch_in_progress naming the running one's --out.
+mkstub d6b 'sleep 4' 'exit 0'
+D6_PIDS=""
+for d6l in d6x d6y; do
+  ( env PATH="$TMP/stub-d6b:$PATH" bash "$WRITE" --start --provider "$P_MAIN" --seat worker \
+      --worktree "$WT" --prompt "$PROMPT" --out "$TMP/out-$d6l.json" >/dev/null 2>&1 ) &
+  D6_PIDS="$D6_PIDS $!"
+done
+# shellcheck disable=SC2086
+wait $D6_PIDS 2>/dev/null
+head -n 1 "$TMP/out-d6x.json.run/runner.pid" >> "$TMP/runners.list" 2>/dev/null
+head -n 1 "$TMP/out-d6y.json.run/runner.pid" >> "$TMP/runners.list" 2>/dev/null
+D6_ST="$(printf '%s\n%s\n' "$(jf d6x .write_status)" "$(jf d6y .write_status)" | env LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "D6b two racing --start calls: one running, one write_launch_in_progress" "running write_launch_in_progress" "$D6_ST"
+if [ "$(jf d6x .write_status)" = "running" ]; then D6_WIN=d6x; D6_LOSE=d6y; else D6_WIN=d6y; D6_LOSE=d6x; fi
+assert_has "D6b the refusal names the running one's --out" "$(jf "$D6_LOSE" .notes)" "--wait --out $TMP/out-$D6_WIN.json"
+wait_final "$D6_WIN"
+assert_eq "D6b the running one ends ok, tree clean" "0:ok:" "$WRC:$(jf "$D6_WIN" .write_status):$(tree_state)"
 reset_d
 
 echo ""
@@ -1044,6 +1099,32 @@ assert_eq "WR11 a runner dead late in the budget -> exit 3, running, state kept"
 wait "$FAKE" 2>/dev/null
 run_wait wr11 5
 assert_eq "WR11 the next --wait recovers it at once -> write_failed" "0:write_failed" "$WRC:$(jf wr11 .write_status)"
+# WR12: recorded ids now held by another program's group leaders (reused pids)
+# are never signalled: runner.pid with a start time that differs, provider.pgid
+# with none recorded. Both groups survive the recovery, which still ends and
+# names them in notes.
+if command -v perl >/dev/null 2>&1; then
+  printf 'sleep 300\n' > "$TMP/wr12-foreign.sh"
+  perl -e 'setpgrp; exec { $ARGV[0] } @ARGV' bash "$TMP/wr12-foreign.sh" >/dev/null 2>&1 &
+  WR12_A=$!
+  perl -e 'setpgrp; exec { $ARGV[0] } @ARGV' bash "$TMP/wr12-foreign.sh" >/dev/null 2>&1 &
+  WR12_B=$!
+  printf '%s\n%s\n' "$WR12_A" "$WR12_B" >> "$TMP/callers.list"
+  wait_for_cmd 10 kill -0 -- -"$WR12_A"; wait_for_cmd 10 kill -0 -- -"$WR12_B"
+  wr_state wr12
+  printf '%s\nlstart=Mon Jan  1 00:00:00 2001\n' "$WR12_A" > "$TMP/out-wr12.json.run/runner.pid"
+  printf '%s\n' "$WR12_B" > "$TMP/out-wr12.json.run/provider.pgid"
+  run_wait wr12 10
+  assert_eq "WR12 the recovery still ends -> exit 0, write_failed" "0:write_failed" "$WRC:$(jf wr12 .write_status)"
+  assert_eq "WR12 both unrelated group leaders at the recorded ids survive" "alive:alive" \
+    "$(kill -0 -- -"$WR12_A" 2>/dev/null && echo alive || echo gone):$(kill -0 -- -"$WR12_B" 2>/dev/null && echo alive || echo gone)"
+  assert_has "WR12 notes name the runner's group left alone" "$(jf wr12 .notes)" "process group $WR12_A (from runner.pid) was not signalled"
+  assert_has "WR12 notes name the provider's group left alone" "$(jf wr12 .notes)" "process group $WR12_B (from provider.pgid) was not signalled"
+  kill -s KILL -- -"$WR12_A" 2>/dev/null; kill -s KILL -- -"$WR12_B" 2>/dev/null
+  wait "$WR12_A" "$WR12_B" 2>/dev/null
+else
+  ok "WR12 skipped: no perl to make a group leader"
+fi
 reset_d
 # WR8: the checkout removed while the CLI ran (a drain's or a worker's
 # worktree removed by its owner): the runner runs no git there and says so.
