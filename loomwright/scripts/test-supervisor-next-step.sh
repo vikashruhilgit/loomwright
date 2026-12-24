@@ -85,6 +85,17 @@
 #       (brief → failed/: --continue takes the legacy path, so no resumable park), present or host-mode
 #       not_applicable ⇒ the spawn; and no
 #       config.json / env read of the skip exists in scripts, skills, agents or commands (AC12).
+#   CI  THE RUN-START CONFIG CHECK AT INIT (config-integrity.sh; the floor read from docs/cli-floor.json, never
+#       typed here). Every other leg points SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD at a `match` stub (cfgstub);
+#       these cases point it back at the real script with the stub `claude` of fixtures/config-integrity/
+#       first on PATH, or at an answer file. H6: unattended, the CLI below the floor ⇒ the init park
+#       config_integrity_cli_below_min, the brief still in pending/, no arm / branch / worktree / spawn, claude
+#       run with --version only. E2: attended, hooks_not_loaded (no marker) or drift ⇒ one stderr warning + the
+#       config_integrity_<status> record, then acquire; attended cli_below_min / unreadable park. R1: garbage
+#       from claude, an empty / unrecognised / non-JSON answer ⇒ config_integrity_unreadable. R6(c): exit 1
+#       with a match answer parks. Every refusing status parks --non-interactive, --subagent and a phase
+#       session. match and absent print the same instruction. R6(f): the seam set with HERMETIC_TEST_ENV
+#       unset is ignored — the real check runs and parks.
 #   D   DOC MIRROR. docs/result-schemas/supervisor-result.md §"supervisor next-step instruction" names
 #       exactly the driver's `case` arms and its `what` values, and its `do` values are a subset of the
 #       shared closed enum.
@@ -110,6 +121,11 @@
 #         MTk a .supervisor/config.json read of the skip            ⇒ TG (AC12)
 #         MTn INIT parks on the arm's exit code alone (no marker read) ⇒ TG (INIT host-mode not_applicable)
 #         MTc the Phase 3 stop back to a resumable checkpoint        ⇒ TG (execute marker check)
+#         MCa the config check after the pending/ → in-progress/ move ⇒ CI H6
+#         MCc `|| true` on the seam call (MCc2: on the real call)     ⇒ CI R6(c) (MCc2: CI R6(f))
+#         MCf the seam honoured without HERMETIC_TEST_ENV=1          ⇒ CI R6(f)
+#         MCw the attended hooks_not_loaded / drift branch parks     ⇒ CI E2
+#         MCd the attended warn's Decisions Log op dropped           ⇒ CI E2
 #
 # ENV: SN_CASES="<a> <b>" runs only those golden cases (G only); SN_SKIP_MUTANTS=1 skips M.
 #   SN_WRITE_EXPECTED=1 (authoring only, honoured only together with SN_CASES): each selected case's
@@ -175,6 +191,15 @@ printf "%s\n" "armfail $*" >> "$SN_REC_LOG"
 printf "%s\n" "guard_arm_failed: no session id" >&2
 exit 3
 '
+# CFG_BODY — the run-start config check seam (SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD, honoured only under
+# HERMETIC_TEST_ENV=1): logs its argv to $SN_CFG_LOG, prints $SN_CFG_OUT_FILE's content (default: a `match`
+# answer, so every golden case keeps its bytes) and exits $SN_CFG_RC (default 0)
+CFG_BODY='#!/usr/bin/env bash
+printf "%s\n" "$*" >> "${SN_CFG_LOG:-/dev/null}"
+if [ -n "${SN_CFG_OUT_FILE:-}" ]; then cat "$SN_CFG_OUT_FILE"
+else printf "%s\n" "{\"schema_version\":1,\"status\":\"match\",\"items\":[],\"message\":null}"; fi
+exit "${SN_CFG_RC:-0}"
+'
 GIT_ENV="GIT_CONFIG_NOSYSTEM=1 GIT_AUTHOR_NAME=golden GIT_AUTHOR_EMAIL=golden@example.invalid GIT_COMMITTER_NAME=golden GIT_COMMITTER_EMAIL=golden@example.invalid GIT_AUTHOR_DATE=2026-10-17T12:00:00Z GIT_COMMITTER_DATE=2026-10-17T12:00:00Z"
 
 norm() { # <file> — the normalised text on stdout
@@ -203,6 +228,7 @@ new_scratch() {
   printf '%s' "$GH_STUB_BODY" > "$CASE_BIN/gh"; chmod +x "$CASE_BIN/gh"
   printf '%s' "$REC_BODY" > "$CASE_BIN/rec"; chmod +x "$CASE_BIN/rec"
   printf '%s' "$ARMFAIL_BODY" > "$CASE_BIN/armfail"; chmod +x "$CASE_BIN/armfail"
+  printf '%s' "$CFG_BODY" > "$CASE_BIN/cfgstub"; chmod +x "$CASE_BIN/cfgstub"
   : > "$cw/rec.log"
   ( export HOME="$CASE_HOME"; eval "export $GIT_ENV"
     git init -q --bare "$cw/origin.git" && git -C "$cw/origin.git" symbolic-ref HEAD refs/heads/main \
@@ -229,11 +255,13 @@ in_case() {
     # LOOMWRIGHT_PHASE_DIR: an /automate phase session exports it, and the driver reads it as "unattended"
     # (every failing-arm case would park); a case that wants it sets it through its seams
     unset LOOMWRIGHT_GH_BIN SUPERVISOR_NEXT_STEP_FROM SUPERVISOR_NEXT_STEP_GUARD_CMD LOOMWRIGHT_HOST_MODE CLAUDE_PROJECT_DIR \
-      LOOMWRIGHT_PHASE_DIR LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS
+      LOOMWRIGHT_PHASE_DIR LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD \
+      CI_STUB_MODE CI_STUB_VERSION_LINE CI_STUB_ARGV_LOG SN_CFG_OUT_FILE SN_CFG_RC
     export HOME="$CASE_HOME" PATH="$CASE_BIN:$PATH" GOLDEN_GH_TABLE="$CASE_GH" SN_REC_LOG="$CASE_DIR/rec.log"
     export SUPERVISOR_NEXT_STEP_RETRY_SECONDS=0
     eval "export $GIT_ENV"
     export SUPERVISOR_NEXT_STEP_GUARD_CMD="$CASE_BIN/rec guard"
+    export SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD="$CASE_BIN/cfgstub" SN_CFG_LOG="$CASE_DIR/cfg.log"
     export ROOT="$CASE_ROOT" SID="$CASE_SID" SN_SCRIPTS="$HERE"
     local n v
     while IFS= read -r n; do
@@ -1655,6 +1683,127 @@ echo "-- R. no per-subtask reviewer (AC9)"
 LEG_MSG=""
 if leg_reviewer "$DRIVER" "$INSTR"; then ok "R: no printed instruction and no driver line spawns code-reviewer"; else no "R: $LEG_MSG"; fi
 
+echo "-- CI. the run-start config check at INIT (config-integrity.sh)"
+# The floor is read from docs/cli-floor.json, never typed here; "below" is one patch under it (0.0.0 when
+# its patch is 0 — still below). The mutant drivers run beside symlinks of scripts/ under $WORK, so
+# $WORK/docs stands in for ../docs (config-integrity.sh resolves the floor file relative to itself).
+[ -e "$WORK/docs" ] || ln -s "$HERE/../docs" "$WORK/docs"
+CI_FLOOR="$(jq -r '.min_cli' "$HERE/../docs/cli-floor.json")"
+CI_BELOW="$(printf '%s' "$CI_FLOOR" | awk -F. '{ if ($3 > 0) printf "%s.%s.%d", $1, $2, $3 - 1; else printf "0.0.0" }')"
+CI_REAL="SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD=bash $HERE/config-integrity.sh"
+# ci_answer <status> <exit> — a seam answer file (the check's own JSON shape, an item naming the cause)
+ci_answer() {
+  local f="$CASE_DIR/cfg.answer"
+  jq -cn --arg s "$1" '{schema_version: 1, status: $s, items: [{kind: "cli", name: "version", why: "seam"}], message: "seam answer \($s)"}' > "$f"
+  printf 'SN_CFG_OUT_FILE=%s\nSN_CFG_RC=%s\n' "$f" "$2"
+}
+# ci_drive <driver> <marker: yes|no> <seam lines or ""> <flags…> — the init-test-guard-unarmed-park
+# scratch (its arm succeeds: the rec seam), the stub `claude` first on PATH answering $CI_STUB_VERSION_LINE
+# (a seam line), then `--job <brief> <flags>`; NC_OUT / NC_RC the INIT instruction, nc.err its stderr.
+# <seam lines> may call ci_answer: they are evaluated after the scratch exists
+ci_drive() {
+  local drv="$1" mk="$2" ex="$3" d; shift 3
+  new_scratch "$FIX/init-test-guard-unarmed-park" || return 1
+  : > "$CASE_DIR/claude.argv"
+  if [ "$mk" = yes ]; then
+    d="$(bash -c '. "$1/run-root.sh" && lw_hooks_live_dir "$2"' _ "$HERE" "$CASE_ROOT")" && [ -n "$d" ] \
+      && mkdir -p "$d" && : > "$d/$CASE_SID" || return 1
+  fi
+  { printf 'PATH=%s\n' "$HERE/fixtures/config-integrity/bin:$CASE_BIN:$PATH"
+    printf 'CI_STUB_ARGV_LOG=%s\n' "$CASE_DIR/claude.argv"
+    [ -z "$ex" ] || eval "$ex"; } > "$CASE_DIR/ci.env"
+  SN_CALL_SEAMS="$CASE_DIR/ci.env"
+  sn_call "$drv" --job "$TG_JOB" "$@"
+  SN_CALL_SEAMS=/dev/null
+}
+# ci_parked <error> — the INIT park <error>: status failed, the brief still in pending/ (the instruction's
+# job names it there), no guard arm ran, no branch made, no worktree added, no spawn printed
+ci_parked() {
+  jqo --arg e "$1" --arg j "$TG_JOB" '.do == "park" and .step == "init" and .status == "failed" and .error == $e
+      and .job == $j and .branch == null and (.what == null) and (.message | test("config-integrity.sh check"))' \
+    && [ "$NC_RC" = 0 ] && [ -f "$CASE_ROOT/$TG_JOB" ] && [ ! -e "$CASE_ROOT/.supervisor/jobs/in-progress/${TG_JOB##*/}" ] \
+    && ! grep -q '^guard' "$CASE_DIR/rec.log" \
+    && [ "$(git -C "$CASE_ROOT" for-each-ref --format='%(refname)' refs/heads | wc -l | tr -d ' ')" = 1 ] \
+    && [ "$(git -C "$CASE_ROOT" worktree list | wc -l | tr -d ' ')" = 1 ]
+}
+# ci_warned <status> — attended and proceeding: the INIT Context-Keeper spawn (answered by acquire) carries
+# the config_integrity_<status> record, stderr is exactly one warning line naming it, the brief moved on
+ci_warned() {
+  jqo --arg d "Context-Keeper(operation: record_decision, phase: INIT, decision: \"config_integrity_$1\", " \
+      '.do == "spawn" and .step == "init" and .what == "context-keeper" and ([.ops[] | select(startswith($d))] | length) == 1' \
+    && [ "$(jq -r '.answer_arm' "$CASE_ROOT/.supervisor/logs/$CASE_SID.supervisor-next-step.json" 2>/dev/null)" = acquire ] \
+    && [ "$(wc -l < "$CASE_DIR/nc.err" | tr -d ' ')" = 1 ] && grep -q "warning: config_integrity_$1 " "$CASE_DIR/nc.err" \
+    && [ -f "$CASE_ROOT/.supervisor/jobs/in-progress/${TG_JOB##*/}" ]
+}
+ci_why() { printf '%s | %s' "$(printf '%s' "$NC_OUT" | head -c 260)" "$(head -c 200 "$CASE_DIR/nc.err" 2>/dev/null)"; }
+# H6 — unattended, the real check, the CLI one patch below the floor ⇒ cli_below_min, the check ran `claude --version` only
+ci_h6() { # <driver>
+  ci_drive "$1" yes "printf '%s\n' \"\$CI_REAL\" \"CI_STUB_VERSION_LINE=$CI_BELOW\"" --non-interactive || return 1
+  ci_parked config_integrity_cli_below_min && [ "$(cat "$CASE_DIR/claude.argv")" = "--version" ]
+}
+if ci_h6 "$DRIVER"; then ok "CI H6: unattended INIT, CLI $CI_BELOW < floor ⇒ the failed park config_integrity_cli_below_min, brief in pending/, no arm / branch / worktree / spawn; claude ran --version only"
+else no "CI H6: $(ci_why)"; fi
+# E2 — attended, the real check, the CLI at the floor, no hooks-live marker ⇒ one stderr warning + the record, then acquire
+ci_e2_warn() { # <driver>
+  ci_drive "$1" no "printf '%s\n' \"\$CI_REAL\" \"CI_STUB_VERSION_LINE=$CI_FLOOR\"" || return 1
+  ci_warned hooks_not_loaded || return 1
+  sn_call "$1" --result '{"confirmed":true}'
+  jqo '.do == "spawn" and .what == "preflight-sync"'
+}
+if ci_e2_warn "$DRIVER"; then ok "CI E2: attended INIT with hooks_not_loaded ⇒ one stderr warning + the config_integrity_hooks_not_loaded Decisions Log op, the run goes on to acquire"
+else no "CI E2 warn: $(ci_why)"; fi
+ci_drive "$DRIVER" yes "printf '%s\n' \"\$CI_REAL\" \"CI_STUB_VERSION_LINE=$CI_BELOW\""
+ci_parked config_integrity_cli_below_min && ok "CI E2: attended INIT with the CLI below the floor ⇒ the park config_integrity_cli_below_min (the floor is not attended-only)" \
+  || no "CI E2 attended cli_below_min: $(ci_why)"
+# R1 — the real check unreadable (the stub prints garbage) ⇒ config_integrity_unreadable, attended or not
+for ci_f in --non-interactive ""; do
+  ci_drive "$DRIVER" yes "printf '%s\n' \"\$CI_REAL\" CI_STUB_VERSION_LINE=garbage" $ci_f
+  ci_parked config_integrity_unreadable && ok "CI R1: ${ci_f:-attended} INIT, claude --version unreadable ⇒ the park config_integrity_unreadable" \
+    || no "CI R1 ${ci_f:-attended}: $(ci_why)"
+done
+# R1 (driver side) — an empty or unrecognised answer reads unreadable (fail-CLOSED), never match
+ci_r1_read() { # <driver> <answer text> <exit>
+  ci_drive "$1" no "printf '%s' '$2' > \"\$CASE_DIR/cfg.answer\"; printf 'SN_CFG_OUT_FILE=%s\nSN_CFG_RC=%s\n' \"\$CASE_DIR/cfg.answer\" $3" --non-interactive || return 1
+  ci_parked config_integrity_unreadable
+}
+ci_r1_read "$DRIVER" "" 0 && ok "CI R1: an empty answer (exit 0) ⇒ config_integrity_unreadable" || no "CI R1 empty: $(ci_why)"
+ci_r1_read "$DRIVER" '{"status":"fine"}' 0 && ok "CI R1: an unrecognised status (exit 0) ⇒ config_integrity_unreadable" || no "CI R1 unrecognised: $(ci_why)"
+ci_r1_read "$DRIVER" 'not json' 1 && ok "CI R1: a non-JSON answer (exit 1) ⇒ config_integrity_unreadable" || no "CI R1 non-JSON: $(ci_why)"
+# R6(c) — the call's non-zero exit parks even when the answer reads match (no `|| true` can turn it green)
+ci_r6c() { # <driver> <flags…>
+  local drv="$1"; shift
+  ci_drive "$drv" no 'ci_answer match 1' "$@" || return 1
+  ci_parked config_integrity_unreadable
+}
+ci_r6c "$DRIVER" --non-interactive && ok "CI R6(c): exit 1 with a match answer (unattended) ⇒ config_integrity_unreadable" || no "CI R6(c) unattended: $(ci_why)"
+ci_r6c "$DRIVER" && ok "CI R6(c): exit 1 with a match answer (attended) ⇒ config_integrity_unreadable" || no "CI R6(c) attended: $(ci_why)"
+# every refusing status parks an unattended run — --non-interactive, --subagent and an /automate phase session alone
+for ci_s in hooks_not_loaded drift; do
+  for ci_f in --non-interactive --subagent phase; do
+    if [ "$ci_f" = phase ]; then ci_drive "$DRIVER" no "ci_answer $ci_s 1; printf 'LOOMWRIGHT_PHASE_DIR=/tmp/lw-phase\n'"
+    else ci_drive "$DRIVER" no "ci_answer $ci_s 1" "$ci_f"; fi
+    ci_parked "config_integrity_$ci_s" && ok "CI: unattended ($ci_f), $ci_s ⇒ the park config_integrity_$ci_s" || no "CI unattended $ci_f $ci_s: $(ci_why)"
+  done
+done
+ci_drive "$DRIVER" no 'ci_answer drift 1'
+ci_warned drift && ok "CI: attended INIT with drift ⇒ one stderr warning + the config_integrity_drift record, then acquire" || no "CI attended drift: $(ci_why)"
+# match / absent ⇒ no record, no warning, no new sidecar key: the same INIT instruction and sidecar keys
+ci_drive "$DRIVER" no 'ci_answer match 0'; ci_m_out="$NC_OUT"; ci_m_keys="$(jq -c 'keys' "$CASE_ROOT/.supervisor/logs/$CASE_SID.supervisor-next-step.json" 2>/dev/null)"
+ci_drive "$DRIVER" no 'ci_answer absent 0'
+if [ -n "$ci_m_out" ] && [ "$NC_OUT" = "$ci_m_out" ] && [ ! -s "$CASE_DIR/nc.err" ] \
+   && [ "$(jq -c 'keys' "$CASE_ROOT/.supervisor/logs/$CASE_SID.supervisor-next-step.json" 2>/dev/null)" = "$ci_m_keys" ] \
+   && ! printf '%s' "$NC_OUT" | grep -q config_integrity; then
+  ok "CI: absent and match ⇒ the identical INIT instruction and sidecar keys, no warning, no config_integrity record"
+else no "CI absent vs match: $(ci_why)"; fi
+# R6(f) — the seam is a test-injection point: with HERMETIC_TEST_ENV unset the seam (a match stub) is not
+# honoured and the real check runs (the stub claude saw --version), parking the below-floor CLI
+ci_r6f() { # <driver>
+  ci_drive "$1" yes "printf '%s\n' HERMETIC_TEST_ENV= \"CI_STUB_VERSION_LINE=$CI_BELOW\"" --non-interactive || return 1
+  ci_parked config_integrity_cli_below_min && grep -qx -- '--version' "$CASE_DIR/claude.argv" && [ ! -s "$CASE_DIR/cfg.log" ]
+}
+if ci_r6f "$DRIVER"; then ok "CI R6(f): SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD set to a match stub, HERMETIC_TEST_ENV unset ⇒ ignored, the real check parks config_integrity_cli_below_min"
+else no "CI R6(f): $(ci_why)"; fi
+
 echo "-- D. the schema doc mirrors the driver (closed lists)"
 LEG_MSG=""
 grep -qF '### supervisor next-step instruction' "$DOC" && ok "D: supervisor-result.md carries the 'supervisor next-step instruction' section" \
@@ -1750,6 +1899,32 @@ if [ "${SN_SKIP_MUTANTS:-}" != 1 ]; then
   if m="$(build_mutant TGk - "-append:SN_SKIP_CFG=\"\$(jq -r '.skip_test_guard // empty' .supervisor/config.json 2>/dev/null)\"")"; then
     LEG_MSG=""; if leg_no_skip_knob "$m"; then no "MTk: TG AC12 stayed green with a config read of the skip"; else ok "MTk: a config.json read of the skip ⇒ TG AC12 red ($LEG_MSG)"; fi
   else no "MTk: mutant not built"; fi
+  # the run-start config check at INIT (the brief's pin mutations for this call site)
+  CI_SEAM_CALL='out="$($SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD check --project "$ROOT" --session-id "$SID" --json </dev/null 2>/dev/null)"; rc=$?'
+  CI_REAL_CALL='out="$(bash "$HERE/config-integrity.sh" check --project "$ROOT" --session-id "$SID" --json </dev/null 2>/dev/null)"; rc=$?'
+  # MCa — the check after the pending/ → in-progress/ move ⇒ CI H6 red (the brief left pending/)
+  if m="$(build_mutant CIa '  sn_config_check' '  case "$jp" in .supervisor/jobs/pending/*) mkdir -p .supervisor/jobs/in-progress && mv "$jp" ".supervisor/jobs/in-progress/$b" && jp=".supervisor/jobs/in-progress/$b" ;; esac; sn_config_check')"; then
+    if ci_h6 "$m"; then no "MCa: CI H6 stayed green with the check after the move"; else ok "MCa: the check after the pending/ move ⇒ CI H6 red"; fi
+  else no "MCa: mutant not built"; fi
+  # MCc — `|| true` on either call ⇒ CI R6(c) (the seam call) / CI R6(f) (the real call) red
+  if m="$(build_mutant CIc "$CI_SEAM_CALL" "${CI_SEAM_CALL%; rc=\$?} || true; rc=\$?")"; then
+    if ci_r6c "$m" --non-interactive; then no "MCc: CI R6(c) stayed green with || true on the call"; else ok "MCc: || true on the check call ⇒ CI R6(c) red"; fi
+  else no "MCc: mutant not built"; fi
+  if m="$(build_mutant CIc2 "$CI_REAL_CALL" "${CI_REAL_CALL%; rc=\$?} || true; rc=\$?")"; then
+    if ci_r6f "$m"; then no "MCc2: CI R6(f) stayed green with || true on the real call"; else ok "MCc2: || true on the real check call ⇒ CI R6(f) red"; fi
+  else no "MCc2: mutant not built"; fi
+  # MCf — the seam honoured without HERMETIC_TEST_ENV=1 ⇒ CI R6(f) red
+  if m="$(build_mutant CIf '[ "${HERMETIC_TEST_ENV:-}" = 1 ] && [ -n "${SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD:-}" ]' '[ -n "${SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD:-}" ]')"; then
+    if ci_r6f "$m"; then no "MCf: CI R6(f) stayed green with the seam honoured outside a hermetic test"; else ok "MCf: the seam honoured without HERMETIC_TEST_ENV ⇒ CI R6(f) red"; fi
+  else no "MCf: mutant not built"; fi
+  # MCw — the attended branch parks on hooks_not_loaded ⇒ CI E2 red
+  if m="$(build_mutant CIw '      if sn_unattended; then sn_config_park "$jp" "this run is unattended ($(sn_unattended_src))"; return 0; fi' '      sn_config_park "$jp" "mutant"; return 0')"; then
+    if ci_e2_warn "$m"; then no "MCw: CI E2 stayed green with the attended warn parking"; else ok "MCw: an attended hooks_not_loaded parking ⇒ CI E2 red"; fi
+  else no "MCw: mutant not built"; fi
+  # MCd — the attended warn's Decisions Log op dropped ⇒ CI E2 red
+  if m="$(build_mutant CId '  [ -z "$cw" ] || set -- "$@" "$cw"' '  :')"; then
+    if ci_e2_warn "$m"; then no "MCd: CI E2 stayed green with no config_integrity record"; else ok "MCd: the attended warn's record dropped ⇒ CI E2 red"; fi
+  else no "MCd: mutant not built"; fi
 fi
 
 echo "PASS: $pass FAIL: $fail"
