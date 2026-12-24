@@ -1,6 +1,7 @@
 # The risk classifier's content rules match whole words, not letters inside other words
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1305
 
 **As the** owner running `/automate` with the trusted-merge gate,
 **I want** the risk classifier's security/financial content rules to fire on code that handles credentials, and not on prose words that happen to contain `auth` or `token`,
@@ -56,3 +57,9 @@ none
 ## Touches
 loomwright/scripts/classify-risk.sh
 loomwright/scripts/test-classify-risk.sh
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-24T09:26:55Z
+- **Brief:** .supervisor/jobs/done/2026-12-24-risk-classifier-whole-word-content.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1305
