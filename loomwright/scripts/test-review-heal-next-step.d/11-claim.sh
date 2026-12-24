@@ -115,6 +115,8 @@ cr_leg() { # <moved 0|1> — one drive to the refusal; CR_BAD empty when the sha
   grep -qF "$CR_PF (seen on head a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" <<<"$(k_field message)" || CR_BAD="$CR_BAD message:$(k_field message)"
   grep -qF 'review-heal drain ESCALATED (command_refused)' "$C/comments.log" || CR_BAD="$CR_BAD no-comment"
   grep -qF "$CR_PF" "$C/comments.log" || CR_BAD="$CR_BAD comment-lacks-command"
+  # AC3: the REVIEW_HEAL_RESULT block itself names the command and why (its report-only `summary`)
+  grep -qF "  summary: \"$CR_PF (seen on head a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" <<<"$(k_block)" || CR_BAD="$CR_BAD block-lacks-summary"
   return 0
 }
 cr_leg 0
@@ -134,6 +136,23 @@ drv "$DRIVER" --result "$(jq -cn --arg p "$CR_PF" '{pushed: false, push_failed: 
   && grep -qF "the fix worker reported ${CR_PF%% — *} and gh pr view could not read the PR head" "$C/comments.log" \
   && ok "CR: command_refused with the PR head unreadable ⇒ ESCALATED pr_unreadable, the refused command still named in the comment" \
   || no "CR: command_refused, head unreadable ⇒ $(jq -c '{do, decision, message}' <<<"$OUT" 2>/dev/null) $ERR"
+# CRP — a refused push answered as command_refused (a guard-denied push of a committed fix) is still the push
+# failure: escalation_cause push_failed, which RECONCILE's push retry keys on, the command kept in the detail
+CRP_PF='command_refused: git push origin HEAD:feature/x — finalize_publish_guard: denied'
+crp_leg() {
+  setup_case "$FIX/converged-ready"
+  drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+  drv "$DRIVER" --result "$(jq -cn --arg p "$CRP_PF" '{pushed: false, push_failed: $p}')"
+  CRP_BAD=""
+  [ "$(k_field decision)" = ESCALATED ] || CRP_BAD="$CRP_BAD decision:$(k_field decision)"
+  grep -qxF "  escalation_cause: push_failed" <<<"$(k_block)" || CRP_BAD="$CRP_BAD cause:$(k_block | grep '^  escalation_cause:')"
+  grep -qF "push_failed — $CRP_PF" "$C/comments.log" || CRP_BAD="$CRP_BAD comment-lacks-command"
+  ! grep -q '^  summary:' <<<"$(k_block)" || CRP_BAD="$CRP_BAD summary-on-push-failure"
+  return 0
+}
+crp_leg
+[ -z "$CRP_BAD" ] && ok "CRP: command_refused naming a refused push ⇒ ESCALATED, escalation_cause push_failed, the command in the comment" \
+  || no "CRP: command_refused push ⇒$CRP_BAD"
 # CRN — the worker's why is free text: network words in it (`error connecting to api.github.com`) never make a
 # refused head read (HTTP 401) a `network` cause, which RECONCILE would re-drain on its own. pr_unreadable is a
 # network-capable reason, so its detail names the command and gh's error only; a readable head ends
@@ -189,6 +208,14 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ]; then
     DRIVER="$CR_M"; crn_leg 401; DRIVER="$CR_DRIVER"
     [ -n "$CRN_BAD" ] && ok "CRN MUTATION CONTROL: the worker's whole push_failed back in the pr_unreadable detail ⇒ red ($CRN_BAD)" || no "CRN MUTATION CONTROL: stayed green"
   else no "CRN MUTATION CONTROL: mutant not built"; fi
+  if CR_M="$(cr_mutant sum '/^ +\(if \.esc_reason == "command_refused" then "  summary: "/ { next } /"  escalation_error: "/ { sub(/\),$/, ")") } { print }')"; then
+    DRIVER="$CR_M"; cr_leg 0; DRIVER="$CR_DRIVER"
+    [ -n "$CR_BAD" ] && ok "CR MUTATION CONTROL: the block's command_refused summary line deleted ⇒ red ($CR_BAD)" || no "CR MUTATION CONTROL (summary): stayed green"
+  else no "CR MUTATION CONTROL (summary): mutant not built"; fi
+  if CR_M="$(cr_mutant push '/\[ "\$\{cmd#git push\}" != "\$cmd" \]; then/ { sub(/\[ "\$\{cmd#git push\}" != "\$cmd" \]/, "false") } { print }')"; then
+    DRIVER="$CR_M"; crp_leg; DRIVER="$CR_DRIVER"
+    [ -n "$CRP_BAD" ] && ok "CRP MUTATION CONTROL: the refused-push routing disabled ⇒ red ($CRP_BAD)" || no "CRP MUTATION CONTROL: stayed green"
+  else no "CRP MUTATION CONTROL: mutant not built"; fi
 fi
 # F — a fix worker that STOPPED without pushing (run automate-2026-12-09-005520 L1, PR #1130: the worker left
 # its edit uncommitted and stopped; the lead then waited for its push with no bound). The report

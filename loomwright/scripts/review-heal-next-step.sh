@@ -1472,6 +1472,11 @@ rh_fix() {
     elif [ "${pf#write_seat_}" != "$pf" ]; then
       # a write seat failed or was tampered with: no push was attempted — never a push to retry
       rh_escalate_to push_failed other "$(st last_fixable_count)" "push_failed — $pf"
+    elif [ "${pf#command_refused}" != "$pf" ] && cmd="${pf#command_refused}" && cmd="${cmd#:}" && cmd="${cmd# }" \
+         && [ "${cmd#git push}" != "$cmd" ]; then
+      # a refused `git push` reported as command_refused is still the push failure below (cause `push`, the
+      # command kept in the detail): its fix commit is on the checkout, and RECONCILE's push retry keys on it
+      rh_escalate_to push_failed push "$(st last_fixable_count)" "push_failed — $pf"
     elif [ "${pf#command_refused}" != "$pf" ]; then
       # the allowlist refused a command the worker needed (#1113): nothing was committed for a push to retry, so
       # cause `other`, never `push_failed`. The live head is read first: the refusal was seen on the round's head,
@@ -1759,7 +1764,8 @@ rh_result() {
        "  escalation_run_id: " + (if (.escalation_run_id // "null") == "null" then "null" else (.escalation_run_id | tojson) end),
        "  escalation_attempt: " + (if ((.escalation_attempt // "") | test("^[0-9]+$")) then .escalation_attempt else "null" end),
        "  escalation_sha: " + (if (.escalation_sha // "null") == "null" then "null" else (.escalation_sha | tojson) end),
-       (if .escalation_cause == "network" then "  escalation_error: " + ((.escalation_error // "") | tojson) else empty end)
+       (if .escalation_cause == "network" then "  escalation_error: " + ((.escalation_error // "") | tojson) else empty end),
+       (if .esc_reason == "command_refused" then "  summary: " + ((.esc_detail // "") | tojson) else empty end)
      else empty end),
     (if (.checks_untrusted // []) | length > 0 then "  checks_untrusted:", (.checks_untrusted[] | "    - {check: " + (.check | tojson)
         + ", reason: " + (.reason | bare) + ", run_id: " + (if .run_id == null then "null" else (.run_id | tojson) end) + "}") else empty end),
