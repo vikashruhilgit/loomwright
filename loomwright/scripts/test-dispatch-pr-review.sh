@@ -124,7 +124,8 @@
 #      check disabled prints a DRY_RUN_DISPATCH line with no isolation flags — 56b goes red.
 #  57. routed seats + review-only (DRY_RUN and REAL): a review-only drain's allow list holds no git push/commit/add,
 #      no Edit(./**), no write-run.sh and no seat dir rule (lens-run.sh stays) and its deny list carries
-#      Bash(git push:*); a normal one admits write-run.sh, lens-run.sh and resolve-routing.sh by absolute path; a
+#      Bash(git push:*); a normal one admits write-run.sh, lens-run.sh and resolve-routing.sh by absolute path
+#      and the exact Bash(git rev-parse HEAD) (the routed fix worker's pre-launch commit); a
 #      routed REAL launch (drain_fix -> a granted stub CLI) carries `Edit(//<seat dir>/**)` for the
 #      LOOMWRIGHT_DRAIN_SEAT_DIR that exists at launch, the trap removes the dir, and the RUN_LOG header holds one
 #      `seat_routing drain_fix provider=<p> source=<s> cwd=<worktree>` line. Mutation controls per Pin mutations row.
@@ -2825,6 +2826,8 @@ g57_rw_bad() {
   done
   case ",$G57_AT," in *",Bash(git push origin HEAD:"*) ;; *) F57="$F57 push-rule-lost" ;; esac
   case ",$G57_AT," in *",Edit(./**),"*) ;; *) F57="$F57 edit-checkout-lost" ;; esac
+  # the routed fix worker's pre-launch commit read (PROVIDER_ROUTING.md §"Edit-step procedure" step 2), exact
+  case ",$G57_AT," in *",Bash(git rev-parse HEAD),"*) ;; *) F57="$F57 rev-parse-head-lost" ;; esac
   case "$G57_DT" in *"git push"*) F57="$F57 push-denied" ;; esac
 }
 # g57_real <dispatcher> <home|-> <routed 0|1> — one REAL stubbed dispatch from a plugin root holding <dispatcher>,
@@ -2952,6 +2955,8 @@ g57_mut refold-ro 'DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh release-
 g57_mut refold-ro-real 'DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh release-refold.sh"' 'DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh"' real-ro "release-refold.sh dropped from DRAIN_WRITE_SCRIPTS (REAL launch)"
 g57_mut extra-ro "    printf 'Read,Grep,Glob,Task,Bash(git fetch:*)" "    scripts=\"\${scripts}\$(drain_allowed_commands_extra)\"; printf 'Read,Grep,Glob,Task,Bash(git fetch:*)" dry-ro "the double-declared runner re-added to the review-only allow list"
 g57_mut write-run 'lens-run.sh adapters/providers/write-run.sh"' 'lens-run.sh"' dry-rw "adapters/providers/write-run.sh deleted from DRAIN_SCRIPTS"
+g57_mut rev-parse 'Bash(git commit:*),Bash(git rev-parse HEAD),' 'Bash(git commit:*),' dry-rw "Bash(git rev-parse HEAD) deleted from the normal allow list"
+g57_mut rev-parse-real 'Bash(git commit:*),Bash(git rev-parse HEAD),' 'Bash(git commit:*),' real-routed "Bash(git rev-parse HEAD) deleted (REAL routed launch)"
 g57_mut seat-rule '[ -z "${SEAT_DIR:-}" ] || scripts="${scripts},Edit(/${SEAT_DIR}/**)"' ':' real-routed "the seat dir Edit( rule deleted"
 g57_mut seat-rm '  [ -z "$_seat" ] || rm -rf "$_seat" 2>/dev/null || true' '  :' real-routed "the trap's seat dir rm -rf deleted"
 g57_mut seat-line "  printf 'seat_routing drain_fix" "  : 'seat_routing drain_fix" real-routed "the RUN_LOG seat_routing printf deleted"

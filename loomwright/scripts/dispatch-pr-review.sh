@@ -151,6 +151,7 @@
 #   a REVIEW-ONLY drain — a fork PR, or `regime=permissive_refused` — adds
 #   `Bash(git push:*)`), and `build_allowed_tools()` (Read, Grep, Glob, Task,
 #   `Edit(./**)` scoped to the drain worktree, `Bash(git fetch|checkout|add|commit:*)`,
+#   the EXACT read-only `Bash(git rev-parse HEAD)` (a routed fix worker's pre-launch commit),
 #   — path-scoped file rules are `Edit(<path>)` ONLY: the CLI matches file permission
 #   checks against Edit rules for every file-editing tool (Write included) and ignores
 #   a path-scoped `Write(<path>)` rule with a startup warning, so a `Write(...)` entry
@@ -445,6 +446,11 @@ DRAIN_PLUGIN_ROOT="$(cd "$DRAIN_SCRIPT_DIR/.." 2>/dev/null && pwd)"
 #     `Edit(/<abs dir>/**)` — a leading `//` is the CLI's absolute-path form (a single
 #     `/` is relative to the project root); probed, drain-allowlist-probe.json
 #     `absolute_path_edit_rule`. Present only when the dir exists (real launch).
+#   - `Bash(git rev-parse HEAD)` is EXACT (no wildcard) and read-only: a routed fix worker
+#     records the pre-launch commit with it (docs/PROVIDER_ROUTING.md §"Edit-step procedure"
+#     step 2) so a failed post-edit step can run `write-run.sh --restore <sha>` (step 5).
+#     Normal drains only: a review-only drain runs no write seat. Its admission under
+#     dontAsk is pinned by test 57's list shape only, not by a live probe.
 #   - REVIEW-ONLY (drain_review_only): no Edit(./**), no git add/commit/push, no
 #     DRAIN_WRITE_SCRIPTS entry (write-run.sh, release-refold.sh), no seat dir rule and
 #     no drain_allowed_commands_extra runner (a test/lint runner executes the checkout's
@@ -486,7 +492,7 @@ build_allowed_tools() {
     return 0
   fi
   [ -z "${SEAT_DIR:-}" ] || scripts="${scripts},Edit(/${SEAT_DIR}/**)"
-  printf 'Read,Grep,Glob,Task,Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
+  printf 'Read,Grep,Glob,Task,Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git rev-parse HEAD),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
     "$href" "$scripts" "$(drain_allowed_commands_extra)"
 }
 

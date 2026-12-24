@@ -87,6 +87,12 @@ The plugin paths it ran are all `loomwright/18.8.0`.
 
 ## Honest limits
 
+- A normal drain now admits the exact `Bash(git rev-parse HEAD)`, the routed fix worker's pre-launch commit
+  read (`docs/PROVIDER_ROUTING.md` §"Edit-step procedure" step 2, needed by step 5's `write-run.sh --restore`).
+  Its admission under `dontAsk` is pinned only by the list shape (test 57b/57d plus two mutation controls);
+  no live `dontAsk` probe of this rule was run, and `scripts/fixtures/drain-allowlist-probe.json` does not
+  cover it. If a host denies it, the worker cannot name the restore sha.
+
 - No live routed drain ran end to end here. A real Grok fix worker writing into the seat dir and launching
   `write-run.sh` under the real detached runner needs a live provider and a PR. The hermetic legs prove each
   hand-off (resolution, step field, allowlist, scratch dir), not the provider's edit.
