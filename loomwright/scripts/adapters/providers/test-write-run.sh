@@ -135,7 +135,7 @@ F_US="$HERE/provider-$P_US.sh"
 # this suite's stubs or write-run.sh, so a reused id is never signalled.
 reap_group() {
   case "$1" in ""|*[!0-9]*|0|1) return 0 ;; esac
-  grep -qF -e "$TMP" -e "write-run.sh" < <(ps -A -o pgid=,command= 2>/dev/null | awk -v g="$1" '$1 == g') \
+  grep -qF -e "$TMP" -e "write-run.sh" < <(ps -A -ww -o pgid=,command= 2>/dev/null | awk -v g="$1" '$1 == g') \
     || return 0
   kill -s KILL -- -"$1" 2>/dev/null
 }
@@ -161,9 +161,9 @@ reap_runners() {
   for g in $(cat "$TMP/runners.list" "$TMP/callers.list" 2>/dev/null); do reap_group "$g"; done
   # The WR cases' fake runners (`sleep` named write-run.sh), only while still that.
   for p in $(cat "$TMP/fakes.list" 2>/dev/null); do
-    case "$(ps -o command= -p "$p" 2>/dev/null)" in write-run.sh*) kill -s KILL "$p" 2>/dev/null ;; esac
+    case "$(ps -ww -o command= -p "$p" 2>/dev/null)" in write-run.sh*) kill -s KILL "$p" 2>/dev/null ;; esac
   done
-  for p in $(ps -A -o pid=,command= 2>/dev/null | REAP_T="$TMP" awk 'index($0, ENVIRON["REAP_T"]) && (index($0, "write-run.sh --runner") || index($0, "/stub-")) { print $1 }'); do
+  for p in $(ps -A -ww -o pid=,command= 2>/dev/null | REAP_T="$TMP" awk 'index($0, ENVIRON["REAP_T"]) && (index($0, "write-run.sh --runner") || index($0, "/stub-")) { print $1 }'); do
     [ "$p" = "$$" ] || reap_tree "$p"
   done
 }
@@ -1125,6 +1125,27 @@ if command -v perl >/dev/null 2>&1; then
 else
   ok "WR12 skipped: no perl to make a group leader"
 fi
+reset_d
+# WR13: the start time is compared zone-independently: a runner that recorded
+# the provider's group under one TZ and dies, recovered by a --wait under
+# another, still stops that group (ps renders lstart in the caller's zone).
+mkstub wr13 "printf 'partial\\n' > src.txt" 'sleep 120'
+run_start wr13 "$P_MAIN" worker TZ=UTC0
+WR13_STATE="$TMP/out-wr13.json.run"
+poll_for "$WR13_STATE/provider.pgid" 15; poll_for "$TMP/ran-wr13" 15
+WR13_PG="$(head -n 1 "$WR13_STATE/provider.pgid" 2>/dev/null)"; WR13_RUNNER="$(head -n 1 "$WR13_STATE/runner.pid" 2>/dev/null)"
+kill -s KILL "$WR13_RUNNER" 2>/dev/null
+wait_for_pid_gone "$WR13_RUNNER" 10
+assert_eq "WR13 the recorded group reads a different lstart under another TZ" "1" \
+  "$( [ -n "$WR13_PG" ] && [ "$(env TZ=UTC0 LC_ALL=C ps -o lstart= -p "$WR13_PG" 2>/dev/null)" != "$(env TZ=IST-5:30 LC_ALL=C ps -o lstart= -p "$WR13_PG" 2>/dev/null)" ] && echo 1 || echo 0)"
+WRC=0
+env TZ=IST-5:30 bash "$WRITE" --wait --out "$TMP/out-wr13.json" --max-wait 30 >/dev/null 2>&1 || WRC=$?
+assert_eq "WR13 --wait under another TZ recovers: write_failed, tree_restored true" "0:write_failed:true" \
+  "$WRC:$(jf wr13 .write_status):$(jf wr13 .tree_restored)"
+assert_eq "WR13 the provider's process group recorded under the other TZ was stopped" "gone" "$(group_gone "$WR13_PG" 5)"
+WR13_NOTES="$(jf wr13 .notes)"
+assert_eq "WR13 notes leave no recorded group unsignalled" "0" "$(case "$WR13_NOTES" in *"was not signalled"*) echo 1 ;; *) echo 0 ;; esac)"
+assert_eq "WR13 the partial edit is gone, tree clean" "original:" "$(cat "$WT/src.txt"):$(tree_state)"
 reset_d
 # WR8: the checkout removed while the CLI ran (a drain's or a worker's
 # worktree removed by its owner): the runner runs no git there and says so.

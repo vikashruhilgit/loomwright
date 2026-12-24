@@ -129,4 +129,6 @@ code, in `launch_lock_refuse`, which both launch-lock checks call (the early che
 `--start` takes the lock), so deleting that one line turns both off. Two cases pin the last check on its own: D6 (a
 live run's lock appears between the two checks) and D6b (two `--start` calls racing on one worktree: exactly one runs,
 the other refuses naming the running one's `--out`). WR12 pins that a `--wait` recovery never signals a recorded id
-now held by another program's group leader: each id is recorded with its `ps -o lstart=` start time.
+now held by another program's group leader: each id is recorded with its `ps -o lstart=` start time, read in UTC and
+the C locale. WR13 pins that a runner recording under one time zone and a `--wait` recovering under another still
+read the same start time, so the recorded provider group is stopped.

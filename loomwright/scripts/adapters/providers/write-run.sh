@@ -318,10 +318,14 @@
 # pid. A SIGKILL of the detached runner is recovered by the next --wait from
 # `<out>.run/`, which the provider could also write; it stops the provider's
 # group only when the runner had recorded it (pgrep and ps find it) and the group
-# is still the recorded one (its leader's `ps -o lstart=` start time, or with the
-# leader gone a member running write-run.sh or the provider CLI). A group that
+# is still the recorded one (its leader's `ps -o lstart=` start time, read in UTC
+# and the C locale, or with the leader gone a member running write-run.sh or the
+# provider CLI). A group that
 # is not is left alone and named in notes, so with no start time recorded (ps
-# could not read it) a provider still running is not stopped. A pid that
+# could not read it) a provider still running is not stopped; on Linux lstart is
+# boot time plus start ticks, so a wall-clock step (NTP, VM resume) between the
+# record and the --wait makes a live recorded group read as not recorded, and
+# it is likewise left alone and named. A pid that
 # another write-run.sh has reused reads as a live runner. With neither
 # perl nor python3 the runner shares the caller's process group, so a kill of
 # that group stops it, unrestored until a --wait recovers it. The runner is not
@@ -406,10 +410,12 @@ json_str() {
   printf '"%s"' "$s"
 }
 
-# id_lstart <pid> — <pid>'s start time (`ps -o lstart=`, C locale, trimmed), or
-# nothing (no such process, or ps cannot read it).
+# id_lstart <pid> — <pid>'s start time (`ps -o lstart=`, read in UTC and the C
+# locale, trimmed), or nothing (no such process, or ps cannot read it). ps
+# renders lstart in the caller's zone and locale, and the runner that records it
+# and the --wait that compares it may run under different ones, so both are pinned.
 id_lstart() {
-  env LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'
+  env TZ=UTC0 LC_ALL=C ps -o lstart= -p "$1" 2>/dev/null | sed 's/^ *//; s/ *$//'
 }
 
 # record_id <file> <pid> — <pid> to <file> atomically: line 1 the id (what every
@@ -509,12 +515,13 @@ out_status() {
 }
 
 # pid_is_write_run <pid> — 0 when <pid> is a live process running this script
-# (ps unavailable: alive is enough).
+# (ps unavailable: alive is enough). `-ww`: the command is never cut to a
+# COLUMNS width the caller's environment sets.
 pid_is_write_run() {
   local cmd
   case "$1" in ""|*[!0-9]*) return 1 ;; esac
   kill -0 "$1" 2>/dev/null || return 1
-  cmd="$(ps -o command= -p "$1" 2>/dev/null)"
+  cmd="$(ps -ww -o command= -p "$1" 2>/dev/null)"
   case "$cmd" in ""|*write-run.sh*) return 0 ;; esac
   return 1
 }
@@ -550,7 +557,7 @@ group_is_recorded() {
   fi
   cli="$(st_get cli "$STATE_DIR/meta")"
   case "$cli" in *[!A-Za-z0-9._-]*) cli="" ;; esac
-  ps -A -o pgid=,command= 2>/dev/null | awk -v g="$1" -v c="$cli" '
+  ps -A -ww -o pgid=,command= 2>/dev/null | awk -v g="$1" -v c="$cli" '
     $1 == g && (index($0, "write-run.sh") || (c != "" && index($0, c))) { f = 1 }
     END { exit (f ? 0 : 1) }'
 }
