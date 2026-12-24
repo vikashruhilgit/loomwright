@@ -1,6 +1,7 @@
 # The review-and-fix loop can read CI results and run the tests it needs
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1312
 
 Source: Claude-vs-Grok A/B, 2026-12-05 (clone `lw-ab-claude`, PR vikashruhilgit/loomwright#1113). This was a Claude-only run, so the issue is not Grok-related. Tracker: `_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md`.
 
@@ -45,3 +46,9 @@ loomwright/scripts/dispatch-pr-review.sh
 loomwright/scripts/test-dispatch-pr-review.sh
 loomwright/skills/review-heal/SKILL.md
 changelog.d/review-loop-reads-ci.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-24T15:15:54Z
+- **Brief:** .supervisor/jobs/done/2026-12-24-review-loop-reads-ci-and-runs-tests.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1312
