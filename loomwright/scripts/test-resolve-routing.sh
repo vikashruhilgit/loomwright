@@ -387,6 +387,66 @@ write_grants '["teststub","teststubgone"]'
 nocfg
 
 echo ""
+echo "==== Group 8c: a worktree marked to its run root reads the run root's config ===="
+# The drain worktree shape: dispatch-pr-review.sh runs from the run root (Supervisor
+# step 5.5 and the gh-pr-create hook both), adds a linked worktree and runs
+# `run-root.sh mark` on it. `.supervisor/` is gitignored, so the worktree has no config.
+# A second scratch tree carries run-root.sh beside the resolver; PLUGIN (above) does
+# not, so its legs keep proving the fallback when run-root.sh is absent.
+PLUGIN_RR="$TMP/plugin-rr"
+mkdir -p "$PLUGIN_RR/scripts"
+cp -R "$PLUGIN/scripts/." "$PLUGIN_RR/scripts/"
+cp "$SCRIPT_DIR/run-root.sh" "$PLUGIN_RR/scripts/"
+RESOLVER_RR="$PLUGIN_RR/scripts/resolve-routing.sh"
+RR_MAIN="$TMP/rr-main"
+mkdir -p "$RR_MAIN"
+git -C "$RR_MAIN" init -q
+git -C "$RR_MAIN" remote add origin "https://github.com/${SLUG}.git"
+printf '.supervisor/\n' > "$RR_MAIN/.gitignore"
+git -C "$RR_MAIN" add .gitignore
+git -C "$RR_MAIN" -c user.email=t@t.t -c user.name=t -c commit.gpgsign=false commit -qm base
+mkdir -p "$RR_MAIN/.supervisor"
+printf '{"routing":{"on_unavailable":"strict","seats":{"drain_fix":"teststub:m1"}}}' > "$RR_MAIN/.supervisor/config.json"
+write_egress '["teststub","teststubgone"]' '{"drain_fix":["teststub"]}'
+RR_WT="$TMP/rr-main-review-x"
+git -C "$RR_MAIN" worktree add -q --detach "$RR_WT" HEAD 2>/dev/null
+RR_UNLINKED="$TMP/rr-main-unlinked"
+git -C "$RR_MAIN" worktree add -q --detach "$RR_UNLINKED" HEAD 2>/dev/null
+bash "$SCRIPT_DIR/run-root.sh" mark "$RR_WT" "$RR_MAIN" >/dev/null 2>&1
+assert_eq "fixture: the drain worktree holds no config of its own" "absent" "$( [ -e "$RR_WT/.supervisor/config.json" ] && echo present || echo absent )"
+rr8c() { # <dir> <resolver> <args...> — run <resolver> from <dir>
+  local d="$1" r="$2"; shift 2
+  ( cd "$d" && PATH="$TMP/bin:$PATH" bash "$r" "$@" 2>/dev/null )
+}
+triple() { printf '%s|%s|%s|%s' "$(field "$1" PROVIDER)" "$(field "$1" MODEL)" "$(field "$1" SOURCE)" "$(field "$1" ON_UNAVAILABLE)"; }
+OUT_MAIN="$(rr8c "$RR_MAIN" "$RESOLVER_RR" seat drain_fix)"
+assert_eq "primary checkout: drain_fix routes from its config" "teststub|m1|config|strict" "$(triple "$OUT_MAIN")"
+OUT_WT="$(rr8c "$RR_WT" "$RESOLVER_RR" seat drain_fix)"
+assert_eq "marked drain worktree: the SAME provider/model/source as the primary" "$(triple "$OUT_MAIN")" "$(triple "$OUT_WT")"
+mkdir -p "$RR_WT/sub"
+assert_eq "a subdir of the marked worktree resolves the run root too" "$(triple "$OUT_MAIN")" "$(triple "$(rr8c "$RR_WT/sub" "$RESOLVER_RR" seat drain_fix)")"
+assert_eq "--repo naming the marked worktree resolves the run root" "$(triple "$OUT_MAIN")" "$(triple "$(rr8c "$TMP" "$RESOLVER_RR" seat drain_fix --repo "$RR_WT")")"
+assert_eq "a marked worktree's output is still exactly six lines" "6" "$(printf '%s\n' "$OUT_WT" | grep -c .)"
+assert_eq "unlinked worktree keeps the given dir (no config there => default)" "claude||default|fallback_to_default" "$(triple "$(rr8c "$RR_UNLINKED" "$RESOLVER_RR" seat drain_fix)")"
+mkdir -p "$TMP/rr-notrepo"
+assert_eq "non-repo dir keeps the given dir" "claude||default|fallback_to_default" "$(triple "$(rr8c "$TMP/rr-notrepo" "$RESOLVER_RR" seat drain_fix)")"
+mkdir -p "$RR_MAIN/sub/.supervisor"
+assert_eq "a subdir of an unlinked primary keeps the given dir (today's behaviour)" "claude||default|fallback_to_default" "$(triple "$(rr8c "$RR_MAIN/sub" "$RESOLVER_RR" seat drain_fix)")"
+assert_eq "no run-root.sh beside the resolver: the marked worktree keeps the given dir" "claude||default|fallback_to_default" "$(triple "$(rr8c "$RR_WT" "$RESOLVER" seat drain_fix)")"
+RR_LINK="$(git -C "$RR_WT" rev-parse --absolute-git-dir)/loomwright-run-root"
+cp "$RR_LINK" "$TMP/rr-link.bak"
+printf '%s\n' "$TMP/rr-gone" > "$RR_LINK"
+RR_DANGLE_ERR="$( cd "$RR_WT" && PATH="$TMP/bin:$PATH" bash "$RESOLVER_RR" seat drain_fix 2>&1 >/dev/null )"
+assert_eq "dangling link keeps the given dir" "claude||default|fallback_to_default" "$(triple "$(rr8c "$RR_WT" "$RESOLVER_RR" seat drain_fix)")"
+assert_eq "dangling link is named on stderr" "1" "$(printf '%s\n' "$RR_DANGLE_ERR" | grep -c "^run_root_link_dangling: $TMP/rr-gone\$")"
+cp "$TMP/rr-link.bak" "$RR_LINK"
+printf 'not json' > "$RR_MAIN/.supervisor/config.json"
+assert_eq "marked worktree + malformed run-root config => config_unparseable (fail CLOSED)" "claude|config_unparseable" "$(o="$(rr8c "$RR_WT" "$RESOLVER_RR" seat drain_fix)"; printf '%s|%s' "$(field "$o" PROVIDER)" "$(field "$o" REASON)")"
+git -C "$RR_MAIN" worktree remove --force "$RR_WT" >/dev/null 2>&1
+git -C "$RR_MAIN" worktree remove --force "$RR_UNLINKED" >/dev/null 2>&1
+write_grants '["teststub","teststubgone"]'
+
+echo ""
 echo "==== Group 9: docs/PROVIDER_ROUTING.md keeps its contract ===="
 DOC="$PLUGIN_ROOT/docs/PROVIDER_ROUTING.md"
 if [ -f "$DOC" ]; then

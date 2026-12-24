@@ -34,7 +34,10 @@
 #       seat never inherits another seat's provider: each reads only its own
 #       `routing.seats.<id>` / `--route <id>=…`.
 #   seat <id> [--route <seat>=<provider>[:<model>]]... [--voter-provider <p>[:<m>]] [--repo <dir>]
-#       <id> is a read seat or a write seat. KEY=VALUE lines, always all six, in this order:
+#       <id> is a read seat or a write seat. --repo <dir> (default: the cwd) names the
+#       checkout whose `.supervisor/config.json` is read; a linked worktree that
+#       `run-root.sh mark` linked to its run root reads the run root's config instead
+#       (the `run root` block below). KEY=VALUE lines, always all six, in this order:
 #         SEAT            the id asked about
 #         PROVIDER        `claude` (run today's Task / inline path), a provider
 #                         name, or EMPTY (strict + granted provider unavailable —
@@ -203,6 +206,22 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -d "$REPO" ] || usage "--repo is not a directory: $REPO"
+
+# ---- run root: a linked worktree reads its run root's config -----------------
+# `.supervisor/` is gitignored, so a linked worktree (a review drain's, a worker's)
+# holds no `.supervisor/config.json` of its own. When `run-root.sh mark` linked it to
+# the checkout that created it, REPO becomes that run root (`lw_run_root`, the one
+# reader of the link). Any other answer keeps REPO as given: no link (the run root is
+# the dir's own toplevel), not a repo, a dangling link (run-root.sh names it on
+# stderr), or no readable run-root.sh beside this script.
+if [ -r "$SCRIPT_DIR/run-root.sh" ] && . "$SCRIPT_DIR/run-root.sh" 2>/dev/null \
+   && command -v lw_run_root >/dev/null 2>&1; then
+  RR_ROOT="$(lw_run_root "$REPO")" || RR_ROOT=""
+  RR_TOP="$(git -C "$REPO" rev-parse --path-format=absolute --show-toplevel 2>/dev/null)" || RR_TOP=""
+  if [ -n "$RR_ROOT" ] && [ -n "$RR_TOP" ] && [ "$RR_ROOT" != "$RR_TOP" ] && [ -d "$RR_ROOT" ]; then
+    REPO="$RR_ROOT"
+  fi
+fi
 
 ON_UNAVAILABLE=fallback_to_default
 
