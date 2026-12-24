@@ -344,6 +344,11 @@ ISOLATION_FLAGS=""
 # shellcheck source=session-isolation-lib.sh disable=SC1091
 . "$(dirname "$0")/session-isolation-lib.sh" 2>/dev/null && ISOLATION_FLAGS="${LW_ISOLATION_FLAGS:-}"
 DISALLOWED_TOOLS="WebFetch,WebSearch,Edit(./.git),Edit(./.git/**),Edit(./.claude/**),Edit(./.mcp.json)"
+# IS_FORK (step ④) and SEAT_DIR (step ⑥b) are read by drain_review_only / build_allowed_tools,
+# which the DRY_RUN preview calls BEFORE either step runs. Both are blanked here, so an ambient
+# IS_FORK / SEAT_DIR in the caller's environment can neither narrow the preview nor add an
+# Edit rule to it: the preview builds the lists from this script's own state only.
+IS_FORK=""; SEAT_DIR=""
 
 # drain_allowed_commands_extra — doubly-declared test/lint runners (decision R2).
 # Repo-scope `.drain_allowed_commands[]` in $CONFIG_FILE is honored ONLY for the
@@ -446,8 +451,9 @@ DRAIN_PLUGIN_ROOT="$(cd "$DRAIN_SCRIPT_DIR/.." 2>/dev/null && pwd)"
 #     code — on a fork PR, the PR author's); reads, PR comments and the other plugin
 #     scripts stay. build_disallowed_tools adds the push deny.
 # drain_review_only — the ONE review-only predicate: a fork PR (IS_FORK, read at step ④)
-# or a refused permission regime. On the DRY_RUN path IS_FORK is not read yet, so the
-# preview narrows on REGIME_REFUSED alone (the same as its LOOMWRIGHT_PR_IS_FORK=1).
+# or a refused permission regime. On the DRY_RUN path IS_FORK is still the blank set beside
+# DISALLOWED_TOOLS (step ④ has not run), so the preview narrows on REGIME_REFUSED alone (the
+# same as its LOOMWRIGHT_PR_IS_FORK=1).
 drain_review_only() { [ "${IS_FORK:-}" = "true" ] || [ "$REGIME_REFUSED" -eq 1 ]; }
 build_disallowed_tools() {
   if drain_review_only; then printf '%s,Bash(git push:*)' "$DISALLOWED_TOOLS"; else printf '%s' "$DISALLOWED_TOOLS"; fi

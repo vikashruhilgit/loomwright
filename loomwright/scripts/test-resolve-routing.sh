@@ -414,9 +414,14 @@ RR_UNLINKED="$TMP/rr-main-unlinked"
 git -C "$RR_MAIN" worktree add -q --detach "$RR_UNLINKED" HEAD 2>/dev/null
 bash "$SCRIPT_DIR/run-root.sh" mark "$RR_WT" "$RR_MAIN" >/dev/null 2>&1
 assert_eq "fixture: the drain worktree holds no config of its own" "absent" "$( [ -e "$RR_WT/.supervisor/config.json" ] && echo present || echo absent )"
+# rr8c's stderr is kept, not dropped: the run-root block's guards (a readable
+# run-root.sh, a sourced lw_run_root) fail only on stderr when broken — stdout is the
+# same fallback either way — so every clean leg below must leave RR8C_ERR empty.
+RR8C_ERR="$TMP/rr8c.err"
+: > "$RR8C_ERR"
 rr8c() { # <dir> <resolver> <args...> — run <resolver> from <dir>
   local d="$1" r="$2"; shift 2
-  ( cd "$d" && PATH="$TMP/bin:$PATH" bash "$r" "$@" 2>/dev/null )
+  ( cd "$d" && PATH="$TMP/bin:$PATH" bash "$r" "$@" 2>>"$RR8C_ERR" )
 }
 triple() { printf '%s|%s|%s|%s' "$(field "$1" PROVIDER)" "$(field "$1" MODEL)" "$(field "$1" SOURCE)" "$(field "$1" ON_UNAVAILABLE)"; }
 OUT_MAIN="$(rr8c "$RR_MAIN" "$RESOLVER_RR" seat drain_fix)"
@@ -433,6 +438,7 @@ assert_eq "non-repo dir keeps the given dir" "claude||default|fallback_to_defaul
 mkdir -p "$RR_MAIN/sub/.supervisor"
 assert_eq "a subdir of an unlinked primary keeps the given dir (today's behaviour)" "claude||default|fallback_to_default" "$(triple "$(rr8c "$RR_MAIN/sub" "$RESOLVER_RR" seat drain_fix)")"
 assert_eq "no run-root.sh beside the resolver: the marked worktree keeps the given dir" "claude||default|fallback_to_default" "$(triple "$(rr8c "$RR_WT" "$RESOLVER" seat drain_fix)")"
+assert_eq "every clean run-root leg above wrote nothing to stderr (a guard's failure shows only there)" "" "$(cat "$RR8C_ERR")"
 RR_LINK="$(git -C "$RR_WT" rev-parse --absolute-git-dir)/loomwright-run-root"
 cp "$RR_LINK" "$TMP/rr-link.bak"
 printf '%s\n' "$TMP/rr-gone" > "$RR_LINK"

@@ -116,8 +116,9 @@ ds_drv --start drain; ds_start_err="$ERR"
 ds_drv --result "$GOOD"
 if [ "$(printf '%s' "$OUT" | jq -r '.what')" = "fix worker" ] && [ "$(printf '%s' "$OUT" | jq -r 'has("write_seat")')" = false ] \
    && grep -qxF "seat_routing drain_fix provider=claude source=default cwd=$C_ROOT" <<<"$ds_start_err" \
+   && ! grep -q 'resolve-routing.sh seat drain_fix gave no answer' <<<"$ds_start_err" \
    && [ "$(ds_sidecar | jq -r '.drain_fix_seat | has("dir")')" = false ]; then
-  ok "DS: unrouted ⇒ the fix worker spawn has no write_seat key, one provider=claude source=default line, no scratch dir"
+  ok "DS: unrouted ⇒ the fix worker spawn has no write_seat key, one provider=claude source=default line (the real resolver answered: no \`gave no answer\` line), no scratch dir"
 else no "DS: unrouted ⇒ $(printf '%s' "$OUT" | jq -c '{what, write_seat}' 2>/dev/null) err '$(grep '^seat_routing' <<<"$ds_start_err")'"; fi
 
 # 5 — strict, the provider unavailable (EMPTY PROVIDER): no fix worker; ESCALATED through the write_seat_ branch

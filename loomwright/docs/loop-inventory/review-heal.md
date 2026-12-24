@@ -409,18 +409,17 @@ This file lists every branch and rule that the standalone PR review-and-heal loo
 | RH-390 | skills/review-heal/fallback-review.md | q: **Seat routing (`fallback_reviewer`).** | the driver prints a `fallback review` spawn | resolve the seat and follow `docs/PROVIDER_ROUTING.md` §"Routed seat protocol": claude runs the Task unchanged, another provider's validated result becomes the same `fallback review` report, a non-ok `lens_status` or failed validation falls back to the Task and logs one `seat_routing` line, a `strict` empty provider ends the drain `ESCALATED` (`other`), never READY | rule | prose | - | GAP |
 | RH-395 | skills/review-heal/SKILL.md | q: **Trusted-root refusal (`--until-mergeable`).** | the PR's diff against its base changes a trusted-root file, or the check gives no clean answer | skip the checkout and start the driver; it refuses at every `round` before any spawn: ESCALATED `trusted_root_changed` / `trusted_root_unreadable`, cause other, one PR comment; wins over `fork_no_push`, never turned off | deterministic | prose | script:review-heal-next-step.sh round | test-review-heal-next-step.sh |
 | RH-396 | agents/review-pr.md | q: **Trusted-root refusal → `trusted_root_changed` / `trusted_root_unreadable`.** | a drain round is about to act on a head that changes a trusted-root file, or the check cannot tell | ESCALATED `trusted_root_changed` / `trusted_root_unreadable` before any spawn, one PR comment, wins over the fork branch | deterministic | prose | script:review-heal-next-step.sh round | test-review-heal-next-step.sh |
-| RH-391 | skills/review-heal/SKILL.md | q: **Seat routing (`drain_fix`).** | the drain hands out a fix worker and the drain_fix write seat resolves to a non-Claude provider | resolve once per drain; the fix worker gains one Write seat line and delegates its edits to write-run.sh; WRITE_SEAT_FAILED (strict), WRITE_SEAT_TAMPERED or a strict-empty seat ⇒ no push, answer pushed false with push_failed write_seat_failed:<status> or write_seat_tampered ⇒ ESCALATED; fallback_to_default ⇒ Claude fix + one seat_routing line | rule | prose | - | GAP |
+| RH-391 | skills/review-heal/SKILL.md | q: **Seat routing (`drain_fix`).** | the drain hands out a fix worker and the drain_fix write seat resolves to a non-Claude provider | `start` resolves the seat once (`resolve-routing.sh seat drain_fix --repo <checkout>`; a marked drain worktree reads its run root's config), keeps it in the sidecar and logs one seat_routing line; every fix worker spawn of the run carries the same `write_seat` (provider, model, on_unavailable, source, prompt_file, out_file, prompt_line), PROVIDER=claude ⇒ no write_seat key; a strict-empty seat ⇒ `decide` spawns no worker and answers push_failed write_seat_failed:<reason> ⇒ ESCALATED; the worker's WRITE_SEAT_FAILED / WRITE_SEAT_TAMPERED ⇒ pushed false, push_failed write_seat_* ⇒ ESCALATED, no push; fallback_to_default ⇒ Claude fix + one seat_routing line | deterministic | script:review-heal-next-step.sh start | script:review-heal-next-step.sh decide | test-review-heal-next-step.sh |
 
 ## Gap list (ordered by risk)
 
 1. RH-390 — a strict-empty fallback seat must end the drain ESCALATED and never READY; the driver has no report shape for an unrunnable fallback and no test exercises the branch
 2. RH-389 — the routed drain review must fall back to the Claude Task on any non-ok lens_status or failed validation; no test exercises the seat paragraph
-3. RH-391 — a routed drain fix whose edit step tampered with git must end the drain ESCALATED with no fallback and no push; no test exercises the seat paragraph
 
 ## Counts
 - rows: 396
-- deterministic: 189
+- deterministic: 190
 - judgment: 17
-- rule: 179
+- rule: 178
 - story: 11
-- GAP: 3
+- GAP: 2

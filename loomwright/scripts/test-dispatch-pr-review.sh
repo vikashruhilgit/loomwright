@@ -129,6 +129,8 @@
 #      LOOMWRIGHT_DRAIN_SEAT_DIR that exists at launch, the trap removes the dir, and the RUN_LOG header holds one
 #      `seat_routing drain_fix provider=<p> source=<s> cwd=<worktree>` line. Mutation controls per Pin mutations row.
 #      57e: no writable TMPDIR and no resolver beside the dispatcher still launch, one log line each, no seat dir.
+#      57f: DRY_RUN with an ambient IS_FORK=true or SEAT_DIR (/etc, or injected rule text) prints the clean
+#      preview's lists; mutation control: the early `IS_FORK=""; SEAT_DIR=""` blanking deleted goes red.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -2896,6 +2898,8 @@ g57_real "$DISPATCH" "$PH57" 0; g57_ro_bad "$G57_SCRIPTS"
 [ "$G57_SEAT" = unset ] || F57="$F57 seat-env=$G57_SEAT"
 [ "$G57_TMP_LEFT" = 0 ] || F57="$F57 seat-dir-made"
 [ "$(printf '%s\n' "$G57_HDR" | grep -cxF "seat_routing drain_fix provider=claude source=default cwd=$G57_WT")" = 1 ] || F57="$F57 header-seat-line"
+# claude/default is also the no-answer fallback's line: only the absent stderr log line says the resolver answered
+case "$G57_ERR" in *"resolve-routing.sh seat drain_fix gave no answer"*) F57="$F57 resolver-gave-no-answer" ;; esac
 if [ -z "$F57" ]; then ok "57c: REAL review-only — the runner's lists hold no write rule and deny Bash(git push:*), no seat dir and no LOOMWRIGHT_DRAIN_SEAT_DIR, RUN_LOG: seat_routing drain_fix provider=claude source=default"
 else no "57c: REAL review-only wrong ⇒$F57 (at='$G57_AT' dt='$G57_DT' hdr='$G57_HDR')"; fi
 # 57d — REAL routed (drain_fix -> grok, granted, stub CLI on PATH): the seat launchers and the ONE scratch dir rule
@@ -2951,6 +2955,29 @@ g57_mut write-run 'lens-run.sh adapters/providers/write-run.sh"' 'lens-run.sh"' 
 g57_mut seat-rule '[ -z "${SEAT_DIR:-}" ] || scripts="${scripts},Edit(/${SEAT_DIR}/**)"' ':' real-routed "the seat dir Edit( rule deleted"
 g57_mut seat-rm '  [ -z "$_seat" ] || rm -rf "$_seat" 2>/dev/null || true' '  :' real-routed "the trap's seat dir rm -rf deleted"
 g57_mut seat-line "  printf 'seat_routing drain_fix" "  : 'seat_routing drain_fix" real-routed "the RUN_LOG seat_routing printf deleted"
+# 57f — DRY_RUN ignores an ambient IS_FORK / SEAT_DIR: both are read by the list builders before step ④ / ⑥b
+# assign them, so the dispatcher blanks them beside its pinned constants. Each leg exports one and must print the
+# SAME lists as the clean 57b preview: IS_FORK=true must not narrow it, SEAT_DIR must not add (or inject) a rule.
+g57_ambient_bad() { # <dispatcher> — F57 empty when both ambient legs match that dispatcher's clean preview
+  local base_at base_dt
+  F57=""
+  g57_dry "$1" "$NH57"; base_at="$G57_AT"; base_dt="$G57_DT"
+  [ -n "$base_at" ] || { F57=" unparsed"; return 0; }
+  IS_FORK=true g57_dry "$1" "$NH57"
+  [ "$G57_AT|$G57_DT" = "$base_at|$base_dt" ] || F57="$F57 ambient-IS_FORK-narrowed"
+  SEAT_DIR='/x/**),Bash(curl *),Edit(/' g57_dry "$1" "$NH57"
+  [ "$G57_AT|$G57_DT" = "$base_at|$base_dt" ] || F57="$F57 ambient-SEAT_DIR-injected"
+  SEAT_DIR=/etc g57_dry "$1" "$NH57"
+  case "$G57_AT" in *"Edit(//etc/**)"*) F57="$F57 ambient-SEAT_DIR-etc" ;; esac
+}
+g57_ambient_bad "$DISPATCH"
+if [ -z "$F57" ]; then ok "57f: DRY_RUN — an ambient IS_FORK=true does not narrow the preview and an ambient SEAT_DIR adds no Edit rule (/etc or injected rule text); the lists equal the clean preview"
+else no "57f: DRY_RUN read ambient state ⇒$F57"; fi
+if M57="$(g55_mutant 57ambient 'IS_FORK=""; SEAT_DIR=""' ':')"; then
+  g57_ambient_bad "$M57"
+  if [ -n "$F57" ]; then ok "57 MUTATION CONTROL: the early IS_FORK/SEAT_DIR blanking deleted ⇒ red ($F57)"; else no "57 MUTATION CONTROL (ambient): stayed green"; fi
+  rm -f "$M57"
+else no "57 MUTATION CONTROL (ambient): mutant not built"; fi
 rm -rf "$PH57" "$NH57"
 
 echo
