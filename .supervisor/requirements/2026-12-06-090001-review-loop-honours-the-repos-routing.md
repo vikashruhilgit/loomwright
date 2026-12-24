@@ -1,6 +1,7 @@
 # The review-and-fix loop honours the repo's routing for its fixes
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1306
 
 Source: Claude-vs-Grok A/B, 2026-12-05 (clone `lw-ab-grok`, PR vikashruhilgit/loomwright#1112). Tracker: `_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md`.
 
@@ -48,3 +49,9 @@ loomwright/skills/review-heal/SKILL.md
 loomwright/scripts/resolve-routing.sh
 loomwright/scripts/test-resolve-routing.sh
 changelog.d/review-loop-honours-routing.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-24T06:15:20Z
+- **Brief:** .supervisor/jobs/done/2026-12-23-review-loop-honours-the-repos-routing.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1306
