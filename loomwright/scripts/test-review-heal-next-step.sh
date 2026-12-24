@@ -128,6 +128,14 @@
 #       controls: the call deleted, the path list dropped from the comment, empty output read as clean, the check on the
 #       first round only, the check skipped on a fork, a classifier applying only the any-depth half, a classifier
 #       without --no-renames, the doc line moved below the checkout — each turns its case red.
+#   DS  THE DRAIN_FIX WRITE SEAT at `start` (RH_ROUTING_CMD; every other leg runs the real resolver over fixtures with
+#       no routing, so no golden moves). The real resolver from a marked drain worktree whose run root routes drain_fix
+#       ⇒ the fix worker spawn carries write_seat (provider, model, on_unavailable, source config, prompt_file /
+#       out_file in LOOMWRIGHT_DRAIN_SEAT_DIR) and the skill's `Write seat:` line with them filled in; unset ⇒ a driver
+#       mktemp dir, removed at finish; one `seat_routing drain_fix …` stderr line at start and none after; resolved
+#       once (a counting stub, across a stopped worker's re-spawn); unrouted ⇒ no write_seat key; a strict empty
+#       PROVIDER ⇒ no fix worker, ESCALATED push_failed `write_seat_failed:…`, cause other; LOOMWRIGHT_PR_IS_FORK=1 on
+#       a routed drain ⇒ no fix worker and a fixture bare origin's head ref unchanged (zero pushes).
 #   M   MUTATION CONTROLS — each mutant gated non-empty + differs from the driver + `bash -n` (its anchor
 #       occurring exactly once); each must turn its leg red:
 #         MF  the line that emits the `fallback review` spawn deleted   ⇒ G fallback-no-review-lens (AC8)
@@ -176,8 +184,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # run as pool groups (part-groups-lib.sh) so no one process runs past the per-test cap on a busy machine: the
 # whole file took 447 s on a quiet CI runner. 00-defs.sh holds what more than one part reads. G, A, S and E stay
 # in one group: S and E check every instruction G and A emitted. Default: group 1; --group <g>; --all.
-RH_PARTS="01-golden 02-fallback 03-no-merge 04-enums 05-report 06-wait 07-branches 08-nonrequired 09-transient 10-cheap 11-claim 12-budget 13-budget-enum 14-prose-pins 15-mutants 16-test-guard 17-trusted-root"
-RH_GROUPS="1=01-golden,02-fallback,03-no-merge,04-enums,05-report,06-wait 2=07-branches 3=08-nonrequired,09-transient,10-cheap,12-budget,13-budget-enum 4=11-claim,14-prose-pins 5=15-mutants,16-test-guard,17-trusted-root"
+RH_PARTS="01-golden 02-fallback 03-no-merge 04-enums 05-report 06-wait 07-branches 08-nonrequired 09-transient 10-cheap 11-claim 12-budget 13-budget-enum 14-prose-pins 15-mutants 16-test-guard 17-trusted-root 18-drain-fix-seat"
+RH_GROUPS="1=01-golden,02-fallback,03-no-merge,04-enums,05-report,06-wait 2=07-branches,18-drain-fix-seat 3=08-nonrequired,09-transient,10-cheap,12-budget,13-budget-enum 4=11-claim,14-prose-pins 5=15-mutants,16-test-guard,17-trusted-root"
 . "$HERE/part-groups-lib.sh"   # pg_select; pg_want; pg_tick
 pg_select "$HERE/test-review-heal-next-step.sh" "$RH_PARTS" "$RH_GROUPS" "$@" || exit 1
 echo "== test-review-heal-next-step: $PG_LABEL =="
@@ -327,6 +335,11 @@ drv() {
     # the launcher's review-only signal: never inherited from the suite's own env; a leg sets DRV_PR_IS_FORK
     unset LOOMWRIGHT_PR_IS_FORK
     [ -n "${DRV_PR_IS_FORK:-}" ] && export LOOMWRIGHT_PR_IS_FORK="$DRV_PR_IS_FORK"
+    # the drain_fix seat: the real resolver (no routing in any fixture, so no golden moves) unless a leg sets
+    # DRV_ROUTING_CMD; the dispatcher's seat scratch dir is never inherited either — a leg sets DRV_SEAT_DIR
+    unset RH_ROUTING_CMD LOOMWRIGHT_DRAIN_SEAT_DIR
+    [ -n "${DRV_ROUTING_CMD:-}" ] && export RH_ROUTING_CMD="$DRV_ROUTING_CMD"
+    [ -n "${DRV_SEAT_DIR:-}" ] && export LOOMWRIGHT_DRAIN_SEAT_DIR="$DRV_SEAT_DIR"
     # the unattended signal (an /automate phase session exports it, and this suite runs inside one): never
     # inherited — every case is attended unless a leg sets DRV_PHASE_DIR. The guard arm succeeds (`true`) unless a
     # leg sets DRV_GUARD_CMD (empty = the real guard-arm.sh), so the goldens stay byte-identical
@@ -438,6 +451,7 @@ pg_want 14-prose-pins && rh_part 14-prose-pins && . "$RH_D/14-prose-pins.sh"
 pg_want 15-mutants && rh_part 15-mutants && . "$RH_D/15-mutants.sh"
 pg_want 16-test-guard && rh_part 16-test-guard && . "$RH_D/16-test-guard.sh"
 pg_want 17-trusted-root && rh_part 17-trusted-root && . "$RH_D/17-trusted-root.sh"
+pg_want 18-drain-fix-seat && rh_part 18-drain-fix-seat && . "$RH_D/18-drain-fix-seat.sh"
 pg_tick
 [ "$RH_DONE " = "$PG_SEL" ] || no "parts sourced ($RH_DONE) differ from the parts selected ($PG_SEL): an RH_PARTS entry has no source line"
 echo "PASS: $pass FAIL: $fail ($PG_LABEL)"

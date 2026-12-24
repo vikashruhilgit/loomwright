@@ -77,6 +77,17 @@
 #      that cannot be read ⇒ null + unclassifiable: <reason>, exit 0, never [] (P8); read-only (P9); refs /
 #      --paths / --kind-table byte-identical to the base commit (P10/P11); mutation controls PM1-PM4 (cap
 #      applied, refs object printed first, every path listed, failure branch prints [])
+#   Q. class-(a) content is whole-word (brief 2026-12-24-risk-classifier-whole-word-content): a MUST / MUST-NOT
+#      table, one fixture per token on src/app/handler.ts — MUST tokens (AUTH_TOKEN, authToken, csrfToken,
+#      UnauthorizedException, …) each yield the exact `content:` reason of every pattern they name, MUST-NOT
+#      tokens (Authority, author, authored, Authorship, secretary, insecurity, noncryptographic, immigration) read
+#      false with no `content:` reason; a
+#      changelog "Authority" line reads false (Q2), AUTH_TOKEN on changelog.d/ and docs/evidence/ still matches
+#      (no path skips content, Q3), the path rule (Q4), project content[] (Q5) and the (b) words (Q6) keep their
+#      substring match; mutation controls QM1-QM17, one per ## Pin mutations row (QM17 serves both
+#      `grep -icwF` rows), plus QM18/QM19 for the British `authoris*` / `unauthoris*` forms and
+#      QM20-QM33 for every remaining CONTENT_WORD_FORMS form, each gated on
+#      the literal occurring once + non-empty + differs + `bash -n`
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -464,7 +475,7 @@ after="$(cd "$R" && git status --porcelain && git rev-parse HEAD && ls -a)"
 echo "== H. mutation control — delete the content-match branch from a COPY =="
 MUT="$TMP/mut"; mkdir -p "$MUT"
 # Remove the two lines that record the content hit in the generic (a)/(b)-word loop.
-awk '/^  n="\$\(content_hits "\$lit"\)"$/ {getline; next} {print}' "$S" > "$MUT/classify-risk.sh"
+awk '/^  n="\$\(content_hits_for "\$pat" "\$lit"\)"$/ {getline; next} {print}' "$S" > "$MUT/classify-risk.sh"
 if [ -s "$MUT/classify-risk.sh" ] && ! cmp -s "$S" "$MUT/classify-risk.sh" && bash -n "$MUT/classify-risk.sh" 2>/dev/null \
    && ! grep -q 'content: \$n changed line(s) matched \$pat' "$MUT/classify-risk.sh"; then
   M_OUT="$(cd "$ELSEWHERE" && bash "$MUT/classify-risk.sh" main content-tok --root "$R" 2>/dev/null)"
@@ -985,11 +996,14 @@ oset() {  # oset <risk_paths JSON> — the owner's set, through the ONE writer
 LW_POLICY='[".github/workflows/","hooks/","agents/","commands/","command-parts/","scripts/guard-*"]'
 
 # O1 — fidelity: the replay reproduces the LIVE built-in verdicts (classify-risk.sh on the real PR diffs,
-# 2026-12-22) — the same reasons in the same order and the same sizes.
+# 2026-12-22) — the same reasons in the same order and the same sizes. The live verdicts were recorded under the
+# substring content rule; #1267's live list also carried "content: 2 changed line(s) matched *auth*", whose two
+# hits are both the prose "Protocol authority" — the whole-word rule (section Q) drops exactly that entry, and the
+# 5 `*token*` hits (`check-token-budget`, where `token` is a whole identifier part) and every other entry stay.
 orun b-1267 h-1267
-if [ "$(jc '.reasons')" = '["content: 2 changed line(s) matched *auth*","content: 5 changed line(s) matched *token*","path: loomwright/skills/skills_index.md matched skills/","path: loomwright/skills/skill_template.md matched skills/","path: loomwright/skills/rules/skill.md matched skills/","size: changed_lines 560 > 400"]' ] \
+if [ "$(jc '.reasons')" = '["content: 5 changed line(s) matched *token*","path: loomwright/skills/skills_index.md matched skills/","path: loomwright/skills/skill_template.md matched skills/","path: loomwright/skills/rules/skill.md matched skills/","size: changed_lines 560 > 400"]' ] \
    && [ "$(j '.high_risk')" = true ] && [ "$(j '.changed_lines')" = 560 ] && [ "$(j '.changed_files')" = 7 ]; then
-  ok "O1a #1267 replay = the live built-in verdict (skills/ paths, auth/token keywords, 560 lines)"
+  ok "O1a #1267 replay = the live built-in verdict less its prose *auth* hits (skills/ paths, token keyword, 560 lines)"
 else no "O1a #1267 replay differs from the live verdict ($OUT)"; fi
 orun b-1266 h-1266
 if [ "$(jc '.reasons')" = '["content: 2 changed line(s) matched *token*","content: 2 changed line(s) matched orchestration","path: loomwright/hooks/hooks.json matched hooks/","size: changed_lines 1372 > 400","size: changed_files 21 > 15"]' ] \
@@ -1321,6 +1335,200 @@ if mutant tr-fail-empty sed "s/'{trusted_root: null, reasons: \[\$r\], source: \
   OUT="$(cd "$ELSEWHERE" && bash "$MS" --trusted-root main no-such-branch --root "$R" 2>/dev/null)"
   [ "$(trl)" = "[]" ] && ok "PM4 (mutant) the failure branch prints {\"trusted_root\":[]} ⇒ P8a reads [] — P8a is live" || no "PM4 mutant not discriminated ($OUT)"
 else no "PM4 mutant not gated"; fi
+
+# =============================================================================
+echo "== Q. class-(a) content matches whole identifier parts — the MUST / MUST-NOT table =="
+# One branch per token, each ONE added line on an innocuous code path (no path rule fires on it).
+QF="src/app/handler.ts"
+qmk() {  # qmk <branch> <path> <line> — one commit off main appending <line> to <path>
+  Q_PATH="$2"; Q_LINE="$3"
+  mk_branch "$1" 'mkdir -p "$(dirname "$Q_PATH")" && printf "%s\n" "$Q_LINE" >> "$Q_PATH"' </dev/null
+}
+# MUST: <branch>|<changed line>|<every class-(a) pattern the token names, in GENERIC_GLOBS order>
+Q_MUST='q-m-auth-token|const v = AUTH_TOKEN;|*auth* *token*
+q-m-authtoken|const authToken = 1;|*auth* *token*
+q-m-authenticate|authenticate(user);|*auth*
+q-m-authorization|const authorization = 1;|*auth*
+q-m-oauth|const oauth = 1;|*auth*
+q-m-oauth2|const OAuth2 = 1;|*auth*
+q-m-x-auth-header|h["x-auth-header"] = 1;|*auth*
+q-m-access-token|const access_token = 1;|*token*
+q-m-csrftoken|const csrfToken = 1;|*token*
+q-m-client-secret|const client_secret = 1;|*secret*
+q-m-payments|const payments = 1;|*payment*
+q-m-unauthorized|throw new UnauthorizedException();|*auth*
+q-m-unauthenticated|const unauthenticated = 1;|*auth*
+q-m-jwttoken|const JWTToken = 1;|*token*
+q-m-authorisation|const authorisation = 1;|*auth*
+q-m-unauthorised|throw new UnauthorisedException();|*auth*
+q-m-auths|const auths = 1;|*auth*
+q-m-authn|const authn = 1;|*auth*
+q-m-authz|const authz = 1;|*auth* *authz*
+q-m-security|const security = 1;|*security*
+q-m-cryptography|const cryptography = 1;|*crypto*
+q-m-secrets|const secrets = 1;|*secret*
+q-m-tokens|const tokens = 1;|*token*
+q-m-payment|const payment = 1;|*payment*
+q-m-migration|const migration = 1;|*migration*
+q-m-migrations|const migrations = 1;|*migration*'
+# MUST-NOT: <branch>|<changed line> — prose / identifiers that merely CONTAIN a pattern's letters.
+Q_MUSTNOT='q-n-authority|const label = "Authority";
+q-n-author|const author = 1;
+q-n-authored|// authored by the team
+q-n-authorship|const Authorship = 1;
+q-n-secretary|const secretary = 1;
+q-n-insecurity|const insecurity = 1;
+q-n-noncryptographic|const noncryptographic = 1;
+q-n-immigration|const immigration = 1;'
+while IFS='|' read -r qb ql _; do qmk "$qb" "$QF" "$ql"; done <<<"$Q_MUST"
+while IFS='|' read -r qb ql; do qmk "$qb" "$QF" "$ql"; done <<<"$Q_MUSTNOT"
+qmk q-cl-authority changelog.d/x.md 'The Authority of the release notes, as before.'
+qmk q-cl-token     changelog.d/y.md 'Set AUTH_TOKEN before the run.'
+qmk q-ev-token     docs/evidence/y.md 'Set AUTH_TOKEN before the run.'
+qmk q-path-authority docs/authority.md 'The Authority section.'
+qmk q-path-auth-dir  src/auth/handler.ts 'export const a = 1;'
+qmk q-pinstripes   "$QF" 'const pinstripes = 1;'
+qmk q-subworkflows "$QF" 'const subworkflows = 1;'
+at_head main
+q_run() {  # q_run <script> <base> <head> — from ELSEWHERE; sets OUT
+  OUT="$(cd "$ELSEWHERE" && bash "$1" "$2" "$3" --root "$R" 2>/dev/null)"
+}
+q_must() {  # q_must <script> <head> <patterns> — 0 iff true with exactly the named patterns' content: reasons
+  local p want="[]" pats
+  q_run "$1" main "$2"
+  [ "$(j '.high_risk')" = true ] || return 1
+  read -r -a pats <<<"$3"   # read, never an unquoted expansion: the patterns are glob-shaped
+  for p in "${pats[@]}"; do
+    has_reason "content: 1 changed line(s) matched $p" || return 1
+    want="$(jq -nc --argjson w "$want" --arg r "content: 1 changed line(s) matched $p" '$w + [$r]')"
+  done
+  [ "$(jc '.reasons')" = "$want" ]
+}
+q_mustnot() {  # q_mustnot <script> <head> — 0 iff false with no content: reason
+  q_run "$1" main "$2"
+  [ "$(j '.high_risk')" = false ] && ! printf '%s' "$OUT" | jq -e '.reasons | any(startswith("content:"))' >/dev/null 2>&1
+}
+q_exact() {  # q_exact <script> <base> <head> <reasons JSON> — 0 iff the reasons are exactly that list
+  q_run "$1" "$2" "$3"
+  [ "$(jc '.reasons')" = "$(printf '%s' "$4" | jq -c .)" ]
+}
+while IFS='|' read -r qb ql qp; do
+  q_must "$S" "$qb" "$qp" && ok "Q1 MUST '$ql' on $QF ⇒ true with exactly 'content: 1 changed line(s) matched' $qp" \
+    || no "Q1 MUST '$ql' ($qb) wrong — expected content: reasons for $qp ($OUT)"
+done <<<"$Q_MUST"
+while IFS='|' read -r qb ql; do
+  q_mustnot "$S" "$qb" && ok "Q1 MUST-NOT '$ql' on $QF ⇒ false, no content: reason" \
+    || no "Q1 MUST-NOT '$ql' ($qb) matched ($OUT)"
+done <<<"$Q_MUSTNOT"
+q_exact "$S" main q-cl-authority '[]' && [ "$(j '.high_risk')" = false ] \
+  && ok "Q2 a changelog.d/ line saying 'Authority' ⇒ false, no content: reason for *auth* (AC1)" || no "Q2 changelog Authority ($OUT)"
+Q3_WANT='["content: 1 changed line(s) matched *auth*","content: 1 changed line(s) matched *token*"]'
+q_exact "$S" main q-cl-token "$Q3_WANT" && ok "Q3a AUTH_TOKEN on a changelog.d/ line ⇒ still 'content: 1 changed line(s) matched *auth*' (no path skips content)" || no "Q3a ($OUT)"
+q_exact "$S" main q-ev-token "$Q3_WANT" && ok "Q3b AUTH_TOKEN on a docs/evidence/ line ⇒ still 'content: 1 changed line(s) matched *auth*'" || no "Q3b ($OUT)"
+q_exact "$S" main q-path-authority '["path: docs/authority.md matched *auth*"]' \
+  && ok "Q4a docs/authority.md ⇒ 'path: docs/authority.md matched *auth*' unchanged (the path rule stays a substring)" || no "Q4a ($OUT)"
+q_exact "$S" main q-path-auth-dir '["path: src/auth/handler.ts matched *auth*"]' \
+  && ok "Q4b src/auth/handler.ts ⇒ 'path: src/auth/handler.ts matched *auth*'" || no "Q4b ($OUT)"
+q_exact "$S" base-rj-ok q-pinstripes '["project: 1 changed line(s) matched stripe"]' \
+  && ok "Q5 the project content[] word 'stripe' inside 'pinstripes' ⇒ 'project: 1 changed line(s) matched stripe' (still a substring)" || no "Q5 ($OUT)"
+q_exact "$S" main q-subworkflows '["content: 1 changed line(s) matched workflow"]' \
+  && ok "Q6 the (b) word 'workflow' inside 'subworkflows' ⇒ 'content: 1 changed line(s) matched workflow' (still a substring)" || no "Q6 ($OUT)"
+grep -q '`\*auth\*`: `auth`, `auths`, ' "$TMP/table" && grep -q '`\*migration\*`: `migration`, `migrations`; the slash entries' "$TMP/table" \
+  && ok "Q7 --kind-table row (a) prints the forms from CONTENT_WORD_FORMS" || no "Q7 --kind-table row (a) lacks the forms"
+
+# QM — mutation controls, one per ## Pin mutations row of this brief (QM1-QM17) plus the British-spelling
+# forms (QM18 `authoris*`, QM19 `unauthoris*`) and every other form (QM20-QM33), each applied to a
+# COPY as a FIXED string and gated on the literal occurring exactly once + non-empty + differs + bash -n.
+q_count() {  # q_count <literal> <file> — fixed-string occurrences
+  QA="$1" awk 'BEGIN { a = ENVIRON["QA"] } { s = $0; while ((i = index(s, a)) > 0) { c++; s = substr(s, i + length(a)) } } END { print c + 0 }' "$2"
+}
+q_flip() {  # q_flip <A> <B> <file> — <file> with <A> replaced by <B> (stdout)
+  QA="$1" QB="$2" awk 'BEGIN { a = ENVIRON["QA"]; b = ENVIRON["QB"] } { s = $0; o = ""; while ((i = index(s, a)) > 0) { o = o substr(s, 1, i - 1) b; s = substr(s, i + length(a)) } print o s }' "$3"
+}
+q_del() {  # q_del <literal> <file> — <file> without the line holding <literal> (stdout)
+  QA="$1" awk 'BEGIN { a = ENVIRON["QA"] } index($0, a) == 0' "$2"
+}
+q_mutant() {  # q_mutant <name> flip <A> <B> | q_mutant <name> del <literal> — sets MS
+  [ "$(q_count "$3" "$S")" = 1 ] || return 1
+  if [ "$2" = flip ]; then mutant "$1" q_flip "$3" "$4"; else mutant "$1" q_del "$3"; fi
+}
+q_red_must() {  # q_red_must <label> <branch...> — every named MUST row fails on the mutant $MS
+  local label="$1" qb qp red=1; shift
+  for qb in "$@"; do
+    qp="$(printf '%s\n' "$Q_MUST" | awk -F'|' -v b="$qb" '$1 == b { print $3 }')"
+    q_must "$MS" "$qb" "$qp" && { red=""; no "$label (mutant) MUST row $qb still green — not discriminated ($OUT)"; }
+  done
+  [ -n "$red" ] && ok "$label (mutant) ⇒ MUST row(s) $* go red — live"
+}
+q_red_mustnot() {  # q_red_mustnot <label> <branch...> — every named MUST-NOT row fails on the mutant $MS
+  local label="$1" qb red=1; shift
+  for qb in "$@"; do
+    q_mustnot "$MS" "$qb" && { red=""; no "$label (mutant) MUST-NOT row $qb still green — not discriminated ($OUT)"; }
+  done
+  [ -n "$red" ] && ok "$label (mutant) ⇒ MUST-NOT row(s) $* go red — live"
+}
+# shellcheck disable=SC2016  # the literals are the script's own text, matched verbatim
+{
+if q_mutant qm-author flip 'authenticat* authoriz*' 'authenticat* author*'; then
+  q_red_mustnot QM1 q-n-authority q-n-author q-n-authored q-n-authorship
+else no "QM1 mutant not gated"; fi
+if q_mutant qm-secret flip 'secret secrets' 'secret*'; then q_red_mustnot QM2 q-n-secretary; else no "QM2 mutant not gated"; fi
+if q_mutant qm-authoriz flip 'authoriz* authoris*' 'authorizx authoris*'; then q_red_must QM3 q-m-authorization; else no "QM3 mutant not gated"; fi
+if q_mutant qm-authenticat flip 'authz authenticat*' 'authz authenticatx'; then q_red_must QM4 q-m-authenticate; else no "QM4 mutant not gated"; fi
+if q_mutant qm-oauth flip 'authoris* oauth' 'authoris*'; then q_red_must QM5 q-m-oauth; else no "QM5 mutant not gated"; fi
+if q_mutant qm-unauthoriz flip 'unauthoriz* unauthenticat*' 'unauthenticat*'; then q_red_must QM6 q-m-unauthorized; else no "QM6 mutant not gated"; fi
+if q_mutant qm-unauthenticat flip 'unauthoriz* unauthenticat*' 'unauthoriz*'; then q_red_must QM7 q-m-unauthenticated; else no "QM7 mutant not gated"; fi
+if q_mutant qm-payments flip 'payment payments' 'payment'; then q_red_must QM8 q-m-payments; else no "QM8 mutant not gated"; fi
+if q_mutant qm-hump flip 's/([a-z0-9])([A-Z])/\1 \2/g' 's/([a-z0-9])([A-Z])/\1\2/g'; then q_red_must QM9 q-m-authtoken q-m-csrftoken; else no "QM9 mutant not gated"; fi
+if q_mutant qm-caps flip 's/([A-Z]+)([A-Z][a-z])/\1 \2/g' 's/([A-Z]+)([A-Z][a-z])/\1\2/g'; then q_red_must QM10 q-m-jwttoken; else no "QM10 mutant not gated"; fi
+if q_mutant qm-underscore flip "tr -c 'a-z\n' ' '" "tr -c 'a-z_\n' ' '"; then
+  q_red_must QM11 q-m-auth-token q-m-access-token q-m-client-secret
+  q_exact "$MS" main q-cl-token "$Q3_WANT" && no "QM11 (mutant) Q3a still green ($OUT)" || ok "QM11 (mutant) ⇒ Q3a (AUTH_TOKEN on changelog.d/) goes red — live"
+  q_exact "$MS" main q-ev-token "$Q3_WANT" && no "QM11 (mutant) Q3b still green ($OUT)" || ok "QM11 (mutant) ⇒ Q3b (AUTH_TOKEN on docs/evidence/) goes red — live"
+else no "QM11 mutant not gated"; fi
+if q_mutant qm-dash flip "tr -c 'a-z\n' ' '" "tr -c 'a-z-\n' ' '"; then q_red_must QM12 q-m-x-auth-header; else no "QM12 mutant not gated"; fi
+if q_mutant qm-digit flip "tr -c 'a-z\n' ' '" "tr -c 'a-z0-9\n' ' '"; then q_red_must QM13 q-m-oauth2; else no "QM13 mutant not gated"; fi
+if q_mutant qm-substring flip 'n="$(content_hits_for "$pat" "$lit")"' 'n="$(content_hits "$lit")"'; then
+  q_exact "$MS" main q-cl-authority '[]' && no "QM14 (mutant) Q2 still green ($OUT)" || ok "QM14 (mutant) substring content rule ⇒ Q2 (changelog 'Authority') goes red — live"
+  q_red_mustnot QM14 q-n-insecurity q-n-noncryptographic q-n-immigration
+  OS="$MS" orun b-1267 h-1267; OS=""
+  has_reason "content: 2 changed line(s) matched *auth*" && ok "QM14 (mutant) ⇒ O1a's replay regains the prose *auth* entry — O1a's re-pin is live" \
+    || no "QM14 (mutant) O1a not discriminated ($OUT)"
+else no "QM14 mutant not gated"; fi
+if q_mutant qm-noline del 'n="$(content_hits_for "$pat" "$lit")"'; then
+  q_run "$MS" main content-tok
+  ! has_reason "content: 1 changed line(s) matched *token*" && ok "QM15 (mutant) the content-count line deleted ⇒ B3 loses its content reason (H1's branch is live)" \
+    || no "QM15 mutant not discriminated ($OUT)"
+else no "QM15 mutant not gated"; fi
+if q_mutant qm-nopath del 'case "$p" in *"$lit"*) reason "path: $p matched $pat" ;; esac'; then
+  q_exact "$MS" main q-path-authority '["path: docs/authority.md matched *auth*"]' && no "QM16 (mutant) Q4a still green ($OUT)" \
+    || ok "QM16 (mutant) the path match deleted ⇒ Q4a (docs/authority.md) goes red — live"
+else no "QM16 mutant not gated"; fi
+if q_mutant qm-wordgrep flip 'grep -icF -- "$1" "$tmp/lines"' 'grep -icwF -- "$1" "$tmp/lines"'; then
+  q_exact "$MS" base-rj-ok q-pinstripes '["project: 1 changed line(s) matched stripe"]' && no "QM17 (mutant) Q5 still green ($OUT)" \
+    || ok "QM17 (mutant) a whole-word content_hits ⇒ Q5 (project 'pinstripes') goes red — live"
+  q_exact "$MS" main q-subworkflows '["content: 1 changed line(s) matched workflow"]' && no "QM17 (mutant) Q6 still green ($OUT)" \
+    || ok "QM17 (mutant) a whole-word content_hits ⇒ Q6 ((b) 'subworkflows') goes red — live"
+else no "QM17 mutant not gated"; fi
+if q_mutant qm-authoris flip 'authoriz* authoris*' 'authoriz*'; then q_red_must QM18 q-m-authorisation; else no "QM18 mutant not gated"; fi
+if q_mutant qm-unauthoris flip 'unauthenticat* unauthoris*' 'unauthenticat*'; then q_red_must QM19 q-m-unauthorised; else no "QM19 mutant not gated"; fi
+# QM20-QM33 — the CONTENT_WORD_FORMS forms no control above removes. QM23 / QM24 break the `authz` form of
+# the *auth* line and of the *authz* line separately; the q-m-authz row asserts both reasons.
+if q_mutant qm-auth flip '*auth*=auth auths' '*auth*=auths'; then q_red_must QM20 q-m-auth-token q-m-x-auth-header q-m-oauth2; else no "QM20 mutant not gated"; fi
+if q_mutant qm-auths flip 'auth auths authn' 'auth authn'; then q_red_must QM21 q-m-auths; else no "QM21 mutant not gated"; fi
+if q_mutant qm-authn flip 'auths authn authz' 'auths authz'; then q_red_must QM22 q-m-authn; else no "QM22 mutant not gated"; fi
+if q_mutant qm-auth-authz flip 'authn authz authenticat*' 'authn authenticat*'; then q_red_must QM23 q-m-authz; else no "QM23 mutant not gated"; fi
+if q_mutant qm-authz flip '*authz*=authz' '*authz*=authzx'; then q_red_must QM24 q-m-authz; else no "QM24 mutant not gated"; fi
+if q_mutant qm-security flip '*security*=security' '*security*=securityx'; then q_red_must QM25 q-m-security; else no "QM25 mutant not gated"; fi
+if q_mutant qm-crypto flip '*crypto*=crypto*' '*crypto*=crypto'; then q_red_must QM26 q-m-cryptography; else no "QM26 mutant not gated"; fi
+if q_mutant qm-secret-one flip '*secret*=secret secrets' '*secret*=secrets'; then q_red_must QM27 q-m-client-secret; else no "QM27 mutant not gated"; fi
+if q_mutant qm-secrets flip '*secret*=secret secrets' '*secret*=secret'; then q_red_must QM28 q-m-secrets; else no "QM28 mutant not gated"; fi
+if q_mutant qm-token-one flip '*token*=token tokens' '*token*=tokens'; then q_red_must QM29 q-m-access-token; else no "QM29 mutant not gated"; fi
+if q_mutant qm-tokens flip '*token*=token tokens' '*token*=token'; then q_red_must QM30 q-m-tokens; else no "QM30 mutant not gated"; fi
+if q_mutant qm-payment-one flip '*payment*=payment payments' '*payment*=payments'; then q_red_must QM31 q-m-payment; else no "QM31 mutant not gated"; fi
+if q_mutant qm-migration-one flip '*migration*=migration migrations' '*migration*=migrations'; then q_red_must QM32 q-m-migration; else no "QM32 mutant not gated"; fi
+if q_mutant qm-migrations flip '*migration*=migration migrations' '*migration*=migration'; then q_red_must QM33 q-m-migrations; else no "QM33 mutant not gated"; fi
+}
 
 echo
 echo "RESULT: $pass passed, $fail failed"
