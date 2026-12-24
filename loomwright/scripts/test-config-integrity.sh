@@ -252,7 +252,13 @@ ci "$FLOOR" approve --confirm
 EXTRA_ENV=""
 listing() { find "$R" "$H" -print 2>/dev/null | env LC_ALL=C sort; }
 listing > "$TMP/before"
-: > "$TMP/stamp"; sleep 1
+: > "$TMP/stamp"
+# Wait until a write made now reads as -newer than the stamp (immediate on a ns-mtime filesystem,
+# up to ~1 s on a whole-second one), so a write by --report below cannot hide in the stamp's tick.
+. "$HERE/wait-lib.sh"
+stamp_passed() { : > "$TMP/probe"; [ -n "$(find "$TMP/probe" -newer "$TMP/stamp" -print 2>/dev/null)" ]; }
+WAIT_LIB_WHAT="a fresh write to read as newer than the E4 stamp" wait_for_cmd 5 stamp_passed \
+  || no "E4 the stamp's mtime tick never passed"
 ci "$ABOVE" check --report --session-id "$S"
 eq "E4 --report on drift exits 1" 1 "$RC"
 eq "E4 --report prints exactly one line" 1 "$(printf '%s\n' "$OUT" | grep -c .)"
