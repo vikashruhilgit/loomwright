@@ -182,9 +182,10 @@ dirsum() { (cd "$R" && find . -type f | env LC_ALL=C sort | while IFS= read -r f
 eq() { [ "$1" = "$2" ]; }
 cmd_is() { [ "$(ps -ww -o command= -p "$1" 2>/dev/null | sed -e 's/^ *//' -e 's/ *$//')" = "$2" ]; }
 # ready_fixture <script> — spawn `bash -c <script> _ <readyfile>` and wait until the script has run
-# far enough to touch "$1" (its traps installed), so no signal can land before the trap does
+# far enough to touch "$1" (its traps installed), so no signal can land before the trap does. The ready file
+# sits in a dir of its own (mktemp, never $RANDOM): a repeated name finds an earlier fixture's file and ends the wait early
 ready_fixture() {
-  local rf="$WORK/ready.$RANDOM.$RANDOM"
+  local rf; rf="$(mktemp -d "$WORK/ready.XXXXXX")/ready"
   spawn bash -c "$1" _ "$rf"
   WAIT_LIB_WHAT="fixture $SP to install its trap" wait_for_cmd 5 test -f "$rf"
 }
@@ -280,7 +281,7 @@ leg_expect() {
   # a forked child that has not exec'd yet shows its parent's line, which (the -c text) already carries the
   # substring: with --owner-pid = that parent, register waits for the exec
   ready_fixture '( sleep 1.5; exec sleep 3006 ) & echo "$!" > "$1.c"; : > "$1"; wait'; local o=$SP
-  p="$(cat "$WORK"/ready.*.c 2>/dev/null | head -1)"; rm -f "$WORK"/ready.*.c
+  p="$(cat "$WORK"/ready.*/ready.c 2>/dev/null | head -1)"; rm -f "$WORK"/ready.*/ready.c
   [ -n "$p" ] && { env TZ=UTC0 LC_ALL=C ps -o lstart= -p "$p" > "$FIXDIR/$p" 2>/dev/null; LEG_PIDS="$LEG_PIDS $p"; }
   reg --pid "$p" --kind lane --purpose forked --owner-pid "$o" --expect 'sleep 3006' 2>"$ERR"
   WAIT_LIB_WHAT="pid $p to exec sleep 3006" wait_for_cmd 10 cmd_is "$p" 'sleep 3006'
@@ -986,7 +987,7 @@ leg_stop_unreg() {
   check "leg_stop_unreg ... the --apply refusal appends one reap.log line" eq "$(lines "$R/reap.log")" "$(( ${n0:-0} + 1 ))"
   # a look-alike CHILD of a live entry (the wrapper W is registered; its child is not)
   ready_fixture "( exec -a '$LW/child.sh' sleep 3023 ) & echo \"\$!\" > \"\$1.c\"; : > \"\$1\"; wait"; w=$SP
-  c="$(cat "$WORK"/ready.*.c 2>/dev/null | head -1)"; rm -f "$WORK"/ready.*.c
+  c="$(cat "$WORK"/ready.*/ready.c 2>/dev/null | head -1)"; rm -f "$WORK"/ready.*/ready.c
   [ -n "$c" ] && { env TZ=UTC0 LC_ALL=C ps -o lstart= -p "$c" > "$FIXDIR/$c" 2>/dev/null; LEG_PIDS="$LEG_PIDS $c"; }
   reg --pid "$w" --kind lane --purpose wrapper --max-lifetime 999999 2>/dev/null
   WAIT_LIB_WHAT="pid $c to exec its look-alike line" wait_for_cmd 5 cmd_is "$c" "$LW/child.sh 3023"
@@ -1024,7 +1025,7 @@ leg_stop_unreg_recycled() {
   mkdir -p "$LW"
   # a look-alike that, on USR1, execs into a SECOND plugin-path command line: same pid + lstart, still a look-alike
   printf '%s\n' 'trap '"'"'exec -a "$2" sleep 3024'"'"' USR1' ': > "$1"' 'while :; do sleep 0.1; done' > "$LW/first.sh"
-  rf="$WORK/ready.recycle.$RANDOM"
+  rf="$(mktemp -d "$WORK/ready.XXXXXX")/ready"
   spawn bash "$LW/first.sh" "$rf" "$LW/second.sh"; p=$SP
   WAIT_LIB_WHAT="fixture $p to install its trap" wait_for_cmd 5 test -f "$rf"
   WAIT_LIB_WHAT="pid $p to age past 0 s" wait_for_cmd 10 etime_pos "$p"
