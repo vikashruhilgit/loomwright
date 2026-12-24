@@ -67,7 +67,9 @@
 #      a stub longer than one --max-wait ends ok across two --wait calls, the
 #      first exiting 3 (D1); a hung stub under a short limit ends write_timeout,
 #      restored, through --wait (D2); a second --start, and the blocking form,
-#      refuse write_launch_in_progress while a runner is live (D3); the caller's
+#      refuse write_launch_in_progress while a runner is live (D3), also once
+#      its provider has edited the tree, and a --start or blocking call naming
+#      the live run's own --out leaves it reading running (D3e); the caller's
 #      whole process group SIGKILLed mid-wait leaves a runner that still ends
 #      write_timeout with the tree clean (D4); a SIGKILLed runner -> --wait stops
 #      the provider's group, restores and reports write_failed (D5)
@@ -128,8 +130,8 @@ F_US="$HERE/provider-$P_US.sh"
 # this suite's stubs or write-run.sh, so a reused id is never signalled.
 reap_group() {
   case "$1" in ""|*[!0-9]*|0|1) return 0 ;; esac
-  ps -A -o pgid=,command= 2>/dev/null | awk -v g="$1" '$1 == g' \
-    | grep -qF -e "$TMP" -e "write-run.sh" || return 0
+  grep -qF -e "$TMP" -e "write-run.sh" < <(ps -A -o pgid=,command= 2>/dev/null | awk -v g="$1" '$1 == g') \
+    || return 0
   kill -s KILL -- -"$1" 2>/dev/null
 }
 # reap_tree <pid> — SIGKILL <pid> and every descendant (a runner that shares
@@ -151,6 +153,10 @@ reap_runners() {
     for g in $(cat "$d/provider.pgid" "$d/runner.pid" 2>/dev/null); do reap_group "$g"; done
   done
   for g in $(cat "$TMP/runners.list" "$TMP/callers.list" 2>/dev/null); do reap_group "$g"; done
+  # The WR cases' fake runners (`sleep` named write-run.sh), only while still that.
+  for p in $(cat "$TMP/fakes.list" 2>/dev/null); do
+    case "$(ps -o command= -p "$p" 2>/dev/null)" in write-run.sh*) kill -s KILL "$p" 2>/dev/null ;; esac
+  done
   for p in $(ps -A -o pid=,command= 2>/dev/null | REAP_T="$TMP" awk 'index($0, ENVIRON["REAP_T"]) && (index($0, "write-run.sh --runner") || index($0, "/stub-")) { print $1 }'); do
     [ "$p" = "$$" ] || reap_tree "$p"
   done
@@ -801,6 +807,36 @@ assert_refusal d3c "D3 the blocking form while a runner is live" "write_launch_i
 wait_final d3a
 assert_eq "D3 the first run still ends ok, tree untouched" "0:ok:original:" "$WRC:$(jf d3a .write_status):$(cat "$WT/src.txt"):$(tree_state)"
 reset_d
+# D3e: the realistic state — the live run's provider has ALREADY edited the
+# tree. A second --start and the blocking form still refuse
+# write_launch_in_progress (never write_tree_dirty, which would invite the
+# caller to clean the tree under a live provider); a --start or blocking call
+# naming the live run's own --out never replaces it.
+mkstub d3e "printf 'live edit\\n' > src.txt" 'sleep 8'
+run_start d3e "$P_MAIN" worker
+D3E_RID="$(jf d3e .run_id)"
+i=0; until [ "$(cat "$WT/src.txt" 2>/dev/null)" = "live edit" ] || [ "$i" -ge 150 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "D3e the live run's provider has edited the tree" "live edit" "$(cat "$WT/src.txt")"
+mkstub d3f "printf 'second\\n' > src.txt"
+run_start d3f "$P_MAIN" worker
+assert_refusal d3f "D3e a second --start after the live provider edited" "write_launch_in_progress"
+mkstub d3g "printf 'blocking\\n' > src.txt"
+run_write d3g "$P_MAIN" worker
+assert_refusal d3g "D3e the blocking form after the live provider edited" "write_launch_in_progress"
+RC=0
+env PATH="$TMP/stub-d3f:$PATH" bash "$WRITE" --start --provider "$P_MAIN" --seat worker \
+  --worktree "$WT" --prompt "$PROMPT" --out "$TMP/out-d3e.json" >/dev/null 2>"$TMP/err-d3e-same" || RC=$?
+assert_eq "D3e a --start naming the live run's --out exits 0; --out still reads that run's running" "0:running:$D3E_RID" \
+  "$RC:$(jf d3e .write_status):$(jf d3e .run_id)"
+assert_has "D3e it says so on stderr" "$(cat "$TMP/err-d3e-same")" "belongs to a detached run"
+RC=0
+env PATH="$TMP/stub-d3g:$PATH" bash "$WRITE" --provider "$P_MAIN" --seat worker \
+  --worktree "$WT" --prompt "$PROMPT" --out "$TMP/out-d3e.json" >/dev/null 2>&1 || RC=$?
+assert_eq "D3e the blocking form naming it exits 2; --out still reads running" "2:running" "$RC:$(jf d3e .write_status)"
+wait_final d3e
+assert_eq "D3e the result is the first run's: ok, its edit kept" 'live edit:0:ok:["src.txt"]' \
+  "$(cat "$WT/src.txt"):$WRC:$(jf d3e .write_status):$(jfc d3e .changed_files)"
+reset_d
 # D4: the caller's shell killed mid-wait — its whole process group, as a Bash
 # tool kill is — leaves a runner that still bounds, kills and restores.
 if command -v perl >/dev/null 2>&1; then
@@ -968,6 +1004,46 @@ WR7_B=$!
 wait "$WR7_A" "$WR7_B" 2>/dev/null
 assert_eq "WR7 two concurrent --wait calls both exit 0 with the one result" "0:0:write_failed" \
   "$(cat "$TMP/wr7.a" 2>/dev/null):$(cat "$TMP/wr7.b" 2>/dev/null):$(jf wr7 .write_status)"
+# WR9: a runner that stops on a usage error before it launched (here a seat
+# that is not a write seat, as a failing `resolve-routing.sh write-seats` reads)
+# writes write_failed, tree_restored true, before it removes its state dir.
+wr_state wr9
+WR9_RC=0
+bash "$WRITE" --runner wr-test-wr9 --provider "$P_MAIN" --seat not-a-seat --worktree "$WT" \
+  --prompt "$PROMPT" --out "$TMP/out-wr9.json" >/dev/null 2>&1 || WR9_RC=$?
+assert_eq "WR9 a runner's usage error -> exit 2, write_failed, tree_restored true" "2:write_failed:true" \
+  "$WR9_RC:$(jf wr9 .write_status):$(jf wr9 .tree_restored)"
+assert_has "WR9 notes say no CLI was started and why" "$(jf wr9 .notes)" "not a write seat"
+assert_has "WR9 notes say no CLI was started" "$(jf wr9 .notes)" "no CLI was started"
+assert_eq "WR9 the state dir is removed" "absent" "$(present "$TMP/out-wr9.json.run")"
+# fake_runner <secs> — a live process whose command reads `write-run.sh`, as a
+# runner's does, for <secs>; its pid in FAKE (reaped in the EXIT trap too).
+fake_runner() {
+  ( exec -a write-run.sh sleep "$1" ) &
+  FAKE=$!
+  echo "$FAKE" >> "$TMP/fakes.list"
+}
+# WR10: a final --out whose runner is still live never holds --wait past --max-wait.
+wr_state wr10
+printf '{"write_status":"ok","provider":"%s","model":null,"changed_files":[],"tree_restored":false,"cost":"unknown","usage":"unknown"}\n' \
+  "$P_MAIN" > "$TMP/out-wr10.json"
+fake_runner 40; printf '%s\n' "$FAKE" > "$TMP/out-wr10.json.run/runner.pid"
+WR10_FROM=$SECONDS
+run_wait wr10 2
+assert_eq "WR10 --wait on a final --out with a live runner exits 0 within --max-wait 2" "0:1" \
+  "$WRC:$( [ $((SECONDS - WR10_FROM)) -le 4 ] && echo 1 || echo 0)"
+kill -s KILL "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null
+# WR11: a runner found dead late in a --wait, with less than the recovery
+# headroom left, is not recovered there (STILL-RUNNING, exit 3); the next
+# --wait recovers it at its first check.
+wr_state wr11
+fake_runner 2; printf '%s\n' "$FAKE" > "$TMP/out-wr11.json.run/runner.pid"
+run_wait wr11 5
+assert_eq "WR11 a runner dead late in the budget -> exit 3, running, state kept" "3:running:present" \
+  "$WRC:$(jf wr11 .write_status):$(present "$TMP/out-wr11.json.run")"
+wait "$FAKE" 2>/dev/null
+run_wait wr11 5
+assert_eq "WR11 the next --wait recovers it at once -> write_failed" "0:write_failed" "$WRC:$(jf wr11 .write_status)"
 reset_d
 # WR8: the checkout removed while the CLI ran (a drain's or a worker's
 # worktree removed by its owner): the runner runs no git there and says so.

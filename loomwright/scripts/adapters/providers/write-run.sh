@@ -99,6 +99,15 @@
 #     write_not_granted           PROVIDER_WRITE_GRANTS does not hold
 #                                 `<seat>:<provider>`
 #     write_unpinnable            the provider file defines no provider_write_argv
+#     write_launch_in_progress    a detached run holds this worktree's launch lock
+#                                 and is live, or died with no result that a
+#                                 --wait has not yet recovered (run --wait on its
+#                                 --out first). Checked BEFORE write_tree_dirty, so
+#                                 a live provider's edits never read as a dirty
+#                                 tree to clean; checked by --start, its runner and
+#                                 the blocking form. Checked again LAST, where
+#                                 --start alone takes the lock (and refuses here if
+#                                 another --start took it in between)
 #     write_tree_dirty            the worktree had uncommitted or untracked
 #                                 non-ignored changes (so a restore could not tell
 #                                 the provider's files from the caller's)
@@ -128,12 +137,12 @@
 #                                 seats' prompts are not checked (they may quote
 #                                 reviewer findings). A pattern check only: code
 #                                 pasted unfenced as prose is not caught
-#     write_launch_in_progress    a detached run holds this worktree's launch lock
-#                                 and is live, or died with no result that a
-#                                 --wait has not yet recovered (run --wait on its
-#                                 --out first), or the --out a --start names is
-#                                 such a run's. Checked by --start, its runner and
-#                                 the blocking form; only --start takes the lock
+#   Before any of them, an --out whose `<out>.run/` is a detached run's that is
+#   live, being set up, or died with no result no --wait has recovered is never
+#   written: --start says so on stderr and exits 0 (--out still holds that run's
+#   `running` or result: --wait on it), the blocking form exits 2. A refusal
+#   --start would write over such an --out (another --start raced it) is the
+#   same stderr-and-exit.
 #   Not final:
 #     running             written by --start only, with "run_id"; a --wait that
 #                         exits 3 leaves it in place. NEVER a final status: the
@@ -265,6 +274,16 @@
 #   --out holds a final status, or prints STILL-RUNNING and exits 3 with
 #   `running` still there: call --wait again (the `scripts/ci-local.sh --wait`
 #   contract). Exit 2 is a usage error (including an --out no --start wrote).
+#   Every wait inside one --wait is under that deadline (the wait for a finished
+#   runner to release its lock too), and a recovery (below) starts only at its
+#   first check or with WRITE_WAIT_RECOVER_HEADROOM (25) seconds of it left —
+#   otherwise STILL-RUNNING, and the next --wait recovers at its first check — so
+#   a --wait ends by --max-wait plus a recovery's group stop (about 2 s) and
+#   restore, inside the caller's 600-second Bash bound unless that restore alone
+#   takes more than 25 s.
+#   A runner that exits before it launched with no result written (a usage
+#   error, any other pre-launch exit) writes write_failed, tree_restored true
+#   ("no CLI was started") to --out on its way out.
 #   A runner that died with no result (its pid gone, re-read after): --wait
 #   stops the provider's and the runner's process groups it recorded, then runs
 #   the same evaluate-and-restore (finish_post_launch) from the runner's saved
@@ -334,8 +353,12 @@ WRITE_BG_TIMEOUT_DEFAULT=1800
 WRITE_BG_TIMEOUT_MAX=3600
 WRITE_WAIT_DEFAULT=540
 WRITE_WAIT_MAX=570
+# Budget a --wait keeps for a dead runner's recovery (header §"DETACHED MODE").
+WRITE_WAIT_RECOVER_HEADROOM=25
 
+USAGE_WHY=""
 usage_error() {
+  USAGE_WHY="$1"   # a detached runner's EXIT path names it in --out (detached_release)
   printf 'write-run.sh: %s\n' "$1" >&2
   printf 'usage: write-run.sh [--start] --provider <name>[:<model>] --seat <write-seat> --worktree <dir> --prompt <file> --out <json>\n' >&2
   printf '       write-run.sh --wait --out <json> [--max-wait <s>]\n' >&2
@@ -472,11 +495,16 @@ pid_is_write_run() {
 }
 
 # run_unfinished <out> — 0 when <out>.run/ is a detached run's state whose
-# runner is live, or whose --out holds no final status (a dead runner that no
-# --wait has recovered yet).
+# runner is live, that a live --start is still setting up (no runner.pid yet,
+# its meta's start_pid live: --out may still hold an older run's final status),
+# or whose --out holds no final status (a dead runner that no --wait has
+# recovered yet).
 run_unfinished() {
   local st
   [ -d "$1.run" ] || return 1
+  if [ ! -f "$1.run/runner.pid" ]; then
+    pid_is_write_run "$(st_get start_pid "$1.run/meta")" && return 0
+  fi
   pid_is_write_run "$(head -n 1 "$1.run/runner.pid" 2>/dev/null)" && return 0
   st="$(sed -n '1s/^{"write_status":"\([a-z_]*\)".*/\1/p' "$1" 2>/dev/null)"
   [ -z "$st" ] || [ "$st" = "running" ]
@@ -507,10 +535,19 @@ detached_stop_groups() {
 
 # detached_release — a runner's or a recovery's way out: stop the pgid side-car,
 # drop the worktree's launch lock when it is this run's, remove `<out>.run/`.
+# A runner leaving before it launched with no result written (a usage error —
+# say `resolve-routing.sh write-seats` failing — or any other pre-launch exit)
+# writes write_failed, tree_restored true, first: `<out>.run/` goes next, and a
+# `running` --out with no state dir would read write_git_tampered at the next --wait.
 DETACHED_SIDECAR=""; LAUNCH_LOCK=""
 detached_release() {
   [ -n "$DETACHED_SIDECAR" ] && kill "$DETACHED_SIDECAR" 2>/dev/null
   DETACHED_SIDECAR=""
+  if [ "$DETACHED" = "runner" ] && [ "$RESULT_WRITTEN" = "0" ] && [ "$LAUNCHED" = "0" ]; then
+    [ -n "$NAME" ] || NAME="${PROVIDER_ARG%%:*}"
+    case "$NAME" in *[!a-zA-Z0-9_-]*) NAME="" ;; esac
+    write_json "write_failed" "[]" "true" "the detached runner stopped before it launched the CLI${USAGE_WHY:+ ($USAGE_WHY)}; no CLI was started"
+  fi
   case "$DETACHED" in runner|recover) ;; *) return 0 ;; esac
   if [ -n "$LAUNCH_LOCK" ] && [ "$(st_get run_id "$LAUNCH_LOCK")" = "$RUN_ID" ]; then
     rm -f "$LAUNCH_LOCK" 2>/dev/null
@@ -533,16 +570,17 @@ if [ "$DETACHED" = "wait" ]; then
   # A run exists only as its state dir or a write-run object in --out; anything
   # else (no file, a foreign file) is the caller's mistake and is left untouched.
   [ -d "$STATE_DIR" ] || [ -n "$(out_status)" ] || usage_error "--wait: no run was started with --out $OUT_FILE"
-  wait_from=$SECONDS
+  wait_from=$SECONDS; first_check=1
   while :; do
     W_ST="$(out_status)"
     if [ -n "$W_ST" ] && [ "$W_ST" != "running" ]; then
       # Final. The runner writes its result, then releases the lock and removes
-      # its state dir: let it finish (bounded), so a --start right after this
-      # exit is not refused write_launch_in_progress. (A leftover state dir of a
-      # finished run is cleared by the next --start.)
+      # its state dir: let it finish, within what is left of --max-wait, so a
+      # --start right after this exit is not refused write_launch_in_progress.
+      # (A leftover state dir of a finished run is cleared by the next --start.)
       i=0
-      while pid_is_write_run "$(head -n 1 "$STATE_DIR/runner.pid" 2>/dev/null)" && [ "$i" -lt 60 ]; do
+      while pid_is_write_run "$(head -n 1 "$STATE_DIR/runner.pid" 2>/dev/null)" && [ "$i" -lt 60 ] \
+            && [ $((SECONDS - wait_from)) -lt "$WAIT_SECS" ]; do
         sleep 0.5; i=$((i + 1))
       done
       printf 'write-run.sh --wait: %s — the result is in %s\n' "$W_ST" "$OUT_FILE"
@@ -557,13 +595,20 @@ if [ "$DETACHED" = "wait" ]; then
         printf 'write-run.sh --wait: write_git_tampered — the result is in %s\n' "$OUT_FILE"
         exit 0
       fi
-      # One --wait recovers at a time; a dead recoverer's lock is broken once.
-      if ( set -C; printf '%s\n' "$$" > "$STATE_DIR/recover.lock" ) 2>/dev/null; then break; fi
-      if ! pid_is_write_run "$(head -n 1 "$STATE_DIR/recover.lock" 2>/dev/null)"; then
-        rm -f "$STATE_DIR/recover.lock" 2>/dev/null
+      # A recovery (stop the groups, then the restore) starts only at this
+      # --wait's first check or with WRITE_WAIT_RECOVER_HEADROOM seconds of the
+      # budget left, so it ends inside the caller's 600-second Bash bound; else
+      # STILL-RUNNING, and the next --wait recovers at its first check.
+      if [ "$first_check" = "1" ] || [ $((SECONDS - wait_from + WRITE_WAIT_RECOVER_HEADROOM)) -le "$WAIT_SECS" ]; then
+        # One --wait recovers at a time; a dead recoverer's lock is broken once.
         if ( set -C; printf '%s\n' "$$" > "$STATE_DIR/recover.lock" ) 2>/dev/null; then break; fi
+        if ! pid_is_write_run "$(head -n 1 "$STATE_DIR/recover.lock" 2>/dev/null)"; then
+          rm -f "$STATE_DIR/recover.lock" 2>/dev/null
+          if ( set -C; printf '%s\n' "$$" > "$STATE_DIR/recover.lock" ) 2>/dev/null; then break; fi
+        fi
       fi
     fi
+    first_check=0
     if [ $((SECONDS - wait_from)) -ge "$WAIT_SECS" ]; then
       printf 'write-run.sh --wait: STILL-RUNNING after %ss — call --wait again (--out %s)\n' "$WAIT_SECS" "$OUT_FILE"
       exit 3
@@ -843,23 +888,50 @@ else
   PRE_SHA="$R_PRE_SHA"
 fi
 
-# refuse <status> <notes> — a pre-launch refusal: nothing started, nothing touched.
+# out_held_by_other_run — --start only: 0 when --out is another detached run's
+# (its state dir is unfinished, or the worktree's launch lock another live
+# --start holds names this --out — it may not have made its state dir yet).
+out_held_by_other_run() {
+  local i=0
+  [ "$DETACHED" = "start" ] || return 1
+  run_unfinished "$OUT_FILE" && return 0
+  [ "$LAUNCH_LOCK_TAKEN" = "0" ] && [ -n "$LAUNCH_LOCK" ] && [ -e "$LAUNCH_LOCK" ] || return 1
+  while [ ! -s "$LAUNCH_LOCK" ] && [ "$i" -lt 10 ]; do sleep 0.1; i=$((i + 1)); done
+  [ "$(st_get out "$LAUNCH_LOCK")" = "$OUT_FILE" ] && [ "$(st_get run_id "$LAUNCH_LOCK")" != "$RUN_ID" ] \
+    && pid_is_write_run "$(st_get pid "$LAUNCH_LOCK")"
+}
+
+# out_held_exit — --start found its --out held by another detached run: --out
+# (that run's `running`, or the result it is about to write) is never replaced.
+# Said on stderr; exit 0, so a retrying caller --waits on the run that holds it.
+out_held_exit() {
+  printf 'write-run.sh --start: --out %s belongs to a detached run that is still running or died without a result; --out was left as it is and nothing was started: run write-run.sh --wait --out %s\n' \
+    "$OUT_FILE" "$OUT_FILE" >&2
+  exit 0
+}
+
+# refuse <status> <notes> — a pre-launch refusal: nothing started, nothing
+# touched. A --start never writes it over another detached run's --out.
 refuse() {
+  out_held_by_other_run && out_held_exit
   write_json "$1" "[]" "" "$2"
   exit 0
 }
 
-# launch_lock_busy — 0 (with LL_NOTES) when a detached run owns this worktree:
-# its launch lock (`loomwright-write-launch` in the checkout's own git dir: pid,
-# run_id and --out lines) names a live write-run, or a dead runner whose --out
-# holds no final status (unrecovered). A dead run's finished lock is broken
-# once. --start then TAKES the lock (O_EXCL, the reg_lock idiom; it fails, and
-# so refuses, when another --start won the race) and clears its own --out's
-# finished leftover state dir. The runner passes when the lock carries its own
-# run id. The blocking form only checks.
+# launch_lock_busy [check] — 0 (with LL_NOTES) when a detached run owns this
+# worktree: its launch lock (`loomwright-write-launch` in the checkout's own git
+# dir: pid, run_id and --out lines) names a live write-run, or a dead runner
+# whose --out holds no final status (unrecovered). The runner passes when the
+# lock carries its own run id. With `check` that is all it does (the early
+# write_launch_in_progress refusal, before write_tree_dirty: a live provider's
+# edits must not read as a dirty tree): it takes, breaks and clears nothing.
+# Without it (the last refusal), a dead run's finished lock is broken once and
+# --start TAKES the lock (O_EXCL, the reg_lock idiom; it fails, and so refuses,
+# when another --start won the race) and clears its own --out's finished
+# leftover state dir. The blocking form only checks, in both calls.
 LAUNCH_LOCK_TAKEN=0
 launch_lock_busy() {
-  local gd pid rid lout i=0
+  local gd pid rid lout i=0 mode="${1:-take}"
   LL_NOTES=""
   gd="$(wgit rev-parse --absolute-git-dir 2>/dev/null)"
   if [ -z "$gd" ] || [ ! -d "$gd" ]; then
@@ -868,7 +940,7 @@ launch_lock_busy() {
     return 0
   fi
   LAUNCH_LOCK="$gd/loomwright-write-launch"
-  if [ "$DETACHED" = "start" ] && [ -d "$STATE_DIR" ]; then
+  if [ "$mode" = "take" ] && [ "$DETACHED" = "start" ] && [ -d "$STATE_DIR" ]; then
     if run_unfinished "$OUT_FILE"; then
       LL_NOTES="--out $OUT_FILE belongs to a detached run that is still running or died without a result; run write-run.sh --wait --out $OUT_FILE first"
       return 0
@@ -888,13 +960,15 @@ launch_lock_busy() {
       LL_NOTES="a detached write-run (${rid:-unknown run}) for this worktree died without a result; run write-run.sh --wait --out $lout first, which restores the tree"
       return 0
     fi
+    # A finished run's lock: the check passes; only the taking call breaks it.
+    [ "$mode" = "take" ] || return 1
     rm -f "$LAUNCH_LOCK" 2>/dev/null
   fi
   if [ "$DETACHED" = "runner" ]; then
     LL_NOTES="the launch lock this detached run's --start took is gone"
     return 0
   fi
-  [ "$DETACHED" = "start" ] || return 1
+  [ "$DETACHED" = "start" ] && [ "$mode" = "take" ] || return 1
   if ! ( set -C; printf 'pid=%s\nrun_id=%s\nout=%s\n' "$$" "$RUN_ID" "$OUT_FILE" > "$LAUNCH_LOCK" ) 2>/dev/null; then
     LL_NOTES="another --start took this worktree's launch lock first"
     return 0
@@ -906,6 +980,12 @@ launch_lock_busy() {
 # ---- pre-launch refusals (cheapest first; none starts a CLI or touches the tree)
 # (A recovery skips them: its launch already happened and the tree is the provider's.)
 if [ "$RECOVER" = "0" ]; then
+  # Before ANY refusal: an --out that is a detached run's (its `<out>.run/`
+  # unfinished) is never replaced — a crash-retry reusing it waits on that run.
+  if run_unfinished "$OUT_FILE"; then
+    [ "$DETACHED" = "start" ] && out_held_exit
+    [ "$DETACHED" = "" ] && usage_error "--out $OUT_FILE belongs to a detached run that is still running or died without a result; run write-run.sh --wait --out $OUT_FILE"
+  fi
   case "$NAME" in
     ""|*[!a-zA-Z0-9_-]*) refuse "provider_unavailable" "invalid provider name" ;;
   esac
@@ -938,6 +1018,10 @@ if [ "$RECOVER" = "0" ]; then
   declare -F provider_write_argv >/dev/null 2>&1 \
     || refuse "write_unpinnable" "provider-$NAME.sh defines no provider_write_argv; it cannot run a write seat"
 
+  # Before write_tree_dirty: a live run's provider edits are not a dirty tree the
+  # caller should clean. Check only; the lock is taken by the last refusal.
+  launch_lock_busy check && refuse "write_launch_in_progress" "$LL_NOTES"
+
   [ -z "$(wgit status --porcelain --untracked-files=all 2>/dev/null)" ] \
     || refuse "write_tree_dirty" "the worktree has uncommitted or untracked changes; commit or remove them first"
 
@@ -960,7 +1044,8 @@ if [ "$RECOVER" = "0" ]; then
   PROMPT_CODE_NOTES="the worker-seat prompt holds a fenced code block or a unified diff; describe the change and let the provider write the code (summarise a gate-output hunk as file + failing assertion)"
   [ "$SEAT" = "worker" ] && prompt_carries_code "$PROMPT_FILE" && refuse "write_prompt_carries_code" "$PROMPT_CODE_NOTES"
 
-  # Last, so no earlier refusal changes its answer.
+  # Last, so no refusal after the take leaves the lock held: the re-check, then
+  # --start's O_EXCL take (a --start that raced past the check refuses here).
   launch_lock_busy && refuse "write_launch_in_progress" "$LL_NOTES"
 fi
 
@@ -976,8 +1061,17 @@ if [ "$DETACHED" = "start" ]; then
   [ -r "$SCRIPT_DIR/launch-provider-cli.sh" ] || start_failed "launch-provider-cli.sh is missing"
   # mkdir-ok: not the lock — the O_EXCL create of `meta`, the stamp every reader needs, is.
   mkdir -p "$STATE_DIR" 2>/dev/null || start_failed "could not create the run's state dir $STATE_DIR"
-  ( set -C; printf 'run_id=%s\nname=%s\nmodel=%s\nseat=%s\n' "$RUN_ID" "$NAME" "$MODEL" "$SEAT" > "$STATE_DIR/meta" ) 2>/dev/null \
-    || { STATE_DIR=""; start_failed "another --start is setting up a run with this --out"; }
+  # Lost to another --start with this --out (another worktree's): that run's
+  # --out is left as it is, and only this run's own lock goes. A meta that is
+  # NOT a live run's (a leftover that could not be removed) is a plain start
+  # failure, written, so --out never keeps an older run's final status.
+  if ! ( set -C; printf 'run_id=%s\nname=%s\nmodel=%s\nseat=%s\nstart_pid=%s\n' "$RUN_ID" "$NAME" "$MODEL" "$SEAT" "$$" > "$STATE_DIR/meta" ) 2>/dev/null; then
+    if run_unfinished "$OUT_FILE"; then
+      [ "$LAUNCH_LOCK_TAKEN" = "1" ] && rm -f "$LAUNCH_LOCK" 2>/dev/null
+      out_held_exit
+    fi
+    STATE_DIR=""; start_failed "could not create the run's meta in its state dir (a leftover that could not be removed?)"
+  fi
   cp "$PROMPT_FILE" "$STATE_DIR/prompt" 2>/dev/null || start_failed "could not copy the prompt into the run's state dir"
   # shellcheck disable=SC1090
   . "$SCRIPT_DIR/launch-provider-cli.sh"

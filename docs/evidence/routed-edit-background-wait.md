@@ -32,30 +32,42 @@ costs fewer calls. They are the waiting calls only; the task's own prompt, test 
 
 ## 2. The Execute Manager's poll budget against those waits (Parallel Path)
 
-On the Parallel Path, the Execute Manager (EM) waits for a background worker with `TaskOutput(block=true,
-timeout=poll_interval)`. `poll_interval` starts at 2 s, doubles once `idle_streak >= 3` and is capped at 30 s. The
-EM has a 60-call budget and exits with `EXECUTE_CHECKPOINT` at `tool_calls >= 55`.
+On the Parallel Path, the Execute Manager (EM) runs the Step 4 poll loop of `loomwright/agents/execute-manager.md`:
+at most `max_iterations = 30` iterations, a 60-call budget, and an exit with `EXECUTE_CHECKPOINT` once
+`tool_calls >= 55` (checked at the end of each iteration). An idle iteration (no worker finished) costs **two** tool
+calls with one worker running: the non-blocking `TaskOutput(worker_id, block=false, …)` per running worker, then the
+blocking `TaskOutput(earliest_pending, block=true, timeout=poll_interval)`. Only the blocking call waits.
+`poll_interval` starts at 2 s, doubles once `idle_streak >= 3` and is capped at 30 s.
 
-**Poll schedule (computed).** With no other worker finishing, the idle polls wait 2, 2, 4, 8, 16 and then 30 s each
-(the doubling starts at the third idle poll). The first six polls cover 62 s, and every later poll covers 30 s. So
-`p` idle polls cover `62 + 30 × (p − 6)` seconds.
+**Poll schedule (computed).** With no worker finishing, idle iteration `n` waits 2, 2, 4, 8, 16, then 30 s for every
+later one (the doubling starts at the third). The first six cover 62 s, so `n` idle iterations cover
+`62 + 30 × (n − 6)` seconds. With `k` calls spent before the routed worker's wait starts, the loop ends after
+`n = min(30, ceil((55 − k) / 2))` idle iterations.
 
-| EM calls spent before the routed worker's wait starts (`k`) | Idle polls left before the exit at 55 | Seconds of wait those polls cover | Covers the default 1800 s? | Covers the maximum 3600 s? |
+| EM calls spent before the wait starts (`k`) | Idle iterations before the exit | Seconds of wait they cover | Covers the default 1800 s? | Covers the maximum 3600 s? |
 |---|---|---|---|---|
-| 0 (best case, computed) | 55 | 62 + 30 × 49 = 1532 s | **no** | no |
-| 10 (an assumed init + one spawn, computed) | 45 | 62 + 30 × 39 = 1232 s | **no** | no |
+| 0 (a bound only: the worker's spawn costs calls, computed) | min(30, 28) = 28 | 62 + 30 × 22 = 722 s | **no** | no |
+| 2 (the fewest real: one worktree Bash + one spawn Task, computed) | min(30, 27) = 27 | 62 + 30 × 21 = 692 s | **no** | no |
+| 10 (an assumed init + one spawn, computed) | min(30, 23) = 23 | 62 + 30 × 17 = 572 s | **no** | no |
 
-Waiting out a full 1800 s edit needs `6 + ceil((1800 − 62) / 30) = 6 + 58 = 64` idle polls (computed), and 3600 s
-needs `6 + ceil((3600 − 62) / 30) = 124`. **The DEFAULT limit alone already exceeds the EM's 60-call budget, not only
-the 3600 s maximum.** A Parallel-path routed worker that uses most of its default bound drives the EM to
-`EXECUTE_CHECKPOINT` while the worker is still waiting. The Sequential and Single-Agent paths have no EM poll loop
-and are not affected. `loomwright/docs/PROVIDER_ROUTING.md` §"Honest limits (write seats)" states this limit.
+Even with no call budget at all, `max_iterations = 30` alone caps the wait at 62 + 30 × 24 = 782 s (computed). A
+second running worker adds one more non-blocking call per iteration, so it only shortens these. Waiting out a full
+1800 s edit needs `6 + ceil((1800 − 62) / 30) = 64` idle iterations (128 calls), and 3600 s needs `124` (248 calls),
+both computed. **The DEFAULT limit alone already exceeds what the EM's loop can wait (at most about 692 s for any
+real `k`), not only the 3600 s maximum.** A Parallel-path routed worker that runs much past ten minutes drives the EM
+to `EXECUTE_CHECKPOINT` while the worker is still waiting. The Sequential and Single-Agent paths have no EM poll loop
+and are not affected. `loomwright/docs/PROVIDER_ROUTING.md` §"Honest limits (write seats)" states this limit. None
+of these numbers was observed in a live EM run.
 
 **Follow-up implied (not built here; `agents/execute-manager.md` was outside this item's Touches).** Give the EM a
-routed-worker wait budget, for example a longer poll cap (say 120 s) or a separate routed-wait call allowance while
-a routed worker is running, sized from the same constants: about 1800 / 120 = 15 polls for the default bound. Until
-that lands, an owner who routes the worker seat on the Parallel Path should expect a checkpoint-and-resume on long
-edits, or set a smaller `write_cli_timeout_seconds`.
+routed-worker wait budget, sized from the same constants (computed). A longer poll cap alone covers the default but
+not the maximum: at a 120 s cap (ramp 2, 2, 4, 8, 16, 32, 64 = 128 s, then 120 s each) 1800 s takes
+`7 + ceil(1672 / 120) = 21` idle iterations (42 calls), but 3600 s takes `7 + ceil(3472 / 120) = 36`, past both
+`max_iterations = 30` and the 55-call exit. So the follow-up needs a separate routed-wait allowance (iterations and
+calls) while a routed worker runs, or a cap near 300 s (3600 s in `8 + ceil(3344 / 300) = 20` iterations, 40 calls,
+if `TaskOutput`'s timeout allows it). Until that lands, an owner who routes the worker seat on the Parallel Path
+should expect a checkpoint-and-resume on edits longer than about ten minutes, or set a smaller
+`write_cli_timeout_seconds`.
 
 **Also open (named in `write-run.sh`'s HONEST LIMITS).** The detached runner is not registered in
 `proc-registry.sh`, whose `--kind` set is closed, so `/janitor` and the SessionStart summary do not show it as the
