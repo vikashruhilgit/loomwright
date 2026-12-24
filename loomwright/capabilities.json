@@ -2504,6 +2504,10 @@
       "schema_version": 3
     },
     {
+      "name": "CONFIG_INTEGRITY_CHECK",
+      "schema_version": 1
+    },
+    {
       "name": "CONTEXT_DIGEST",
       "schema_version": null
     },
