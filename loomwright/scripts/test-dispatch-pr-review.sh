@@ -128,6 +128,7 @@
 #      routed REAL launch (drain_fix -> a granted stub CLI) carries `Edit(//<seat dir>/**)` for the
 #      LOOMWRIGHT_DRAIN_SEAT_DIR that exists at launch, the trap removes the dir, and the RUN_LOG header holds one
 #      `seat_routing drain_fix provider=<p> source=<s> cwd=<worktree>` line. Mutation controls per Pin mutations row.
+#      57e: no writable TMPDIR and no resolver beside the dispatcher still launch, one log line each, no seat dir.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -2831,6 +2832,9 @@ g57_real() {
   G57_WT="$(expected_wt_path "$FX_REPO")"; h="$(pr_hash)"
   t="$(mktemp -d "$PROC_REG_TMP/tmp57.XXXXXX")"; G57_TMPP="$(cd "$t" && pwd -P)"
   fhome="$FX_REPO/.fakehome"; [ "$home" = - ] || fhome="$home"
+  # optional failure seams: G57_TMPDIR replaces the leg's TMPDIR, G57_DROP removes one sibling from the root
+  local tdir="${G57_TMPDIR:-$t}"
+  [ -z "${G57_DROP:-}" ] || rm -f "$r/scripts/$G57_DROP"
   if [ "$routed" = 1 ]; then
     printf '{"routing":{"seats":{"drain_fix":"grok:grok-4.7"}}}\n' > "$FX_REPO/.supervisor/config.json"
     local eg="$fhome/.claude/loomwright"   # the user-scope grants the resolver reads (scratch HOME)
@@ -2852,9 +2856,9 @@ printf '## REVIEW_HEAL_RESULT\n- schema_version: 1\n- decision: PASS\n'
 exit 0
 CLEOF
   chmod +x "$FX_BIN/stub-claude"
-  ( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$fhome" TMPDIR="$t" \
+  G57_ERR="$( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$fhome" TMPDIR="$tdir" \
       LOOMWRIGHT_DRAIN_SEAT_DIR=/inherited-never-used LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
-      bash "$r/scripts/dispatch-pr-review.sh" "$PR" >/dev/null 2>&1 )
+      bash "$r/scripts/dispatch-pr-review.sh" "$PR" 2>&1 >/dev/null )"
   wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$G57_WT" 15 >/dev/null 2>&1 || true
   wait_for_teardown "$FX_REPO" "$G57_WT" "$FX_REPO/.supervisor/review-dispatch/$h.lock" || true
   local line; line="$(grep -F "cwd=$G57_WT " "$FX_CLAUDE_LOG" 2>/dev/null | head -n 1)"
@@ -2900,6 +2904,19 @@ g57_real_routed_bad() {
 g57_real "$DISPATCH" - 1; g57_real_routed_bad
 if [ -z "$F57" ]; then ok "57d: REAL routed — write-run.sh/lens-run.sh admitted, the seat dir rule names the dir that existed at launch ($G57_SEAT), gone after exit; RUN_LOG: seat_routing drain_fix provider=grok source=config cwd=<worktree>"
 else no "57d: REAL routed wrong ⇒$F57 (seat='$G57_SEAT' at='$G57_AT' hdr='$G57_HDR')"; fi
+# 57e — REAL, both fail-safe branches at once: a TMPDIR mktemp cannot write under, and no resolve-routing.sh
+# beside the dispatcher. The launch still goes ahead (the runner ran), each branch logs one named line, there is no
+# seat dir rule and no LOOMWRIGHT_DRAIN_SEAT_DIR (the inherited value is dropped), and the RUN_LOG reads Claude/default.
+G57_TMPDIR="$PROC_REG_TMP/no-such-tmpdir" G57_DROP=resolve-routing.sh g57_real "$DISPATCH" - 1
+F57=""
+[ -n "$G57_AT" ] || F57="$F57 runner-not-launched"
+[ "$G57_SEAT" = unset ] || F57="$F57 seat-env=$G57_SEAT"
+case "$G57_AT" in *"Edit(//"*) F57="$F57 seat-rule" ;; esac
+case "$G57_ERR" in *"seat scratch dir not created"*) ;; *) F57="$F57 no-mktemp-log" ;; esac
+case "$G57_ERR" in *"resolve-routing.sh seat drain_fix gave no answer"*) ;; *) F57="$F57 no-resolve-log" ;; esac
+[ "$(printf '%s\n' "$G57_HDR" | grep -cxF "seat_routing drain_fix provider=claude source=default cwd=$G57_WT")" = 1 ] || F57="$F57 header-seat-line"
+if [ -z "$F57" ]; then ok "57e: REAL fail-safe — no writable TMPDIR and no resolver: launched anyway, one log line each, no seat dir rule or variable, RUN_LOG provider=claude source=default"
+else no "57e: REAL fail-safe wrong ⇒$F57 (err='$G57_ERR' hdr='$G57_HDR')"; fi
 # mutation controls (Pin mutations, dispatcher rows)
 g57_mut() { # <tag> <anchor> <replacement> <check: dry-ro|dry-rw|real-routed|real-ro> <what>
   local m

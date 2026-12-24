@@ -1064,7 +1064,7 @@ esac
 # answers nothing reads as Claude/default (its own fail-closed direction). Resolved before
 # the header group, so a failed resolve never splits the header.
 SEAT_OUT="$( cd "$WT_PATH" 2>/dev/null && bash "$DRAIN_SCRIPT_DIR/resolve-routing.sh" seat drain_fix 2>/dev/null </dev/null )" || SEAT_OUT=""
-if printf '%s\n' "$SEAT_OUT" | grep -q '^SEAT=drain_fix$'; then
+if grep -q '^SEAT=drain_fix$' <<<"$SEAT_OUT"; then
   SEAT_PROVIDER="$(printf '%s\n' "$SEAT_OUT" | sed -n 's/^PROVIDER=//p' | head -n 1)"
   case "$(printf '%s\n' "$SEAT_OUT" | sed -n 's/^SOURCE=//p' | head -n 1)" in
     config) SEAT_SOURCE=config ;;
