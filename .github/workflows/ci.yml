@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+# Least privilege, declared instead of inherited from the repository default: no job here calls `gh`
+# or uses GITHUB_TOKEN beyond checkout's read (the artifact actions and setup-node's npm cache use the
+# runner's own runtime token, not GITHUB_TOKEN scopes). A job that later needs more declares only
+# that job's extra scope.
+permissions:
+  contents: read
+
 jobs:
   # Three jobs (iq02 T08). Branch protection requires the context `ci`, so exactly ONE job is named
   # `ci`: the aggregator at the end. `static` runs every gate step; `suite` shards the self-test suite
@@ -19,7 +26,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Validate version consistency
         run: |
@@ -122,6 +129,15 @@ jobs:
         run: |
           bash scripts/test-check-mkdir-lock.sh
           bash scripts/check-mkdir-lock.sh
+
+      # Every remote `uses:` in .github/workflows/ names a 40-hex commit SHA plus a `# v<version>`
+      # comment: a tag or branch can be moved to other code, and these workflows hold the Claude
+      # secrets. Local `./` actions and `docker://…@sha256:` digests pass. Root scripts/test-*.sh are
+      # not globbed by run-self-tests.sh, hence the explicit self-test line. No `|| true`: fail-CLOSED gate.
+      - name: Check workflow actions are pinned to a commit SHA
+        run: |
+          bash scripts/test-check-workflow-pins.sh
+          bash scripts/check-workflow-pins.sh
 
       # No shell script may run a command under a TEMPORARY locale assignment (`LC_ALL=C sort`);
       # write `env LC_ALL=C sort`. Homebrew bash 5.3 on macOS segfaults (exit 139, empty output)
@@ -246,7 +262,7 @@ jobs:
       # gitignored, so merely invoking them without a build would reproduce the same
       # silently-green non-gate. Build first, then assert the suites actually RAN.
       - name: Set up Node (for the quarantined sdk-spike suite)
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "20"
           cache: npm
@@ -289,7 +305,7 @@ jobs:
       - name: Upload eval results history (best-effort)
         if: always()
         continue-on-error: true
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: eval-results
           path: .supervisor/eval/results.jsonl
@@ -314,7 +330,7 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run deterministic self-test suite, shard ${{ matrix.shard }}/3 (hard gate)
         # Runs ONE shard of the WHOLE suite as a hard gate, CONCURRENTLY (one test per vCPU): the
@@ -333,7 +349,7 @@ jobs:
 
       - name: Upload this shard's result manifest
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: self-test-manifest-${{ matrix.shard }}
           path: ${{ runner.temp }}/self-test-manifest.tsv
@@ -353,10 +369,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download every shard manifest
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: self-test-manifest-*
           path: ${{ runner.temp }}/manifests
