@@ -131,9 +131,40 @@ drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
 printf '1\t*\tpr view * --json headRefOid\t\n' | cat - "$C/gh.table" > "$C/gh.table.new" && mv "$C/gh.table.new" "$C/gh.table"
 drv "$DRIVER" --result "$(jq -cn --arg p "$CR_PF" '{pushed: false, push_failed: $p}')"
 [ "$(k_field decision)" = ESCALATED ] && [ "$(k_field message)" = pr_unreadable ] \
-  && grep -qF "the fix worker reported $CR_PF and gh pr view could not read the PR head" "$C/comments.log" \
+  && grep -qF "the fix worker reported ${CR_PF%% — *} and gh pr view could not read the PR head" "$C/comments.log" \
   && ok "CR: command_refused with the PR head unreadable ⇒ ESCALATED pr_unreadable, the refused command still named in the comment" \
   || no "CR: command_refused, head unreadable ⇒ $(jq -c '{do, decision, message}' <<<"$OUT" 2>/dev/null) $ERR"
+# CRN — the worker's why is free text: network words in it (`error connecting to api.github.com`) never make a
+# refused head read (HTTP 401) a `network` cause, which RECONCILE would re-drain on its own. pr_unreadable is a
+# network-capable reason, so its detail names the command and gh's error only; a readable head ends
+# command_refused, which is never network-capable. <head read: 401|ok> — CRN_BAD empty when the leg holds
+CRN_PF='command_refused: gh run view 47542224215 --log-failed — error connecting to api.github.com when I tried it with a pipe'
+crn_leg() { # <head read: 401|ok> [<push_failed>]
+  setup_case "$FIX/converged-ready"
+  drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+  if [ "$1" = 401 ]; then
+    printf '1\t*\tpr view * --json headRefOid\t\n' | cat - "$C/gh.table" > "$C/gh.table.new" && mv "$C/gh.table.new" "$C/gh.table"
+    printf 'HTTP 401: Bad credentials (https://api.github.com/graphql)\n' > "$C/gh.stderr"
+  fi
+  drv "$DRIVER" --result "$(jq -cn --arg p "${2:-$CRN_PF}" '{pushed: false, push_failed: $p}')"
+  CRN_BAD=""
+  [ "$(k_field decision)" = ESCALATED ] || CRN_BAD="$CRN_BAD decision:$(k_field decision)"
+  grep -qxF "  escalation_cause: other" <<<"$(k_block)" || CRN_BAD="$CRN_BAD cause:$(k_block | grep '^  escalation_cause:')"
+  return 0
+}
+crn_leg 401
+[ "$(k_field message)" = pr_unreadable ] || CRN_BAD="$CRN_BAD message:$(k_field message)"
+grep -qF 'HTTP 401: Bad credentials' "$C/comments.log" || CRN_BAD="$CRN_BAD no-gh-error"
+! grep -qF 'error connecting to' "$C/comments.log" || CRN_BAD="$CRN_BAD worker-why-in-detail"
+[ -z "$CRN_BAD" ] && ok "CRN: command_refused whose why reads as network, head read refused (401) ⇒ pr_unreadable, escalation_cause other, the worker's why left out" \
+  || no "CRN: network-worded command_refused + 401 ⇒$CRN_BAD"
+crn_leg ok
+[ -z "$CRN_BAD" ] && ok "CRN: command_refused whose why reads as network, head readable ⇒ escalation_cause other (command_refused is never network-capable)" \
+  || no "CRN: network-worded command_refused, head readable ⇒$CRN_BAD"
+crn_leg 401 'command_refused: curl https://x.test/error connecting to — a check page'
+! grep -qF 'error connecting to' "$C/comments.log" || CRN_BAD="$CRN_BAD command-in-detail"
+[ -z "$CRN_BAD" ] && ok "CRN: a refused command that itself reads as network, head read refused (401) ⇒ escalation_cause other, the command line left out" \
+  || no "CRN: network-worded command + 401 ⇒$CRN_BAD"
 # mutation controls (Pin mutations): a driver copy whose command_refused escalation lines are neutralised, or whose
 # command_refused branch reads no live head, turns its leg red. <awk program> builds the copy beside symlinks to
 # every other scripts/ entry (the driver runs its siblings from its own dirname), as 15-mutants.sh's build_mutant does.
@@ -154,6 +185,10 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ]; then
     DRIVER="$CR_M"; cr_leg 1; grep -qF 'which this drain did not judge' "$C/comments.log" || CR_BAD="$CR_BAD moved-not-said"; DRIVER="$CR_DRIVER"
     [ -n "$CR_BAD" ] && ok "CR MUTATION CONTROL: the command_refused branch's live-head re-read deleted ⇒ the moved-head leg goes red ($CR_BAD)" || no "CR MUTATION CONTROL (head re-read): stayed green"
   else no "CR MUTATION CONTROL (head re-read): mutant not built"; fi
+  if CR_M="$(cr_mutant why '/^ +cmd="\$\{pf%% — \*\}"; ! net_transient/ { print "        cmd=\"$pf\""; next } { print }')"; then
+    DRIVER="$CR_M"; crn_leg 401; DRIVER="$CR_DRIVER"
+    [ -n "$CRN_BAD" ] && ok "CRN MUTATION CONTROL: the worker's whole push_failed back in the pr_unreadable detail ⇒ red ($CRN_BAD)" || no "CRN MUTATION CONTROL: stayed green"
+  else no "CRN MUTATION CONTROL: mutant not built"; fi
 fi
 # F — a fix worker that STOPPED without pushing (run automate-2026-12-09-005520 L1, PR #1130: the worker left
 # its edit uncommitted and stopped; the lead then waited for its push with no bound). The report

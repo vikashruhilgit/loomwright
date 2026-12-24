@@ -1442,7 +1442,7 @@ rh_ready_head() {
 }
 
 rh_fix() {
-  local why af pf ws live
+  local why af pf ws live cmd
   if [ "$(rj "$ANSWER" pushed)" != true ]; then
     why="$(rj "$ANSWER" refold_refused)"; pf="$(rj "$ANSWER" push_failed)"; ws="$(rj "$ANSWER" worker_stopped)"
     if [ -n "$ws" ]; then
@@ -1478,7 +1478,11 @@ rh_fix() {
       # and a head that moved since was never judged — its checks are not this drain's to report.
       live="$(rh_gh pr view "$PR" --json headRefOid | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
       if ! rh_sha_ok "$live"; then
-        rh_escalate_to pr_unreadable other "$(st last_fixable_count)" "pr_unreadable — the fix worker reported $pf and gh pr view could not read the PR head$(rh_read_why)"
+        # pr_unreadable is a network-capable reason (rh_net_step, automate-next-step.sh ns_net_detail): its detail
+        # carries gh's own error and the command only — never the worker's why, whose words could turn a refused
+        # read (a 401) into a `network` cause; a command that itself reads as network is left out too
+        cmd="${pf%% — *}"; ! net_transient "$cmd" || cmd="command_refused (its command line left out: it reads as a network error)"
+        rh_escalate_to pr_unreadable other "$(st last_fixable_count)" "pr_unreadable — the fix worker reported $cmd and gh pr view could not read the PR head$(rh_read_why)"
       elif [ "$live" != "$(st head_sha)" ]; then
         rh_escalate_to command_refused other "$(st last_fixable_count)" "$pf (seen on head $(st head_sha); the PR head has since moved to $live, which this drain did not judge — its checks are not reported here)" "$(st head_sha)"
       else
