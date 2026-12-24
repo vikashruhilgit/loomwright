@@ -4,6 +4,7 @@
     "loomwright/scripts/automate-auto-resume.sh": 5,
     "loomwright/scripts/automate-helpers.d/followup.sh": 0,
     "loomwright/scripts/close-stranded-run.sh": 0,
+    "loomwright/scripts/config-integrity.sh": 0,
     "loomwright/scripts/curation-status.sh": 0,
     "loomwright/scripts/emit-agent-identity.sh": 0,
     "loomwright/scripts/emit-lifecycle.sh": 0,

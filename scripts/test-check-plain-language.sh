@@ -94,7 +94,7 @@ GL2="$TMP/glossary-plus.json"
 jq '.terms += [{"term": "lane", "plain": "a separate copy of the repo"}]' "$GL" > "$GL2"
 
 # mk_tree <dir> — a fixture work tree: hooks.json naming one shell and one Python hook script, and
-# the two files the gate's relay table names as surfaces; no baseline, not committed.
+# the three files the gate's relay table names as surfaces; no baseline, not committed.
 mk_tree() {
   local d="$1"
   mkdir -p "$d/loomwright/hooks" "$d/loomwright/scripts/automate-helpers.d"
@@ -107,6 +107,7 @@ EOF
   printf '#!/usr/bin/env bash\necho "plain words only"\n' > "$d/$HOOK"
   printf '#!/usr/bin/env python3\nprint("plain words only")\n' > "$d/$PYHOOK"
   printf '#!/usr/bin/env bash\necho "plain words only"\n' > "$d/loomwright/scripts/curation-status.sh"
+  printf '#!/usr/bin/env bash\necho "plain words only"\n' > "$d/loomwright/scripts/config-integrity.sh"
   printf '#!/usr/bin/env bash\necho "plain words only"\n' > "$d/loomwright/scripts/automate-helpers.d/followup.sh"
   ( cd "$d" && git -c init.defaultBranch=main init -q . ) >/dev/null 2>&1
 }
