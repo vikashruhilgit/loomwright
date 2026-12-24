@@ -54,8 +54,10 @@ mac() { local s="$1" l="$2" v="$3"; shift 3
   FX_LOADAVG="$l" FX_LEVEL="$v" LOOMWRIGHT_MACHINE_LOAD_OS=darwin LOOMWRIGHT_MACHINE_LOAD_SYSCTL="$tmp/sysctl" bash "$s" "$@"; }
 field() { sed -n "s/^$1=//p"; }
 # lin LOAD AVAIL_KB [ARGS] — the linux reader against a fixture /proc (MemTotal 1000000 kB); LIN_SUT
-# names another script to run (a mutant), default $SUT.
-lin() { local l="$1" a="$2" p="$tmp/proc.$RANDOM"; shift 2; mkdir -p "$p"
+# names another script to run (a mutant), default $SUT. Each call gets a NEW dir (mktemp, never $RANDOM, whose
+# repeats handed a later call an earlier call's loadavg/meminfo).
+lin() { local l="$1" a="$2" p; shift 2
+  p="$(mktemp -d "$tmp/proc.XXXXXX")" || { echo "test-machine-load: mktemp -d under $tmp failed" >&2; return 1; }
   [ "$l" = - ] || echo "$l 1.00 1.00 1/100 4242" > "$p/loadavg"
   [ "$a" = - ] || printf 'MemTotal:        1000000 kB\nMemFree:           10000 kB\nMemAvailable:    %s kB\n' "$a" > "$p/meminfo"
   LOOMWRIGHT_MACHINE_LOAD_OS=linux LOOMWRIGHT_MACHINE_LOAD_PROC="$p" bash "${LIN_SUT:-$SUT}" "$@"; }
