@@ -40,6 +40,14 @@
 # grep finds a scope_hold run file; a serialized lane (its scope_wait recorded) is decided and never blocks.
 # A hold the driver parked on requirement drift (its last line `scope_hold — requirement drift|unreadable …`, read as
 # text — no fetch) is named again as the AUT-DRIFT question the coordinator owes; the block itself is the same.
+# NO-PR STOP (run automate-2026-12-17-202218, L27, 2026-12-24) — an independent block, checked after the scope hold
+# (conditions 1–4 still apply): a lane parked `pause_reason: no_pr_stop` waits for someone to choose Defer or Drop. That
+# choice was only prose, so a coordinator could end its turn on "there are no questions waiting on you" with the lane
+# standing. The turn end is blocked naming the lane, its AUT-NOPR question (`lane-status --inbox`) and `lane-answer
+# <lane_dir> no_pr_stop`. ONCE per stop and session: the block's own `[no-PR stop: <lane> <at>]` mark, or an ask-tool
+# call with that header naming the lane, in the session's transcript means it was raised, so a coordinator that cannot
+# ask, or whose owner is still thinking, is not sent back again. A host-woken session that holds no lock is not blocked:
+# its host reads the same question from the inbox.
 # WAVE CONFLICT (run automate-2026-12-09-005520, wave 5, 2026-12-14) — an independent block, checked after the scope
 # hold and whatever the watcher's state (conditions 1–4 still apply): `wave-build` STOPPED merge_conflict and its
 # conflict pack (`.supervisor/wave-conflict/<run_id>/manifest`) is still open, so the turn end is blocked naming the
@@ -79,7 +87,7 @@
 #
 # Writes nothing. Reads: the payload, `.supervisor/run.lock/meta`, `.supervisor/automate/<run_id>.{md,
 # lanes,lane-wait.pid,lane-wait-seen,<lane>.answer-pending.json}`, each lane's `.supervisor/inbox/`,
-# `.supervisor/wave-conflict/<run_id>/manifest`, the first 200 lines of the session's transcript, and (REFILL DUE,
+# `.supervisor/wave-conflict/<run_id>/manifest`, the first 200 lines of the session's transcript (the whole of it only when a lane is stopped no_pr_stop), and (REFILL DUE,
 # only with a slot free and an unplaced item) the read-only `lane-fill <rf> --starts`.
 set -u
 
@@ -220,10 +228,19 @@ watcher_live() {
   return 1
 }
 TAB="$(printf '\t')"
-SH_ANY=""
+# stop_raised <lane> <stopped at> — 0 when this session was already sent back for that stop, or already asked it: its
+# transcript holds this hook's own `[no-PR stop: <lane> <at>]` mark, or an ask-tool call with header AUT-NOPR naming the
+# lane (its input is the only place that header stands unescaped: a command that printed the inbox is quoted text, with
+# escaped quotes). An unreadable transcript ⇒ 1.
+stop_raised() {
+  [ -n "${TPATH:-}" ] && [ -r "$TPATH" ] || return 1
+  grep -qF -- "[no-PR stop: $1 $2]" "$TPATH" 2>/dev/null && return 0
+  grep -qE "(^|[^A-Za-z0-9])$1([^A-Za-z0-9]|\$)" <<<"$(grep -E '"header": ?"AUT-NOPR"' "$TPATH" 2>/dev/null)"
+}
+SH_ANY=""   # some lane parks scope_hold or no_pr_stop (a cheap grep; the readers below decide)
 while IFS="$TAB" read -r lane path _item run _rest; do
   case "$lane" in L[0-9]|L[0-9][0-9]) ;; *) continue ;; esac
-  grep -q '^- pause_reason: *scope_hold' "$path/.supervisor/automate/$run.md" 2>/dev/null && { SH_ANY=1; break; }
+  grep -qE '^- pause_reason: *(scope_hold|no_pr_stop)' "$path/.supervisor/automate/$run.md" 2>/dev/null && { SH_ANY=1; break; }
 done < "$TABLE"
 if [ "$COORD" = 1 ] && [ -n "$SH_ANY" ] && [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH" ] && . "$LANES_SH" >/dev/null 2>&1 && command -v _lanes_scope_held >/dev/null 2>&1; then
   HELD="$(_lanes_scope_held "$TABLE" 2>/dev/null)"
@@ -232,6 +249,20 @@ if [ "$COORD" = 1 ] && [ -n "$SH_ANY" ] && [ -n "$HOOK_DIR" ] && [ -r "$LANES_SH
   if [ -n "$UNDEC" ]; then
     REASON="A --parallel lane is held before its Supervisor phase (scope_hold) with no scope re-gate decision: $UNDEC. Run bash $LANES_SH lane-scope-check <lane_dir> for each, then lane-scope-decide continue when it is clear with no widening; otherwise its LP-SCOPE / AUT-OVERLAP question — or ONE AUT-DRIFT question (Revise / Continue anyway / Defer) when its requirement changed, where an unreadable requirement refuses continue — is listed by lane-status --inbox: relay it to the owner and record the answer with lane-answer <lane_dir> scope_hold --owner-command '<cmd>', or, when you cannot ask, leave it there for the owner (skills/automate-loop/lanes.md \"Scope re-gate\"), then end the turn."
     [ -z "$DRIFT" ] || REASON="$REASON Held on requirement drift (AUT-DRIFT): $DRIFT."
+    OUT="$(jq -n -c --arg r "$REASON" '{decision: "block", reason: $r}' 2>/dev/null)" || allow
+    [ -n "$OUT" ] || allow
+    printf '%s\n' "$OUT"
+    exit 0
+  fi
+  STOPPED=""
+  if command -v _lanes_stop_held >/dev/null 2>&1; then
+    while IFS="$TAB" read -r lane _path at; do
+      [ -n "$lane" ] || continue
+      stop_raised "$lane" "$at" || STOPPED="$STOPPED${STOPPED:+ }[no-PR stop: $lane $at]"
+    done <<<"$(_lanes_stop_held "$TABLE" 2>/dev/null)"
+  fi
+  if [ -n "$STOPPED" ]; then
+    REASON="A --parallel lane (a separate copy of the repo that works on one item alongside others) stopped with no PR and nobody has been asked whether to defer or drop its item: $STOPPED. Read its AUT-NOPR question with bash $LANES_SH lane-status $RF --inbox and ask it as ONE structured question with those exact labels (Defer / Drop), never as text in your closing message; record the answer with lane-answer <lane_dir> no_pr_stop --owner-command '<cmd>' (skills/automate-loop/lanes.md \"no_pr_stop\"). Never choose for the owner. When you cannot ask, leave it: the inbox holds the question, and your closing message names it as waiting. The other lanes go on. Then end the turn."
     OUT="$(jq -n -c --arg r "$REASON" '{decision: "block", reason: $r}' 2>/dev/null)" || allow
     [ -n "$OUT" ] || allow
     printf '%s\n' "$OUT"

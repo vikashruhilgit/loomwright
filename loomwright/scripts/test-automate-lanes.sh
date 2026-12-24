@@ -163,6 +163,9 @@
 #   OL one item, one live lane (22-one-item-one-lane, run automate-2026-12-17-202218): lane-create's reservation under
 #      the lane-table lock (two concurrent creates of one item ⇒ one lane), a live lane / live create / a defer whose
 #      overlap still holds refuse; a dead reservation is cleared
+#   NQ a lane stopped with no PR is a structured question (23-stop-question, run automate-2026-12-17-202218 L27): the
+#      AUT-NOPR row on --inbox, lane-answer <lane> no_pr_stop (Defer / Drop), the Stop hook's one block per stop,
+#      nothing decided unanswered — four mutation controls
 #   DS an AUT-DISMISS Fix selected answer's picks (21-dismiss-selection, card #243): lane-answer --selection / "selection"
 #     / a numbers-only note, checked against the lane driver's own pending draft list; a Fix selected with no picks, a
 #     pick out of range, a selection on another label, an unreadable draft list — each refused, nothing written; the
@@ -180,8 +183,8 @@ S="$HERE/automate-lanes.sh"
 # sources first; 03 and 05 were split so only the sections that read 01-create-to-wait's lanes (03b, 05's AJ)
 # stay in its group, and the rest run in groups 3-6 (03c split off 03 for the same reason).
 # usage: test-automate-lanes.sh [--group <g> | --all]
-TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode 19-run-sampler 20-lane-fill 21-dismiss-selection 22-one-item-one-lane"
-TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question 3=03-fixes-to-finalize 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode,19-run-sampler,20-lane-fill,21-dismiss-selection,22-one-item-one-lane"
+TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode 19-run-sampler 20-lane-fill 21-dismiss-selection 22-one-item-one-lane 23-stop-question"
+TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question,23-stop-question 3=03-fixes-to-finalize 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode,19-run-sampler,20-lane-fill,21-dismiss-selection,22-one-item-one-lane"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-automate-lanes.sh" "$TAL_PARTS" "$TAL_GROUPS" "$@" || exit 1
 set --
@@ -401,6 +404,7 @@ pg_want 19-run-sampler && tal_part 19-run-sampler && . "$HERE/test-automate-lane
 pg_want 20-lane-fill && tal_part 20-lane-fill && . "$HERE/test-automate-lanes.d/20-lane-fill.sh"
 pg_want 21-dismiss-selection && tal_part 21-dismiss-selection && . "$HERE/test-automate-lanes.d/21-dismiss-selection.sh"
 pg_want 22-one-item-one-lane && tal_part 22-one-item-one-lane && . "$HERE/test-automate-lanes.d/22-one-item-one-lane.sh"
+pg_want 23-stop-question && tal_part 23-stop-question && . "$HERE/test-automate-lanes.d/23-stop-question.sh"
 pg_tick
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

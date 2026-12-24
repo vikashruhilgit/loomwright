@@ -559,7 +559,9 @@ _ar_claim_handover() {   # <pid> — the claim now names the spawned coordinator
 
 # ---- actions ------------------------------------------------------------------------------------
 _ar_owner_cmd() { printf 'auto-resume %s of run %s (started by the owner)' "$1" "$AR_RUN"; }
-# _ar_spawn_coordinator <trigger> — prints the spawned pid; 1 when nothing started
+# _ar_spawn_coordinator <trigger> — prints the spawned pid; 1 when nothing started. `--strict-mcp-config`, as in
+# automate-lanes.d/launch.sh: no coordinator step uses an MCP server (AR_ALLOWED_TOOLS names none), and every connector
+# loaded is paid for on each call of each wake. No `--setting-sources`: the project's own settings keep loading.
 _ar_spawn_coordinator() {
   local prompt="/loomwright:automate --resume $AR_RUN" log="$AR_DIR/$AR_RUN.auto-resume.log" pid
   if [ -n "${LOOMWRIGHT_AUTO_RESUME_LAUNCHER:-}" ]; then
@@ -570,7 +572,7 @@ _ar_spawn_coordinator() {
     ( cd "$AR_PRIMARY" || exit 1
       exec env -u CLAUDECODE -u CLAUDE_PID -u LOOMWRIGHT_HOLDER_PID -u LOOMWRIGHT_RUN_LOCK_SESSION_ID -u LOOMWRIGHT_PHASE_DIR \
         LOOMWRIGHT_UNATTENDED=automate LOOMWRIGHT_RUN_ID="$AR_RUN" LOOMWRIGHT_AUTO_RESUME_TRIGGER="$1" \
-        CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 nohup claude -p "$prompt" --output-format stream-json --verbose \
+        CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 nohup claude -p "$prompt" --output-format stream-json --verbose --strict-mcp-config \
         --permission-mode acceptEdits --allowedTools "$AR_ALLOWED_TOOLS" --disallowedTools "$AR_DISALLOWED_FIXED" \
         --plugin-dir "$(cd "$HERE/.." && pwd -P)" --append-system-prompt "$AR_SYS" ) </dev/null >>"$log" 2>&1 &
     pid=$!

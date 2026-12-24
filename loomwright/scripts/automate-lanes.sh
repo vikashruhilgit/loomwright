@@ -66,7 +66,11 @@
 #        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer); --without-gate-optout reaches its relaunch;
 #        --answered-by names who chose when it was not the owner (a host's agent: `manager, auto mode`), so the parent
 #        line reads `<lane> answered <gate>: <label> (by <who>, via <client>)`, never `owner answered`; --answered-by is
-#        refused on any other lane-answer (a tool_use_id answer, --deliver-pending)
+#        refused on any other lane-answer (a tool_use_id answer, --deliver-pending), except no_pr_stop (next)
+#   lane-answer <lane_dir> no_pr_stop --owner-command '<cmd>' [--via <client>] [--answered-by <who>]
+#        [--answer <label> | --answers-file <path>]
+#        the answer to the AUT-NOPR question --inbox lists for a lane that stopped with no PR: Defer ⇒ lane-scope-decide
+#        defer, Drop ⇒ drop (stop-question.sh _lanes_stop_answer)
 #   lane-remove <lane_dir> [--stop] [--abandon]          guarded removal (salvages first); --abandon on a
 #        `gone` lane stamps ABANDONED and pushes the lane's metadata through trail-pr's evidence gate;
 #        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); on a single-lane
@@ -451,6 +455,9 @@
 #    _lanes_ov_index_clear from fleet-closeout) and `lane-status --json --scope` (_lanes_ov_scope_doc)
 # - ended.sh: _lanes_end_record … _LANES_END_JQ — why an ended lane ended: the `<lanes root>/<lane>.ended.json` record
 #    (written by lane-scope-decide defer / drop and lane-remove) and lane-status --json's `end` (_lanes_end_doc)
+# - stop-question.sh: _lanes_stop_held … _lanes_stop_answer — a lane that stopped with no PR: its AUT-NOPR question
+#    (Defer / Drop) on `lane-status --inbox`, `lane-answer <lane> no_pr_stop`, and the stopped-lane reader
+#    guard-lane-wait-armed.sh uses
 # Every module is sourced by name at the position its code held when this was one file (the loader
 # below); the header, the config block, die, _lanes_usage, lanes_main and the direct-run guard stay
 # here. A "see the header in automate-lanes.sh" pointer to a function lands on its module above.
@@ -591,6 +598,9 @@ _lanes_source overlap || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/ended.sh
 _lanes_source ended || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/ended.sh
+# >>> automate-lanes.d/stop-question.sh
+_lanes_source stop-question || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/stop-question.sh
 _lanes_usage() { awk '/^# Usage \(standalone/ { on = 1 } on && /^#$/ { exit } on' "$SELF"; }
 
 lanes_main() {
