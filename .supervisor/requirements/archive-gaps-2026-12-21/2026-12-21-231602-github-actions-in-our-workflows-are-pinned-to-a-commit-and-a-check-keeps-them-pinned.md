@@ -1,6 +1,7 @@
 # GitHub Actions in our workflows are pinned to a commit, and a check keeps them pinned
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1304
 
 **As the** owner of a public repo whose CI holds Claude credentials,
 **I want** every action our workflows run to be pinned to a full commit SHA, every job to declare the least token permission it needs, and the `@claude` workflow to start only for people with write access,
@@ -60,3 +61,9 @@ none
 scripts/check-workflow-pins.sh
 scripts/test-check-workflow-pins.sh
 scripts/ci-local.sh
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-24T11:53:33Z
+- **Brief:** .supervisor/jobs/done/2026-12-24-pin-workflow-actions-to-sha.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1304
