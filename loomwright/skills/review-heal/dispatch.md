@@ -55,7 +55,7 @@ If **NONE** trip (`fix_cycles ≤ threshold` AND `decision != ESCALATED` AND no 
 `/pr-postmortem` is dispatched as a **fresh detached HEADLESS print-mode (`-p`) OS process** — NEVER a nested `Task` spawn. The detached form keeps the postmortem off the loop's path entirely (the dispatcher always exits 0, AC12); why it stays detached now that nesting is allowed: `docs/rationale/review-heal.md` §"Why the postmortem launches detached". The `-p`/`--print` flag is **required**: plain `claude "<prompt>"` (no `-p`) starts an *interactive REPL* which, detached with stdin from `/dev/null` and no TTY, never executes the slash command and never exits — `-p` runs the prompt non-interactively and exits. The dispatcher's launch line is:
 
 ```
-( nohup env LOOMWRIGHT_UNATTENDED=worker "$CLAUDE_BIN" -p --plugin-dir "$PM_PLUGIN_ROOT" $ISOLATION_FLAGS "/loomwright:pr-postmortem $PR_URL" >>"$RUN_LOG" 2>&1 </dev/null & … ) >/dev/null 2>&1 || true
+( nohup env LOOMWRIGHT_UNATTENDED=worker "$CLAUDE_BIN" -p --plugin-dir "$PM_PLUGIN_ROOT" $ISOLATION_FLAGS --permission-mode "$PM_PERMISSION_MODE" --allowedTools "$PM_ALLOWED_TOOLS" --disallowedTools "$PM_DISALLOWED_TOOLS" "/loomwright:pr-postmortem $PR_URL" >>"$RUN_LOG" 2>&1 </dev/null & … ) >/dev/null 2>&1 || true
 ```
 
 (or a no-op when `claude`/config is absent). A per-PR marker under `.supervisor/postmortem-dispatch/` guards against re-dispatch — **once per PR per checkout** (persistent, not session-scoped); a PR that re-churns in a later session will not re-dispatch unless its marker file is removed. The exact invocation the tail makes (the driver's `postmortem` step, `script:review-heal-next-step.sh postmortem`, runs it from the plugin install root):
@@ -69,6 +69,6 @@ bash "<plugin root>/scripts/dispatch-pr-postmortem.sh" "<pr-url>" \
   [--postmortem-churn-threshold N] [--no-auto-postmortem]
 ```
 
-`ISOLATION_FLAGS` is `--setting-sources user --strict-mcp-config` (never `--mcp-config`), the same two flags the review runner gets, and `--plugin-dir` pins the copy the drain runs from. The drain fires this tail from its PR-head worktree, so the session must not load that checkout's project settings or MCP config. A folder with no loomwright plugin manifest refuses `PLUGIN_ROOT_UNRESOLVED` (exit 0, no marker). Full contract: the dispatcher's header ISOLATION section.
+`ISOLATION_FLAGS` is `--setting-sources user --strict-mcp-config` (never `--mcp-config`) from `scripts/session-isolation-lib.sh`, `--plugin-dir` pins the copy the drain runs from, and `--permission-mode dontAsk` with a fixed `--allowedTools` list pins its tools. The drain fires this tail from its PR-head worktree, so the session must not load that checkout's project settings or MCP config. A folder with no loomwright plugin manifest refuses `PLUGIN_ROOT_UNRESOLVED` (exit 0, no marker). Full contract: the dispatcher's header ISOLATION section.
 
 The tail's exit status is **ignored** — the dispatcher always exits 0 and the decision is already emitted.

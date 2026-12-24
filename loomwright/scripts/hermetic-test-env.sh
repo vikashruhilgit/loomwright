@@ -26,6 +26,7 @@
 #       curl / wget stubs append "<name> <argv>" to $HERMETIC_EGRESS_LOG and exit 0. `gh` is
 #       deliberately NOT stubbed: tests stub gh themselves, and a global stub could mask a test's
 #       own stub ordering (test-hermetic-egress.sh probes the telemetry route instead);
+#   (d2) points pr-claim.sh's liveness record (LOOMWRIGHT_CLAIM_LOCAL_DIR) into the shim dir, off $HOME;
 #   (e) exports HERMETIC_TEST_ENV=1 (the marker test-run-self-tests.sh and the probe read);
 #   (f) never touches HOME — tests keep their own HOME isolation where they have it.
 #
@@ -166,6 +167,10 @@ if [ -n "${HERMETIC_SHIM_DIR:-}" ]; then
   esac
   export PATH
   export HERMETIC_EGRESS_LOG="${HERMETIC_EGRESS_LOG:-$HERMETIC_SHIM_DIR/egress.log}"
+  # (d2) pr-claim.sh's host-local liveness record (its LIVENESS RECORD) lives under $HOME by default; a test
+  # that takes a claim through a stub gh from inside a harness session (whose session pid is in the env)
+  # would write one there. Always the shim dir in tests; a test of the record sets its own dir.
+  export LOOMWRIGHT_CLAIM_LOCAL_DIR="$HERMETIC_SHIM_DIR/pr-claim-holders"
 fi
 unset -f _hermetic_shim_dir_ok
 unset _hermetic_stub_names

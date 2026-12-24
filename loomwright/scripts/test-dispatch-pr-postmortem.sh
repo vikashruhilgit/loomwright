@@ -44,6 +44,15 @@
 #       that is not a loomwright plugin root (none, or another plugin's) refuses PLUGIN_ROOT_UNRESOLVED (exit 0,
 #       no marker, claude never runs); mutation controls: the flags or the --plugin-dir pair deleted from the
 #       real launch line ⇒ the argv assertion goes red.
+#   18. permissions: the DRY_RUN line and the real argv carry `--permission-mode dontAsk`, the pinned allowlist
+#       (exactly the tools and Bash shapes /loomwright:pr-postmortem runs, its script calls anchored to this
+#       copy's scripts/) and `--disallowedTools WebFetch,WebSearch,Task`; every plugin script the command and its
+#       skill run (gather, append, curation-status) has a bare and a double-quoted allowlist entry, and no entry
+#       admits git, gh, Edit, Write, a network tool or a shell writer; mutation
+#       controls: the allowlist pair deleted from the real launch, and a gather-script entry dropped from the
+#       builder ⇒ the matching assertion goes red.
+#   19. isolation flags come from session-isolation-lib.sh: with it missing (or empty) nothing launches
+#       (ISOLATION_UNRESOLVED, exit 0, no marker, DRY_RUN included); a changed library value reaches the launch.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -454,7 +463,8 @@ argv17() {
   if [ "${2:-}" != no-wait ]; then WAIT_LIB_WHAT="the stub claude's argv" wait_for_cmd 10 test -s "$A17_WD/argv"; fi
   A17_ARGV="$(paste -sd '|' "$A17_WD/argv" 2>/dev/null || true)"
 }
-WANT17="-p|--plugin-dir|$ROOT17|--setting-sources|user|--strict-mcp-config|/loomwright:pr-postmortem $PR"
+AT17="Read,Grep,Glob,Bash(bash $HERE/pr-postmortem-gather.sh *),Bash(bash \"$HERE/pr-postmortem-gather.sh\" *),Bash(bash $HERE/pr-postmortem-append.sh *),Bash(bash \"$HERE/pr-postmortem-append.sh\" *),Bash(bash $HERE/curation-status.sh status),Bash(bash \"$HERE/curation-status.sh\" status),Bash(jq *)"
+WANT17="-p|--plugin-dir|$ROOT17|--setting-sources|user|--strict-mcp-config|--permission-mode|dontAsk|--allowedTools|$AT17|--disallowedTools|WebFetch,WebSearch,Task|/loomwright:pr-postmortem $PR"
 argv17 "$DISPATCH"
 if [ "$A17_RC" -eq 0 ] && [ "$A17_ARGV" = "$WANT17" ] && [ "$(marker_count "$A17_WD")" -eq 1 ]; then
   ok "real launch argv: $A17_ARGV"
@@ -480,10 +490,11 @@ done
 # (d) mutation controls on the ONE real launch line (gated: the pattern occurs once on it, the copy differs, bash -n)
 MUTD17="$PROC_REG_TMP/mut17"; mkdir -p "$MUTD17"
 _ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-postmortem.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD17/"
-for M17 in flags plugin-dir; do
+for M17 in flags plugin-dir allowlist; do
   case "$M17" in
-    flags)      PAT17=' $ISOLATION_FLAGS "/loomwright:pr-postmortem'; REP17=' "/loomwright:pr-postmortem' ;;
+    flags)      PAT17=' $ISOLATION_FLAGS --permission-mode'; REP17=' --permission-mode' ;;
     plugin-dir) PAT17=' -p --plugin-dir "$PM_PLUGIN_ROOT" $ISOLATION_FLAGS'; REP17=' -p $ISOLATION_FLAGS' ;;
+    allowlist)  PAT17=' --allowedTools "$PM_ALLOWED_TOOLS"'; REP17='' ;;
   esac
   N17="$(grep -F 'nohup env LOOMWRIGHT_UNATTENDED=worker' "$DISPATCH" | grep -cF -- "$PAT17")"
   PAT17="$PAT17" REP17="$REP17" awk '/nohup env LOOMWRIGHT_UNATTENDED=worker/ { i = index($0, ENVIRON["PAT17"]); if (i) $0 = substr($0, 1, i - 1) ENVIRON["REP17"] substr($0, i + length(ENVIRON["PAT17"])) } { print }' \
@@ -492,7 +503,7 @@ for M17 in flags plugin-dir; do
     no "mutant ($M17 deleted) not built (pattern hits on the launch line=$N17)"
   else
     argv17 "$MUTD17/dispatch-pr-postmortem.sh"
-    case "$M17" in flags) GONE17="|--setting-sources|" ;; plugin-dir) GONE17="|--plugin-dir|" ;; esac
+    case "$M17" in flags) GONE17="|--setting-sources|" ;; plugin-dir) GONE17="|--plugin-dir|" ;; allowlist) GONE17="|--allowedTools|" ;; esac
     if [ -n "$A17_ARGV" ] && ! grep -qF -- "$GONE17" <<<"|$A17_ARGV|"; then
       ok "MUTATION: $M17 deleted from the real launch ⇒ the argv assertion goes red ($A17_ARGV)"
     else
@@ -501,6 +512,72 @@ for M17 in flags plugin-dir; do
     rm -rf "$A17_WD"
   fi
 done
+
+echo "== 18. permissions: dontAsk + the pinned /pr-postmortem allowlist + the disallowed tools =="
+WD="$(fresh_repo)"
+run_dispatch "$WD" "$PR" --fix-cycles 9 --decision ESCALATED
+LINE18="$(printf '%s' "$RUN_OUT" | grep 'DRY_RUN_DISPATCH' || true)"
+if grep -qF -- " --permission-mode dontAsk --allowedTools $AT17 --disallowedTools WebFetch,WebSearch,Task \"/loomwright:pr-postmortem $PR\"" <<<"$LINE18"; then
+  ok "DRY_RUN line carries --permission-mode dontAsk, the allowlist and the disallowed tools"
+else
+  no "DRY_RUN line lacks the pinned permissions (line='$LINE18')"
+fi
+rm -rf "$WD"
+# every plugin script the command and its skill run is admitted, by this copy's absolute path
+PMDOCS18="$HERE/../commands/pr-postmortem.md $HERE/../skills/pr-postmortem/SKILL.md"
+# shellcheck disable=SC2086  # two file paths, no spaces
+SCRIPTS18="$(grep -ohE 'bash "\$\{CLAUDE_PLUGIN_ROOT\}/scripts/[A-Za-z0-9_.-]+\.sh"' $PMDOCS18 | sed 's#.*/scripts/##; s#"$##' | sort -u)"
+MISS18=""
+for sc in $SCRIPTS18; do
+  { grep -qF "Bash(bash $HERE/$sc " <<<"$AT17," && grep -qF "Bash(bash \"$HERE/$sc\" " <<<"$AT17,"; } || MISS18="$MISS18 $sc"
+done
+if [ -n "$SCRIPTS18" ] && [ -z "$MISS18" ] && [ "$(printf '%s\n' $SCRIPTS18 | wc -l | tr -d ' ')" -ge 3 ]; then
+  ok "every plugin script /pr-postmortem runs has a bare and a quoted allowlist entry ($(printf '%s ' $SCRIPTS18))"
+else
+  no "a script /pr-postmortem runs is not admitted (scripts='$SCRIPTS18' missing='$MISS18')"
+fi
+BAD18="$(printf '%s' "$AT17" | tr ',' '\n' | grep -E '^(Edit|Write|WebFetch|WebSearch|Task)|^Bash\((git|gh|curl|wget|bash \*|sh |echo|printf|mkdir)' || true)"
+if [ -z "$BAD18" ]; then ok "no allowlist entry admits git, gh, Edit, Write, Task, a network tool or a shell writer"; else no "allowlist too wide: $BAD18"; fi
+# mutation control: the gather script's entry dropped from the builder ⇒ the coverage check goes red
+MUTD18="$PROC_REG_TMP/mut18"; mkdir -p "$MUTD18"
+_ln=(); for e in "$HERE"/*; do [ "${e##*/}" = dispatch-pr-postmortem.sh ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD18/"
+sed 's#^PM_SCRIPTS="pr-postmortem-gather.sh #PM_SCRIPTS="#' "$DISPATCH" > "$MUTD18/dispatch-pr-postmortem.sh"
+if cmp -s "$DISPATCH" "$MUTD18/dispatch-pr-postmortem.sh"; then
+  no "mutant (gather entry dropped) not built"
+else
+  WD="$(fresh_repo)"
+  RUN_OUT="$( cd "$WD" && LOOMWRIGHT_POSTMORTEM_DISPATCH_DRY_RUN=1 bash "$MUTD18/dispatch-pr-postmortem.sh" "$PR" --fix-cycles 9 2>/dev/null )"
+  if ! grep -qF "pr-postmortem-gather.sh" <<<"$RUN_OUT" && grep -q DRY_RUN_DISPATCH <<<"$RUN_OUT"; then
+    ok "MUTATION: the gather entry dropped from build_pm_allowed_tools ⇒ the launch no longer admits it (coverage check would go red)"
+  else
+    no "MUTATION (gather entry dropped) did not discriminate (out='$RUN_OUT')"
+  fi
+  rm -rf "$WD"
+fi
+
+echo "== 19. the isolation flags come from session-isolation-lib.sh =="
+MUTD19="$PROC_REG_TMP/mut19"; mkdir -p "$MUTD19"
+_ln=(); for e in "$HERE"/*; do case "${e##*/}" in dispatch-pr-postmortem.sh|session-isolation-lib.sh) ;; *) _ln+=("$e") ;; esac; done
+[ "${#_ln[@]}" -eq 0 ] || ln -s "${_ln[@]}" "$MUTD19/"
+cp "$DISPATCH" "$MUTD19/dispatch-pr-postmortem.sh"
+WD="$(fresh_repo)"
+ERR19="$( cd "$WD" && LOOMWRIGHT_POSTMORTEM_DISPATCH_DRY_RUN=1 bash "$MUTD19/dispatch-pr-postmortem.sh" "$PR" --fix-cycles 9 2>&1 >"$WD/out19" )"; RC19=$?
+if [ "$RC19" -eq 0 ] && grep -qF ISOLATION_UNRESOLVED <<<"$ERR19" && ! grep -q DRY_RUN_DISPATCH "$WD/out19" && [ "$(marker_count "$WD")" -eq 0 ]; then
+  ok "no session-isolation-lib.sh ⇒ ISOLATION_UNRESOLVED, exit 0, no DRY_RUN line, no marker"
+else
+  no "missing library not refused (rc=$RC19 err='$ERR19' out='$(cat "$WD/out19")' markers=$(marker_count "$WD"))"
+fi
+rm -rf "$WD"
+printf 'LW_ISOLATION_FLAGS=""\n' > "$MUTD19/session-isolation-lib.sh"
+WD="$(fresh_repo)"
+ERR19="$( cd "$WD" && LOOMWRIGHT_POSTMORTEM_DISPATCH_DRY_RUN=1 bash "$MUTD19/dispatch-pr-postmortem.sh" "$PR" --fix-cycles 9 2>&1 >"$WD/out19" )"
+if grep -qF ISOLATION_UNRESOLVED <<<"$ERR19" && [ "$(marker_count "$WD")" -eq 0 ]; then ok "an empty LW_ISOLATION_FLAGS ⇒ ISOLATION_UNRESOLVED, no marker"; else no "empty library value not refused (err='$ERR19')"; fi
+rm -rf "$WD"
+printf 'LW_ISOLATION_FLAGS="--setting-sources user --strict-mcp-config --probe-flag"\n' > "$MUTD19/session-isolation-lib.sh"
+WD="$(fresh_repo)"
+OUT19="$( cd "$WD" && LOOMWRIGHT_POSTMORTEM_DISPATCH_DRY_RUN=1 bash "$MUTD19/dispatch-pr-postmortem.sh" "$PR" --fix-cycles 9 2>/dev/null )"
+if grep -qF -- " --strict-mcp-config --probe-flag --permission-mode " <<<"$OUT19"; then ok "a changed library value reaches the launch line (the flags are read, not copied)"; else no "the library value did not reach the launch (out='$OUT19')"; fi
+rm -rf "$WD"
 
 echo
 echo "RESULT: $pass passed, $fail failed"

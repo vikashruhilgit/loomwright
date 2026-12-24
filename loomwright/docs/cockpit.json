@@ -1028,6 +1028,9 @@
           "script": "curation-status.sh"
         },
         {
+          "script": "pr-postmortem-append.sh"
+        },
+        {
           "script": "pr-postmortem-gather.sh"
         }
       ],

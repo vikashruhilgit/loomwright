@@ -8,7 +8,7 @@
 # records a marker if it is ever called. Exit 0 = all pass, 1 = any failure.
 #
 # Covers:
-#   1. Step 5's own jq program, extracted from the SKILL and executed: approach_challenges: 1,
+#   1. Step 5's writer, pr-postmortem-append.sh, run on a gathered object: approach_challenges: 1,
 #      schema_version: 1, per-round approach_challenged booleans.
 #   2. phrase match on `evidence` (rows 1 and 3 true, 2 and 4 false; exact summary line).
 #   3. a recorded flag wins over the guess (`recorded:false`, counted apart from guessed rounds).
@@ -127,35 +127,22 @@ fx_ac4() {
                        {round:4,class:"quality_gap",self_heal_miss:false,flow_stage:"worker",evidence:"missing test for the empty case"}]}' > "$1/results.jsonl"
 }
 
-echo "== 1. Step 5's own jq program (extracted from the SKILL) carries the flag and the counter =="
-PROG="$(awk '
-  $0 == "        '"'"'{" { f = 1; print "{"; next }
-  f && /^         }'"'"'/ { print "}"; exit }
-  f { print }' "$SKILL")"
-if [ -n "$PROG" ] && grep -q 'schema_version: 1' <<<"$PROG"; then
-  ok "extracted the Step 5 jq object literal from the SKILL ($(printf '%s\n' "$PROG" | wc -l | tr -d ' ') lines)"
-else
-  no "could not extract the Step 5 jq object literal from the SKILL"
-fi
+echo "== 1. Step 5's writer (pr-postmortem-append.sh) carries the flag and the counter =="
+APPEND="$HERE/pr-postmortem-append.sh"
 GATHERED='{"repo":"o/r","number":7,"agent_generated_guess":true,"review_rounds":3,"additions":1,"deletions":1,"changed_files":1,"pr_url":"https://github.com/o/r/pull/7","branch":"b","changed_paths":["a.sh"]}'
 CATS='[{"round":1,"class":"missing_context","self_heal_miss":false,"dismissed_then_raised":false,"approach_challenged":true,"flow_stage":"launch_pad","evidence":"why not use X"},{"round":2,"class":"execution_bug","self_heal_miss":false,"dismissed_then_raised":false,"approach_challenged":false,"flow_stage":"worker","evidence":"off-by-one"},{"round":3,"class":"quality_gap","self_heal_miss":true,"dismissed_then_raised":false,"approach_challenged":false,"flow_stage":"self_heal","evidence":"missing test"}]'
-LINE="$(printf '%s' "$GATHERED" | jq -c \
-  --arg ts "2026-11-11T00:00:00Z" \
-  --argjson categories "$CATS" \
-  --argjson self_heal_misses 1 \
-  --argjson approach_challenges 1 \
-  --argjson flow_stages '{"launch_pad":1,"worker":1,"self_heal":1,"unknowable":0}' \
-  --arg summary "s" \
-  --arg plugin_version "0.0.0" \
-  "$PROG" 2>/dev/null)"
+AFX="$TMP/append1"; mkdir -p "$AFX"
+( cd "$AFX" && printf '%s' "$GATHERED" | bash "$APPEND" --categories "$CATS" --self-heal-misses 1 --approach-challenges 1 \
+    --flow-stages '{"launch_pad":1,"worker":1,"self_heal":1,"unknowable":0}' --summary "s" >/dev/null 2>&1 )
+LINE="$(cat "$AFX/.supervisor/postmortem/results.jsonl" 2>/dev/null)"
 if printf '%s' "$LINE" | jq -e '.approach_challenges == 1 and .schema_version == 1
      and ([.categories[].approach_challenged] == [true, false, false])' >/dev/null 2>&1; then
   ok "Step 5 line carries approach_challenges: 1, schema_version: 1 and per-round booleans"
 else
   no "Step 5 line wrong: [$LINE]"
 fi
-grep -qF -- '--argjson approach_challenges "$APPROACH_CHALLENGES"' "$SKILL" \
-  && ok "Step 5 passes the counter via --argjson (injection-safe)" || no "Step 5 lacks --argjson approach_challenges"
+grep -qF -- '--argjson approach_challenges "$APC"' "$APPEND" && grep -qF -- '--approach-challenges <APPROACH_CHALLENGES>' "$SKILL" \
+  && ok "Step 5 passes the counter via --argjson (injection-safe), and the SKILL's command names it" || no "Step 5 lacks the approach_challenges counter"
 
 echo "== 2. phrase match on evidence (--no-gh) =="
 FX="$TMP/fx-ac4"; fx_ac4 "$FX"; rm -f "$GH_CALLED"

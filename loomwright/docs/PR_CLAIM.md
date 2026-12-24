@@ -66,6 +66,24 @@ session env, else (only the `holder` query, given `--run-id`) a generated `loomw
 value that is not `loomwright@…` or fails HOLDER_RE is refused, never rewritten. The holder travels in the
 session env only: no printed instruction or prompt carries a `LOOMWRIGHT_CLAIM_HOLDER=` command prefix.
 
+## A dead holder on this machine
+
+A drain that is killed (`kill -9` runs no trap), crashes or loses its session never runs `release`, so its
+marker would stay live until its lease ran out. So `take`, `renew` and `renew-if-due` (also when not due) record, in a file of
+this machine (`LOOMWRIGHT_CLAIM_LOCAL_DIR`), the process the claim lives as long as: `LOOMWRIGHT_HOLDER_PID`
+when it names a live process, else the harness's own session pid (the one `run-lock.sh` records as `claude_pid`), else nothing. The record holds the
+holder id, the host, the pid and the pid's start time (`env TZ=UTC0 LC_ALL=C ps -o lstart=`, as `run-lock.sh`
+records it).
+
+When a `take` on the same host finds the PR held by a holder with such a record, and that process is not
+running (`kill -0` fails, or the pid now belongs to a process with another start time), it releases that
+holder on its behalf: it deletes every marker of that holder (a failed delete answers `held`, exit 10) and
+then takes the PR as a free one, adding ` reclaimed_dead=<holder>` to its `taken` line and one
+`pr-claim: reclaimed holder=…` stderr line. The holder rule itself is unchanged: once those markers are gone
+the PR is free by the rule above, for every reader. A holder with no record here (another machine, a bot, a
+session that named no process) is never judged: its lease decides. `release`, and a park the on-park hook
+took over, delete our record.
+
 ## Operations
 
 Every operation that takes a `<pr_url>` (`https://github.com/<owner>/<repo>/pull/<n>`) checks the scope
@@ -73,7 +91,7 @@ first (see "Scope"): out of scope it prints `skipped reason=out_of_scope`, makes
 
 | Operation | What it does | Result line, exit |
 |---|---|---|
-| `take` | Free PR: delete expired markers (best effort), post our marker, re-read; we hold it only if ours is now the holder (a rival created earlier that shows up late wins: ours is deleted). Ours already live: a renew. Adds `loomwright:claimed`, removes `loomwright:parked`. | `taken …` / `renewed …` 0; `held … [reason=lost-race]` 10; `unreadable …` 12 |
+| `take` | Held by a holder whose recorded process on this host is gone: release it first (see "A dead holder on this machine"). Free PR: delete expired markers (best effort), post our marker, re-read; we hold it only if ours is now the holder (a rival created earlier that shows up late wins: ours is deleted). Ours already live: a renew. Adds `loomwright:claimed`, removes `loomwright:parked`. | `taken …` / `renewed …` 0; `held … [reason=lost-race]` 10; `unreadable …` 12 |
 | `renew` | Our claim live: edit our marker in place with a fresh lease, delete our duplicates. Never revives an expired claim. | `renewed …` 0; `held …` 10; `expired` / `not_held` 11 |
 | `renew-if-due` | `renew`, only when under half the lease is left. | `not_due …` or `renewed …` 0; 10; 11 |
 | `assert` | 0 only when we hold it with at least 5 minutes left. Writes nothing. | `asserted …` 0; 10; `expiring` / `expired` / `not_held` 11 |
@@ -158,6 +176,8 @@ inheritance, never as a command prefix inside a prompt.
 | `LOOMWRIGHT_CLAIM_HOLDER` | This session's holder id (`loomwright@…`). | none: `take` and its kin need it |
 | `LOOMWRIGHT_CLAIM_LEASE_MIN` | Lease length in whole minutes, 10–120. | 60 |
 | `LOOMWRIGHT_CLAIM_WATCHDOG_S` | The on-park hook's watchdog, whole seconds 1–999 (any other value: the default). | 20 |
+| `LOOMWRIGHT_CLAIM_LOCAL_DIR` | Where this machine's holder records live (see "A dead holder on this machine"). | `pr-claim-holders` under `LOOMWRIGHT_MACHINE_STATE_DIR` (`~/.local/state/loomwright/machine`) |
+| `LOOMWRIGHT_HOLDER_PID` | The process a claim taken from this session lives as long as. | unset: the harness's session pid, else no record |
 | `LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS` | Seconds to wait before each retry of a transient GitHub error; empty is no retry. | `5 15 30 60` |
 
 Test seams, not settings: `LOOMWRIGHT_GH_BIN` (the `gh` binary) and `LOOMWRIGHT_CLAIM_NOW` (epoch seconds

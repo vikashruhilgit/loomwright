@@ -117,7 +117,8 @@ UNSET=(-u LOOMWRIGHT_CLAIM_HOLDER -u LOOMWRIGHT_CLAIM_OWNERS -u LOOMWRIGHT_CLAIM
        -u LOOMWRIGHT_CLAIM_ON_PARK -u LOOMWRIGHT_CLAIM_WATCHDOG_S
        -u STUB_FAIL -u STUB_GARBAGE -u STUB_PAGES -u STUB_CREATE_ASSOC -u STUB_HOSTNAME -u STUB_HEAD
        -u STUB_CREATE_LOGIN -u STUB_CREATE_TYPE
-       -u STUB_HOOK_OUT -u STUB_HOOK_RC -u STUB_HOOK_SLEEP)
+       -u STUB_HOOK_OUT -u STUB_HOOK_RC -u STUB_HOOK_SLEEP
+       -u LOOMWRIGHT_CLAIM_LOCAL_DIR -u LOOMWRIGHT_HOLDER_PID -u CLAUDE_PID)
 
 reset_state() { rm -rf "$S"; mkdir -p "$S"; echo '[]' > "$S/comments.json"; : > "$S/labels"; : > "$S/gh.log"; : > "$S/shared.log"; : > "$S/node.log"; echo 1000 > "$S/nextid"; }
 marker() { printf '<!-- loomwright-claim v1 holder=%s kind=%s lease_until=%s -->' "$1" "$2" "$3"; }
@@ -153,8 +154,8 @@ pc() {
   shift
   rm -f "$S"/count.*   # STUB_FAIL / STUB_GARBAGE count calls per invocation
   env "${UNSET[@]}" PATH="$BIN:$PATH" STUB_DIR="$S" STUB_CREATED_AT="$NOW_ISO" ${own[@]+"${own[@]}"} \
-    LOOMWRIGHT_CLAIM_NOW="$NOW" LOOMWRIGHT_CLAIM_HOLDER="$ME" ${assigns[@]+"${assigns[@]}"} \
-    "$BASH" "$SUT" "$@" >"$T/o" 2>"$T/e"
+    LOOMWRIGHT_CLAIM_NOW="$NOW" LOOMWRIGHT_CLAIM_HOLDER="$ME" LOOMWRIGHT_CLAIM_LOCAL_DIR="$T/local" \
+    ${assigns[@]+"${assigns[@]}"} "$BASH" "${PC_SUT:-$SUT}" "$@" >"$T/o" 2>"$T/e"
   RC=$?; OUT="$(cat "$T/o")"; ERR="$(cat "$T/e")"
   { printf '%s\n' "$OUT"; printf '%s\n' "$ERR"; } >> "$T/transcript"
 }
@@ -1085,6 +1086,109 @@ pc STUB_FAIL="GET#1" STUB_ERR="$CONN" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="0" -- a
 check $([ "$RC" = 0 ] && [ "${OUT%% *}" = asserted ]; echo $?) "N6 assert: one connection error then a read ⇒ asserted" "rc=$RC out=$OUT"
 pc STUB_FAIL="GET#1" STUB_ERR="$CONN" LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS="" -- assert "$URL"
 check $([ "$RC" = 12 ]; echo $?) "N6 an empty LOOMWRIGHT_CLAIM_NET_RETRY_DELAYS ⇒ one try, exit 12" "rc=$RC out=$OUT"
+
+echo "== DH: a holder whose process died on this host leaves the PR free (a killed drain) =="
+# The leftover claim: a drain that is killed (kill -9 runs no trap), crashes or loses its session never
+# calls release, so its marker stays live until the lease runs out and every other drain or lane is told
+# `held`. take records the claiming process (LOOMWRIGHT_HOLDER_PID, else the harness session pid) with its start time
+# in the host-local liveness record; the next take on this host treats a holder whose recorded process
+# is gone, or whose pid now belongs to another process (start time differs), as free.
+DH_H="loomwright@test-host/review-7-killed"
+dh_rec() { printf '%s/%s' "$T/local" "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '_')"; }
+dh_marker_of() { jq -r --arg h "$1" '[.[] | select(.body | contains("holder=" + $h + " "))] | length' "$S/comments.json"; }
+dh_start_holder() { # <pid var name> — a stand-in drain process that takes the claim as DH_H
+  sleep 600 & DH_PID=$!
+  pc LOOMWRIGHT_CLAIM_HOLDER="$DH_H" LOOMWRIGHT_HOLDER_PID="$DH_PID" -- take "$URL"
+}
+dh_kill() { kill -9 "$DH_PID" 2>/dev/null; wait "$DH_PID" 2>/dev/null; }
+
+reset_state; rm -rf "$T/local"
+dh_start_holder
+check $([ "$RC" = 0 ] && [ "${OUT%% *}" = taken ] && [ -f "$(dh_rec "$DH_H")" ] \
+  && awk -F'\t' -v p="$DH_PID" '$1=="pid" && $2==p {f=1} END {exit !f}' "$(dh_rec "$DH_H")" \
+  && awk -F'\t' '$1=="pid_start" && $2!="" {f=1} END {exit !f}' "$(dh_rec "$DH_H")"; echo $?) \
+  "DH0 take records the holder's pid and its start time in the local liveness record" "rc=$RC out=$OUT"
+pc -- take "$URL"
+check $([ "$RC" = 10 ] && [ "$OUT" = "held holder=$DH_H kind=loomwright lease_until=$LEASE60" ]; echo $?) \
+  "DH1 the holder's process is alive ⇒ the next take is told held (exit 10)" "rc=$RC out=$OUT"
+dh_kill
+pc -- take "$URL"
+check $([ "$RC" = 0 ] && [ "${OUT%% *}" = taken ] && [ "$(dh_marker_of "$DH_H")" = 0 ] && [ "$(dh_marker_of "$ME")" = 1 ] \
+  && grep -q " reclaimed_dead=$DH_H" <<<"$OUT" && [ ! -e "$(dh_rec "$DH_H")" ]; echo $?) \
+  "DH2 the holder was killed -9 ⇒ the next take deletes its marker and takes the PR (no lease wait)" "rc=$RC out=$OUT err=$ERR"
+
+# DH3 the pid is alive but now names another process (its start time differs) ⇒ free
+reset_state; rm -rf "$T/local"
+dh_start_holder
+awk -F'\t' 'BEGIN{OFS="\t"} $1=="pid_start" {$2="Thu Jan  1 00:00:00 1970"} {print}' "$(dh_rec "$DH_H")" > "$T/rec.t" \
+  && mv "$T/rec.t" "$(dh_rec "$DH_H")"
+pc -- take "$URL"
+check $([ "$RC" = 0 ] && [ "${OUT%% *}" = taken ] && [ "$(dh_marker_of "$DH_H")" = 0 ]; echo $?) \
+  "DH3 a reused pid (live, other start time) reads dead ⇒ taken" "rc=$RC out=$OUT"
+dh_kill
+
+# DH4 no local record (a holder on another machine, or one that named no process) ⇒ the lease decides, as before
+reset_state; rm -rf "$T/local"; add_marker 600 $((NOW - 100)) "$RIVAL" $((NOW + 1800))
+pc -- take "$URL"
+check $([ "$RC" = 10 ] && [ "$(dh_marker_of "$RIVAL")" = 1 ]; echo $?) "DH4 no local record ⇒ held (exit 10), marker kept" "rc=$RC out=$OUT"
+
+# DH5 a record written on another host (a shared HOME) is never trusted ⇒ held
+reset_state; rm -rf "$T/local"
+dh_start_holder; dh_kill
+pc STUB_HOSTNAME=other-host -- take "$URL"
+check $([ "$RC" = 10 ] && [ "$(dh_marker_of "$DH_H")" = 1 ]; echo $?) "DH5 a record from another host ⇒ held, marker kept" "rc=$RC out=$OUT"
+
+# DH6 the dead holder's marker cannot be deleted ⇒ fail closed: held, nothing posted
+reset_state; rm -rf "$T/local"
+dh_start_holder; dh_kill
+pc STUB_FAIL="DELETE#1" STUB_ERR="HTTP 403: Forbidden" -- take "$URL"
+check $([ "$RC" = 10 ] && [ "$(dh_marker_of "$DH_H")" = 1 ] && [ "$(dh_marker_of "$ME")" = 0 ]; echo $?) \
+  "DH6 the dead marker's delete fails ⇒ held (exit 10), no marker of ours" "rc=$RC out=$OUT"
+
+# DH7 release clears the record; the harness session pid is the fallback when LOOMWRIGHT_HOLDER_PID is unset
+reset_state; rm -rf "$T/local"
+sleep 600 & DH_PID=$!
+pc LOOMWRIGHT_CLAIM_HOLDER="$DH_H" CLAUDE_PID="$DH_PID" -- take "$URL"
+check $([ "$RC" = 0 ] && awk -F'\t' -v p="$DH_PID" '$1=="pid" && $2==p {f=1} END {exit !f}' "$(dh_rec "$DH_H")" 2>/dev/null; echo $?) \
+  "DH7 the harness session pid is recorded when LOOMWRIGHT_HOLDER_PID is unset" "rc=$RC out=$OUT"
+pc LOOMWRIGHT_CLAIM_HOLDER="$DH_H" CLAUDE_PID="$DH_PID" -- release "$URL"
+check $([ "$RC" = 0 ] && [ ! -e "$(dh_rec "$DH_H")" ]; echo $?) "DH7 release removes the holder's local record" "rc=$RC out=$OUT"
+dh_kill
+# no pid source at all ⇒ no record (the lease alone decides, the old behaviour)
+reset_state; rm -rf "$T/local"
+pc LOOMWRIGHT_CLAIM_HOLDER="$DH_H" -- take "$URL"
+check $([ "$RC" = 0 ] && [ ! -e "$(dh_rec "$DH_H")" ]; echo $?) "DH7 no pid source ⇒ no record written" "rc=$RC out=$OUT"
+
+# DH9 a renew re-records the process now holding the claim (a resumed session keeps the holder id)
+reset_state; rm -rf "$T/local"
+dh_start_holder; dh_kill
+sleep 600 & DH_PID=$!
+pc LOOMWRIGHT_CLAIM_HOLDER="$DH_H" LOOMWRIGHT_HOLDER_PID="$DH_PID" LOOMWRIGHT_CLAIM_NOW=$((NOW + 2400)) -- renew-if-due "$URL"
+check $([ "$RC" = 0 ] && [ "${OUT%% *}" = renewed ] && awk -F'\t' -v p="$DH_PID" '$1=="pid" && $2==p {f=1} END {exit !f}' "$(dh_rec "$DH_H")"; echo $?) \
+  "DH9 renew records the live process that renewed" "rc=$RC out=$OUT"
+pc LOOMWRIGHT_CLAIM_NOW=$((NOW + 2400)) -- take "$URL"
+check $([ "$RC" = 10 ]; echo $?) "DH9 after that renew the next take is told held" "rc=$RC out=$OUT"
+dh_kill
+
+# DH10 a park the on-park hook takes over drops our record: our process ending must not free the hook's PR
+reset_state; rm -rf "$T/local"
+sleep 600 & DH_PID=$!
+pc LOOMWRIGHT_HOLDER_PID="$DH_PID" -- take "$URL"
+had=$([ -f "$(dh_rec "$ME")" ]; echo $?)
+pc LOOMWRIGHT_CLAIM_ON_PARK="$HOOK" STUB_HOOK_OUT='{"ok": true}' -- release "$URL" --parked
+check $([ "$had" = 0 ] && [ "$OUT" = "released parked=added handover=done" ] && [ ! -e "$(dh_rec "$ME")" ]; echo $?) \
+  "DH10 handover=done removes our liveness record" "had=$had rc=$RC out=$OUT"
+dh_kill
+
+# DH8 mutation control: a liveness rule that always answers alive brings the leftover claim back
+mkdir -p "$T/mut"; cp "$HERE/run-watched-lib.sh" "$HERE/net-transient.sh" "$T/mut/"
+sed 's/^holder_proc_alive() {$/holder_proc_alive() { return 0;/' "$SUT" > "$T/mut/pr-claim.sh"
+if cmp -s "$SUT" "$T/mut/pr-claim.sh"; then no "DH8 the mutant sed matched nothing (holder_proc_alive renamed?)"; else
+  reset_state; rm -rf "$T/local"
+  dh_start_holder; dh_kill
+  PC_SUT="$T/mut/pr-claim.sh" pc -- take "$URL"
+  check $([ "$RC" = 10 ]; echo $?) "DH8 mutant (liveness always alive) ⇒ the killed holder still blocks (exit 10)" "rc=$RC out=$OUT"
+fi
 
 echo "== D2: every lease written anywhere in this suite is the strict form =="
 written="$(grep -E '^(taken|renewed) ' "$T/transcript" | sed -n 's/.* lease_until=\([^ ]*\).*/\1/p')"
