@@ -46,7 +46,9 @@ RH_V2_ALLOWED = set(RH_V2_REQUIRED + [
     # #617: the count of clean reviews (§U3.5 case 5 — no finding, never dismissed).
     "findings_clean",
     # the PR claim outcome (docs/PR_CLAIM.md v1, review-heal-result.md `claim`).
-    "claim"])
+    "claim",
+    # #1294: the head the last review of a READY covered (present only on READY).
+    "reviewed_sha"])
 # v1 (the default loop): its claim exits carry `claim` and their `termination_reason`.
 RH_V1_ALLOWED = set(RH_V1_REQUIRED + ["claim", "termination_reason"])
 # channels_scanned vocabulary — mirrors skills/review-heal/SKILL.md

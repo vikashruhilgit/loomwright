@@ -87,7 +87,8 @@
 #   fallback    the earned fallback: `no_review_lens_posted` on a round that would otherwise be READY,
 #               ONE `fallback review` spawn per drain run, its report folded into the round
 #   marker      the dismissed-findings marker comment (one per round with ≥1 new dismissal)
-#   decide      rules escalation / READY converged / ci_untrusted (every untrusted blocker non-required ⇒
+#   decide      rules escalation / READY converged (only when a fresh head read equals the round's head — a moved
+#               head closes the round and the next one reviews the live head, #1294) / ci_untrusted (every untrusted blocker non-required ⇒
 #               ESCALATED `non_required_check_failed <names>`, check-driven cause) / findings / fork, else the
 #               `fix worker` spawn (regular push only)
 #   fix         the fix worker's report: fix_cycles, issues_fixed, checks_ever_fixed; a worker that stopped
@@ -98,7 +99,8 @@
 #   confirm     the SHA-bound confirming pass (`wait-for-checks.sh --all-checks --ignore-checks <json>
 #               --names` — its required= is the whole rollup's verdict — plus the named set under `named`), the rules
 #               re-read, `drain-subfloor-decision.sh decide`; a head moved past the pushed sha ⇒
-#               ESCALATED `pushed_sha_superseded` at once (never re-bound, never READY)
+#               ESCALATED `pushed_sha_superseded` at once (never re-bound, never READY) — re-checked by one more
+#               head read after the pass settles, right before READY
 #   churn       anti-churn fingerprints, then `drain-rounds.sh bump` and the next round (a round that ends
 #               terminally — READY or ESCALATED after its check — is bumped at that exit instead, once)
 #   escalate    `escalation_cause` (`automate-helpers.sh escalation-cause` at the check-driven sites)
@@ -782,7 +784,10 @@ rh_round() {
   case "$rc:$gate" in
     0:OK) [ "$(st round_open)" = true ] || st_set round_started "$(rh_ts)"   # a re-open on a moved head keeps its start
           # round_opened is sticky for the run (never cleared at the bump): the postmortem tail's precondition
-          st_set round_open true; st_set round_opened true; NEXT=required ;;
+          st_set round_open true; st_set round_opened true
+          # the round reviewing the moved-to head opened, so a head move seen at a READY decision is consumed: a
+          # later bound_hit must not still name it (#1294). Not cleared above — the BOUND_HIT arm needs it.
+          st_del head_moved_at_ready; NEXT=required ;;
     1:BOUND_HIT)
       st_set termination_reason bound_hit
       rh_escalate_to bound_hit check "$(rh_n last_fixable_count)" "$("$JQ" -rn --arg m "$(st flag_max_rounds)" \
@@ -791,7 +796,9 @@ rh_round() {
           '"bound_hit — --max-rounds " + $m + " reached; the last round'"'"'s findings (fixed and pushed, not re-verified):",
            (if ($f | length) == 0 then "- none recorded" else ($f[] | "- " + .finding + " (" + .source + ")") end)')$(
           [ "$(st fallback_owed)" = true ] && [ "$(st fallback_review_ran)" != true ] && printf '\n%s' \
-            "- the earned fallback review never ran: no review lens posted, and the sub-floor stop was withheld so it could")" "$h" ;;
+            "- the earned fallback review never ran: no review lens posted, and the sub-floor stop was withheld so it could")$(
+          [ -n "$(st head_moved_at_ready)" ] && printf '\n%s' \
+            "- the PR head moved $(st head_moved_at_ready) after the last round's review (a push from outside the drain), so the live head was never reviewed")" "$h" ;;
     *) rh_escalate_to unreadable_round_ledger other 0 "unreadable_round_ledger — drain-rounds.sh check: ${gate:-no output}" ;;
   esac
 }
@@ -1278,9 +1285,13 @@ rh_decide() {
     return 0
   fi
   if [ "$rf" -eq 0 ] && [ "$af" -eq 0 ] && [ "$nh" -eq 0 ]; then
+    # READY names the live head: a push from outside the drain (an owner, a base catch-up) can land after this
+    # round's wait settled, while its validate spawn was out — #1294 ended READY twice for a head no review had
+    # covered. Re-read the head NOW; a moved head costs another round (counted), never a READY for the old one
+    rh_ready_head "$(st head_sha)" || return 0
     # this READY round counts (it ran); bumped before the stop, never re-checked, so it cannot trip bound_hit
     rh_close_round || { rh_escalate_to unreadable_round_ledger other 0 "unreadable_round_ledger — drain-rounds.sh bump failed"; return 0; }
-    st_set decision READY; st_set termination_reason converged; st_set remaining 0
+    st_set decision READY; st_set termination_reason converged; st_set remaining 0; st_set reviewed_sha "$(st head_sha)"
     NEXT=notify; return 0
   fi
   if [ "$rff" -eq 0 ] && [ "$af" -eq 0 ] && [ "$nh" -eq 0 ] && [ "$untr" -gt 0 ]; then
@@ -1337,6 +1348,24 @@ rh_decide() {
         + (if $att > 1 then ", \"attempt\": " + ($att | tostring) else "" end) + "}")}')"
   st_del deep_review_due
   NEXT=fix
+}
+
+# rh_ready_head <reviewed sha> — the READY gate's own head read, at decision time (#1294). 0 when the PR's live
+# head is <reviewed sha>: the caller may end READY. 1 otherwise, with NEXT set: an unreadable head ⇒ ESCALATED
+# pr_unreadable (never READY on a head it cannot see); a moved head ⇒ this round closes (bumped, so the move is
+# counted against --max-rounds) and the next round reviews the live head — at the bound that round's check ends
+# ESCALATED bound_hit, its detail naming the move. Only decide calls it: confirm keeps its own pushed-sha rule.
+rh_ready_head() {
+  local live
+  live="$(rh_gh pr view "$PR" --json headRefOid | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+  rh_sha_ok "$live" || { rh_escalate_to pr_unreadable other 0 "pr_unreadable — gh pr view could not read the PR head at the READY decision$(rh_read_why)"; return 1; }
+  [ "$live" = "$1" ] && return 0
+  st_set head_moved_at_ready "$1 → $live"
+  rh_err "the PR head moved after round $(rh_n round_number)'s review ($1 → $live); not READY for $1 — the next round reviews $live"
+  st_del head_moves
+  rh_close_round || { rh_escalate_to unreadable_round_ledger other 0 "unreadable_round_ledger — drain-rounds.sh bump failed"; return 1; }
+  NEXT=round
+  return 1
 }
 
 rh_fix() {
@@ -1450,9 +1479,20 @@ rh_confirm() {
       --rules-failed-seen "$seen" --checks-ever-fixed "$fixed" 2>/dev/null)"
   case "$out" in
     "READY sub_floor_converged sub_floor_fixed="*)
+      # READY names the live head (#1294): the wait settled on pushed_sha, but a push from outside the drain can
+      # land before this line. Re-read it — past pushed_sha ⇒ pushed_sha_superseded (the rule above, never
+      # re-bound); the round's pre-push head is a read lagging the push the wait already saw settle; unreadable ⇒ never READY
+      live="$(rh_gh pr view "$PR" --json headRefOid | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+      if ! rh_sha_ok "$live"; then
+        rh_escalate_to pr_unreadable other 0 "pr_unreadable — gh pr view could not read the PR head at the READY decision$(rh_read_why)"
+        return 0
+      elif [ "$live" != "$sha" ] && [ "$live" != "$(st head_sha)" ]; then
+        rh_escalate_to pushed_sha_superseded other "$(st last_fixable_count)" "pushed_sha_superseded — the PR head moved past the fix worker's pushed sha ($sha → $live) after the confirming pass settled; the live head was never reviewed"
+        return 0
+      fi
       rh_close_round || { rh_escalate_to unreadable_round_ledger other 0 "unreadable_round_ledger — drain-rounds.sh bump failed"; return 0; }
       st_setj sub_floor_fixed "${out#READY sub_floor_converged sub_floor_fixed=}"
-      st_set decision READY; st_set termination_reason sub_floor_converged; st_set remaining 0
+      st_set decision READY; st_set termination_reason sub_floor_converged; st_set remaining 0; st_set reviewed_sha "$sha"
       NEXT=notify ;;
     "ESCALATED repeat_check_failure="*)
       [ "${out#ESCALATED repeat_check_failure=}" = true ] && st_set repeat_check_failure true
@@ -1613,6 +1653,7 @@ rh_result() {
     (if (.checks_waited // []) | length > 0 then "  checks_waited: " + flist(.checks_waited) else empty end),
     (if (.checks_ignored // []) | length > 0 then "  checks_ignored: " + flist(.checks_ignored) else empty end),
     (if .termination_reason then "  termination_reason: " + .termination_reason else empty end),
+    (if .decision == "READY" and ((.reviewed_sha // "") != "") then "  reviewed_sha: " + .reviewed_sha else empty end),
     (if .claim then "  claim: " + .claim else empty end),
     "  severity_floor: " + .flag_severity_floor,
     (if .termination_reason == "sub_floor_converged" then "  sub_floor_fixed: " + (.sub_floor_fixed | tojson) else empty end),
