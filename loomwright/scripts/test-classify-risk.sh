@@ -84,7 +84,8 @@
 #      changelog "Authority" line reads false (Q2), AUTH_TOKEN on changelog.d/ and docs/evidence/ still matches
 #      (no path skips content, Q3), the path rule (Q4), project content[] (Q5) and the (b) words (Q6) keep their
 #      substring match; mutation controls QM1-QM17, one per ## Pin mutations row (QM17 serves both
-#      `grep -icwF` rows), each gated on the literal occurring once + non-empty + differs + `bash -n`
+#      `grep -icwF` rows), plus QM18/QM19 for the British `authoris*` / `unauthoris*` forms, each gated on
+#      the literal occurring once + non-empty + differs + `bash -n`
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -1355,7 +1356,9 @@ q-m-client-secret|const client_secret = 1;|*secret*
 q-m-payments|const payments = 1;|*payment*
 q-m-unauthorized|throw new UnauthorizedException();|*auth*
 q-m-unauthenticated|const unauthenticated = 1;|*auth*
-q-m-jwttoken|const JWTToken = 1;|*token*'
+q-m-jwttoken|const JWTToken = 1;|*token*
+q-m-authorisation|const authorisation = 1;|*auth*
+q-m-unauthorised|throw new UnauthorisedException();|*auth*'
 # MUST-NOT: <branch>|<changed line> — prose / identifiers that merely CONTAIN a pattern's letters.
 Q_MUSTNOT='q-n-authority|const label = "Authority";
 q-n-author|const author = 1;
@@ -1418,7 +1421,8 @@ q_exact "$S" main q-subworkflows '["content: 1 changed line(s) matched workflow"
 grep -q '`\*auth\*`: `auth`, `auths`, ' "$TMP/table" && grep -q '`\*migration\*`: `migration`, `migrations`; the slash entries' "$TMP/table" \
   && ok "Q7 --kind-table row (a) prints the forms from CONTENT_WORD_FORMS" || no "Q7 --kind-table row (a) lacks the forms"
 
-# QM — mutation controls, one per ## Pin mutations row of this brief, each applied to a COPY as a FIXED string and
+# QM — mutation controls, one per ## Pin mutations row of this brief (QM1-QM17) plus the British-spelling
+# forms (QM18 `authoris*`, QM19 `unauthoris*`), each applied to a COPY as a FIXED string and
 # gated on the literal occurring exactly once + non-empty + differs + bash -n.
 q_count() {  # q_count <literal> <file> — fixed-string occurrences
   QA="$1" awk 'BEGIN { a = ENVIRON["QA"] } { s = $0; while ((i = index(s, a)) > 0) { c++; s = substr(s, i + length(a)) } } END { print c + 0 }' "$2"
@@ -1490,6 +1494,8 @@ if q_mutant qm-wordgrep flip 'grep -icF -- "$1" "$tmp/lines"' 'grep -icwF -- "$1
   q_exact "$MS" main q-subworkflows '["content: 1 changed line(s) matched workflow"]' && no "QM17 (mutant) Q6 still green ($OUT)" \
     || ok "QM17 (mutant) a whole-word content_hits ⇒ Q6 ((b) 'subworkflows') goes red — live"
 else no "QM17 mutant not gated"; fi
+if q_mutant qm-authoris flip 'authoriz* authoris*' 'authoriz*'; then q_red_must QM18 q-m-authorisation; else no "QM18 mutant not gated"; fi
+if q_mutant qm-unauthoris flip 'unauthenticat* unauthoris*' 'unauthenticat*'; then q_red_must QM19 q-m-unauthorised; else no "QM19 mutant not gated"; fi
 }
 
 echo

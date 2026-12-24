@@ -187,7 +187,7 @@ GENERIC_GLOBS='*auth* *authz* *security* *crypto* *secret* *token* *payment* mig
 # for <pattern> only when one form is a whole identifier part (content_word_hits); a trailing `*` = any
 # lowercase letters follow. Forms are fixed lowercase [a-z*] data, never caller text, iterated under noglob.
 # A pattern with no line here (the slash entries, the GENERIC_WORDS) keeps the substring match.
-CONTENT_WORD_FORMS='*auth*=auth auths authn authz authenticat* authoriz* authoris* oauth unauthoriz* unauthenticat*
+CONTENT_WORD_FORMS='*auth*=auth auths authn authz authenticat* authoriz* authoris* oauth unauthoriz* unauthenticat* unauthoris*
 *authz*=authz
 *security*=security
 *crypto*=crypto*
