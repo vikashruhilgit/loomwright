@@ -139,20 +139,50 @@ drv "$DRIVER" --result "$(jq -cn --arg p "$CR_PF" '{pushed: false, push_failed: 
 # CRP — a refused push answered as command_refused (a guard-denied push of a committed fix) is still the push
 # failure: escalation_cause push_failed, which RECONCILE's push retry keys on, the command kept in the detail
 CRP_PF='command_refused: git push origin HEAD:feature/x — finalize_publish_guard: denied'
-crp_leg() {
+crp_leg() { # [<push_failed>] — default CRP_PF; CRP_BAD empty when it routed to push_failed with cause push
+  local p="${1:-$CRP_PF}"
   setup_case "$FIX/converged-ready"
   drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
-  drv "$DRIVER" --result "$(jq -cn --arg p "$CRP_PF" '{pushed: false, push_failed: $p}')"
+  drv "$DRIVER" --result "$(jq -cn --arg p "$p" '{pushed: false, push_failed: $p}')"
   CRP_BAD=""
   [ "$(k_field decision)" = ESCALATED ] || CRP_BAD="$CRP_BAD decision:$(k_field decision)"
   grep -qxF "  escalation_cause: push_failed" <<<"$(k_block)" || CRP_BAD="$CRP_BAD cause:$(k_block | grep '^  escalation_cause:')"
-  grep -qF "push_failed — $CRP_PF" "$C/comments.log" || CRP_BAD="$CRP_BAD comment-lacks-command"
+  grep -qF "push_failed — $p" "$C/comments.log" || CRP_BAD="$CRP_BAD comment-lacks-command"
   ! grep -q '^  summary:' <<<"$(k_block)" || CRP_BAD="$CRP_BAD summary-on-push-failure"
   return 0
 }
 crp_leg
 [ -z "$CRP_BAD" ] && ok "CRP: command_refused naming a refused push ⇒ ESCALATED, escalation_cause push_failed, the command in the comment" \
   || no "CRP: command_refused push ⇒$CRP_BAD"
+# CRPV — the push in a non-canonical spelling (a git global option, an env prefix, a tab or a double space, extra
+# leading whitespace) is still a refused push: the parse skips env assignments and git's global options and
+# matches `push` as a whole word. Each must route to push_failed, cause push, like the canonical form.
+CRPV_FORMS=('command_refused: git -C /work push origin HEAD:feature/x — denied'
+  'command_refused: GIT_TRACE=1 git push origin HEAD:feature/x — denied'
+  $'command_refused: git\tpush origin HEAD:feature/x — denied'
+  'command_refused:   git  -c core.askPass= --no-pager push origin HEAD:feature/x — denied')
+crpv_all() { # CRPV_BAD empty when every non-canonical form routed to push_failed
+  local f; CRPV_BAD=""
+  for f in "${CRPV_FORMS[@]}"; do crp_leg "$f"; [ -z "$CRP_BAD" ] || CRPV_BAD="$CRPV_BAD [${f%% — *}:$CRP_BAD]"; done
+  return 0
+}
+crpv_all
+[ -z "$CRPV_BAD" ] && ok "CRPV: a refused push as git -C <p> push / an env prefix / a tab / extra spaces and global options ⇒ escalation_cause push_failed" \
+  || no "CRPV: non-canonical refused push ⇒$CRPV_BAD"
+# CRPN — a refused git command that is NOT a push (global options skipped, the subcommand `log`) stays command_refused
+crpn_leg() {
+  setup_case "$FIX/converged-ready"
+  drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+  drv "$DRIVER" --result "$(jq -cn '{pushed: false, push_failed: "command_refused: git -C /work log --oneline -5 — needed the branch history"}')"
+  CRPN_BAD=""
+  [ "$(k_field decision)" = ESCALATED ] || CRPN_BAD="$CRPN_BAD decision:$(k_field decision)"
+  grep -qxF "  escalation_cause: other" <<<"$(k_block)" || CRPN_BAD="$CRPN_BAD cause:$(k_block | grep '^  escalation_cause:')"
+  grep -qF 'review-heal drain ESCALATED (command_refused)' "$C/comments.log" || CRPN_BAD="$CRPN_BAD not-command_refused"
+  return 0
+}
+crpn_leg
+[ -z "$CRPN_BAD" ] && ok "CRPN: a refused git -C /work log (not a push) ⇒ ESCALATED command_refused, escalation_cause other" \
+  || no "CRPN: refused non-push git command ⇒$CRPN_BAD"
 # CRN — the worker's why is free text: network words in it (`error connecting to api.github.com`) never make a
 # refused head read (HTTP 401) a `network` cause, which RECONCILE would re-drain on its own. pr_unreadable is a
 # network-capable reason, so its detail names the command and gh's error only; a readable head ends
@@ -212,10 +242,17 @@ if [ "${RH_SKIP_MUTANTS:-0}" != 1 ]; then
     DRIVER="$CR_M"; cr_leg 0; DRIVER="$CR_DRIVER"
     [ -n "$CR_BAD" ] && ok "CR MUTATION CONTROL: the block's command_refused summary line deleted ⇒ red ($CR_BAD)" || no "CR MUTATION CONTROL (summary): stayed green"
   else no "CR MUTATION CONTROL (summary): mutant not built"; fi
-  if CR_M="$(cr_mutant push '/\[ "\$\{cmd#git push\}" != "\$cmd" \]; then/ { sub(/\[ "\$\{cmd#git push\}" != "\$cmd" \]/, "false") } { print }')"; then
+  if CR_M="$(cr_mutant push '/rh_is_git_push "\$cmd"; then/ { sub(/rh_is_git_push "\$cmd"/, "false") } { print }')"; then
     DRIVER="$CR_M"; crp_leg; DRIVER="$CR_DRIVER"
     [ -n "$CRP_BAD" ] && ok "CRP MUTATION CONTROL: the refused-push routing disabled ⇒ red ($CRP_BAD)" || no "CRP MUTATION CONTROL: stayed green"
   else no "CRP MUTATION CONTROL: mutant not built"; fi
+  # the old literal-prefix parse (`git push` right after `command_refused: `) back in place of rh_is_git_push: the
+  # canonical leg stays green, so only the non-canonical legs prove the word-wise parse is load-bearing
+  if CR_M="$(cr_mutant pushparse '/rh_is_git_push "\$cmd"; then/ { sub(/rh_is_git_push "\$cmd"/, "[ \"${cmd# git push}\" != \"$cmd\" ]") } { print }')"; then
+    DRIVER="$CR_M"; crpv_all; crp_leg; DRIVER="$CR_DRIVER"
+    [ -n "$CRPV_BAD" ] && [ -z "$CRP_BAD" ] && ok "CRPV MUTATION CONTROL: the literal \`git push\` prefix parse restored ⇒ the non-canonical legs go red, the canonical leg stays green ($CRPV_BAD)" \
+      || no "CRPV MUTATION CONTROL: non-canonical legs '${CRPV_BAD:-green}', canonical leg '${CRP_BAD:-green}'"
+  else no "CRPV MUTATION CONTROL: mutant not built"; fi
 fi
 # F — a fix worker that STOPPED without pushing (run automate-2026-12-09-005520 L1, PR #1130: the worker left
 # its edit uncommitted and stopped; the lead then waited for its push with no bound). The report

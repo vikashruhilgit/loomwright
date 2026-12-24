@@ -16,3 +16,5 @@ every single-command form (a denial is retried once as one plain command) is now
 `escalation_cause: other`, after re-reading the PR head: the comment and the `done` message name the command, why,
 and the head it was seen on, and say so when the live head moved and was not judged. Evidence:
 `docs/evidence/review-loop-reads-ci.md`.
+A refused command that is a `git push` in any spelling (`git -C <path> push`, an env prefix such as
+`GIT_TRACE=1`, a tab or extra spaces) is still read as the push failure RECONCILE retries, never as `command_refused`.

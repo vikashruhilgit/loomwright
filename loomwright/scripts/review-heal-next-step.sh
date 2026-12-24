@@ -1441,6 +1441,32 @@ rh_ready_head() {
   return 1
 }
 
+# rh_is_git_push <command> — 0 when the command is a `git push` in any spelling: words split on spaces and tabs,
+# leading NAME=value env assignments skipped, `git` (or a path ending /git) the first word, git's global options
+# skipped (-C, -c and a bare --git-dir/--work-tree/--namespace take a separate value; any other -x or
+# --x[=v] is one word), then `push` as a whole word. A refused push in any of those forms is a push failure.
+rh_is_git_push() {
+  local w i=0 n
+  IFS=$' \t' read -r -a w <<<"$1" || true
+  n=${#w[@]}
+  while [ "$i" -lt "$n" ]; do
+    case "${w[$i]}" in
+      [A-Za-z_]*=*) case "${w[$i]%%=*}" in *[!A-Za-z0-9_]*) break ;; esac; i=$((i + 1)) ;;
+      *) break ;;
+    esac
+  done
+  [ "$i" -lt "$n" ] || return 1
+  case "${w[$i]}" in git|*/git) i=$((i + 1)) ;; *) return 1 ;; esac
+  while [ "$i" -lt "$n" ]; do
+    case "${w[$i]}" in
+      -C|-c|--git-dir|--work-tree|--namespace) i=$((i + 2)) ;;
+      -*) i=$((i + 1)) ;;
+      *) break ;;
+    esac
+  done
+  [ "$i" -lt "$n" ] && [ "${w[$i]}" = push ]
+}
+
 rh_fix() {
   local why af pf ws live cmd
   if [ "$(rj "$ANSWER" pushed)" != true ]; then
@@ -1472,10 +1498,11 @@ rh_fix() {
     elif [ "${pf#write_seat_}" != "$pf" ]; then
       # a write seat failed or was tampered with: no push was attempted — never a push to retry
       rh_escalate_to push_failed other "$(st last_fixable_count)" "push_failed — $pf"
-    elif [ "${pf#command_refused}" != "$pf" ] && cmd="${pf#command_refused}" && cmd="${cmd#:}" && cmd="${cmd# }" \
-         && [ "${cmd#git push}" != "$cmd" ]; then
-      # a refused `git push` reported as command_refused is still the push failure below (cause `push`, the
-      # command kept in the detail): its fix commit is on the checkout, and RECONCILE's push retry keys on it
+    elif [ "${pf#command_refused}" != "$pf" ] && cmd="${pf#command_refused}" && cmd="${cmd#:}" && cmd="${cmd%% — *}" \
+         && rh_is_git_push "$cmd"; then
+      # a refused `git push` reported as command_refused (in any form: `git -C <p> push`, an env prefix, extra
+      # whitespace) is still the push failure below (cause `push`, the command kept in the detail): its fix commit
+      # is on the checkout, and RECONCILE's push retry keys on it
       rh_escalate_to push_failed push "$(st last_fixable_count)" "push_failed — $pf"
     elif [ "${pf#command_refused}" != "$pf" ]; then
       # the allowlist refused a command the worker needed (#1113): nothing was committed for a push to retry, so
