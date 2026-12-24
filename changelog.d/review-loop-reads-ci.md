@@ -10,8 +10,9 @@ reads `Bash(gh run view:*)` and `Bash(gh pr checks:*)` (no other `gh run` subcom
 a normal same-repo drain also gets the default test entry points `bash scripts/ci-local.sh --affected` and
 `bash loomwright/scripts/test-<name>.sh`; a review-only drain (a fork PR, or a permissive regime) gets no test
 entry point. A live `--permission-mode dontAsk` probe on Claude Code 2.1.355 confirmed the shapes and the
-refusals (`drain-allowlist-probe.json` `default_ci_reads_and_tests`). A command the list still refuses is now
-answered `command_refused: <command> — <why>`, and the driver ends the drain `ESCALATED` `command_refused` with
+refusals (`drain-allowlist-probe.json` `default_ci_reads_and_tests`). A needed command the list refuses in
+every single-command form (a denial is retried once as one plain command) is now answered
+`command_refused: <command> — <why>`, and the driver ends the drain `ESCALATED` `command_refused` with
 `escalation_cause: other`, after re-reading the PR head: the comment and the `done` message name the command, why,
 and the head it was seen on, and say so when the live head moved and was not judged. Evidence:
 `docs/evidence/review-loop-reads-ci.md`.

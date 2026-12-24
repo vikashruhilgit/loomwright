@@ -74,7 +74,8 @@ default entry point either; it can still be opted in through the double declarat
   `gh run` subcommand.
 - `DRAIN_TEST_COMMANDS` = `Bash(bash scripts/ci-local.sh --affected:*),Bash(bash loomwright/scripts/test-*.sh),Bash(bash loomwright/scripts/test-*.sh *)`,
   normal drains only. A review-only drain (a fork PR, or `regime=permissive_refused`) gets none of them.
-- The fix worker answers a refused command with `{"pushed": false, "push_failed": "command_refused: <exact command> — <why>"}`
+- The fix worker retries a denied command once as one plain command, then answers one no allowlisted command can
+  replace with `{"pushed": false, "push_failed": "command_refused: <exact command> — <why>"}`
   (both fix-worker prompts in `loomwright/skills/review-heal/SKILL.md`). `review-heal-next-step.sh` re-reads the PR head
   and ends the drain `ESCALATED` `command_refused`, `escalation_cause: other`. The comment and the `done` message carry
   `command_refused: <command> — <why> (seen on head <sha>, still the PR head)`, or `(seen on head <sha>; the PR head has
