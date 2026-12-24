@@ -1,0 +1,495 @@
+#!/usr/bin/env bash
+# config-integrity.sh — THE run-start config check (part 08a: the `cli` and `hooks_loaded` legs) and
+# the owner-terminal `approve` of the one user-scope approved-state file. This header is the single
+# authority for the surface table, the item kinds, the statuses and the park reasons below; docs and
+# the two drivers point here and never restate them. Schema contract:
+# docs/result-schemas/config-integrity.md (CONFIG_INTEGRITY_CHECK v1, the approved file, the
+# `config_integrity_check` session-log event).
+#
+# WHY: an unattended run on a Claude Code too old to honour `onFailure: "block"` (a crashed fail-CLOSED
+# guard then fails open), or in a `--bare` / plugin-less session (no guard hook loads at all), runs for
+# hours with every fail-closed guard silently missing. This check refuses to start such a run.
+#
+# usage:
+#   config-integrity.sh check   [--project <root>] [--session-id <id>] [--json] [--report]
+#   config-integrity.sh approve [--project <root>] [--confirm]
+#
+# check — prints ONE CONFIG_INTEGRITY_CHECK v1 result (one compact JSON object with --json, else text
+#   lines). Exit 0 = `match` | `absent`; exit 1 = a refusing status; exit 2 = a usage error (unknown
+#   subcommand or flag; one stderr line). A missing or malformed --session-id is NOT a usage error: it
+#   is `unreadable`, exit 1. It runs `claude --version` ONCE (5 s deadline: background + `kill -0` poll
+#   + kill — macOS has no `timeout`) and nothing else of the CLI, and never runs a hook it judges.
+#   --project <root>  the repo root to judge (default: the cwd's run root, run-root.sh `lw_run_root`)
+#   --report          the SessionStart advisory form: appends NOTHING and writes nothing anywhere (its
+#                     only file is its own temp file under TMPDIR, removed before it exits), so it can
+#                     never create `.supervisor/`. Without --json it prints exactly one line on a
+#                     refusing status (the `message`) and nothing on `match` / `absent`.
+#   Every other call (a gate call) appends one `config_integrity_check` line to
+#   `<root>/.supervisor/logs/<session_id>.jsonl` ONLY when `<root>/.supervisor/logs/` already exists —
+#   fail-SAFE and separate from the fail-CLOSED decision; it never creates `.supervisor/`.
+#   jq missing ⇒ `unreadable`, printed without jq, exit 1.
+#
+# approve — prints what would be approved (`new` / `changed` / `unchanged` / `removed` items) and
+#   writes nothing. With --confirm it writes the approved file — ONLY from the owner's own terminal:
+#   `config_write_needs_owner_terminal` (one stderr line, exit 1, the file byte-unchanged) when
+#   the host's session variable is set (CI_SESSION_ENV below — every Claude Code tool env carries it)
+#   or stdin is not a TTY, so a run can never approve
+#   itself. Refuses (exit 1, nothing written) when the CLI version is unreadable or the approved file
+#   is malformed (move it aside first). TTY seam for self-tests only: CONFIG_INTEGRITY_TTY_SEAM=tty|notty,
+#   honoured ONLY when HERMETIC_TEST_ENV=1 (hermetic-test-env.sh); it never bypasses the session-variable test.
+#   Honest limit: a process that unsets that variable and allocates a pty can pass this check; it is a
+#   guard against a run approving itself by accident or by a plain command, not against a hostile host.
+#
+# THE APPROVED FILE — `~/.claude/loomwright/approved-config.json`, mode 0600 (`umask 077` + temp +
+#   rename), `schema_version: 1`. Global sections (part 08a: `cli`) plus `repos.<repo-key>` sections for
+#   project-scoped items (none in 08a; kept verbatim). The repo key is resolve-egress-config.sh's
+#   REPO_SLUG, so a lane clone (origin = the primary's URL) shares its primary's key. Keys this part
+#   does not know are kept verbatim by `approve`. A repo-relative file can only REQUEST, never grant:
+#   any `*.json` at depth <= 2 under `<root>/.supervisor/` or `<root>/.agent/` with a key path naming an
+#   approval (a key containing `approv`, any case), and any file named `approved-config.json` under
+#   them (depth <= 4), prints a `REPO_REQUESTED_APPROVAL=<relpath>[#<keypath>]` line (names only, never
+#   a value) and never changes a status — the egress.json rule.
+#
+# SURFACE TABLE (host × kind × source × key; the Claude Code doc each row rests on, and its read date):
+#   | host        | kind         | source                                   | key                         | doc (read)                                              |
+#   |-------------|--------------|------------------------------------------|-----------------------------|---------------------------------------------------------|
+#   | claude-code | cli          | `claude --version` stdout, first line    | first `N.N.N` token         | `claude --help` / `claude --version` (2026-12-24)       |
+#   | claude-code | cli          | docs/cli-floor.json                      | `.min_cli` (the floor)      | https://code.claude.com/docs/en/hooks §onFailure + scripts/fixtures/onfailure-block-probe.json (2026-10-12) |
+#   | claude-code | cli          | the approved file (above)                | `.cli.version` (opt-in pin) | — (Loomwright's own file)                               |
+#   | claude-code | hooks_loaded | env of the checking process              | CI_BARE_ENV (below)         | `claude --help`, `--bare`: sets that variable to 1 and skips plugin hooks (2026-12-24) |
+#   | claude-code | hooks_loaded | `<git common dir>/loomwright/hooks-live/` | `<session_id>` marker file  | https://code.claude.com/docs/en/hooks §SessionStart (2026-12-24); written by session-resume.sh |
+#
+# ITEM KINDS (`items[]` = `{kind, name, why}` — names and reason tokens only, never content):
+#   cli           name `version` (why `below_min` | `changed` | `not_found` | `timeout` | `exit_nonzero`
+#                 | `no_version`) or `floor` (why `floor_unreadable`)
+#   hooks_loaded  name <the bare-mode variable, CI_BARE_ENV> (why `bare_session`) | `marker` (why `missing`) |
+#                 `session_id` (why `missing` | `malformed`) | `git_common_dir` (why `unresolvable`)
+#   approved_file name `approved-config.json` (why `malformed` | `unreadable`) | `HOME` (why `unset`)
+#   project       name `root` (why `missing`)
+#   tool          name `jq` (why `missing` | `failed` — present but could not build the result)
+#   Items are listed worst status first, so `items[0]` names the cause of `status`.
+#
+# STATUSES (precedence, the worst wins): unreadable > cli_below_min > hooks_not_loaded > drift > absent > match
+#   unreadable        something the decision needs could not be read (a CLI hang past 5 s, a non-zero
+#                     exit, no `N.N.N`, a malformed approved or floor file, a missing/malformed session
+#                     id, no git common dir for the root, jq missing) — never `match` or `absent`
+#   cli_below_min     the CLI is older than `min_cli` (inclusive compare). NOT opt-in: runs with no
+#                     approved file too; the only way past it is updating Claude Code
+#   hooks_not_loaded  the bare-mode variable is set (a `--bare` session), or no hooks-live marker for the
+#                     session after one 1 s re-read. NOT opt-in
+#   drift             the approved file pins a `cli.version` that differs from the running one (opt-in:
+#                     only when the approved file holds a `cli` item); the only way past it is `approve`
+#   absent            no approved file: proceeds with one advisory line naming `config-integrity.sh approve`
+#   match             everything read and matched
+#   Leg statuses: `legs.cli.status` ok | below_min | drift | unreadable | not_checked;
+#                 `legs.hooks_loaded.status` ok | not_loaded | unreadable | not_checked.
+#
+# PARK REASONS (the call sites; no override flag, config key or env var skips the check in v1):
+#   Supervisor INIT (supervisor-next-step.sh `sn_init`, after the .supervisor/ bootstrap, before the
+#     brief leaves pending/): unattended + exit 1 ⇒ park, error `config_integrity_<status>`
+#     (config_integrity_unreadable | config_integrity_cli_below_min | config_integrity_hooks_not_loaded
+#     | config_integrity_drift). Interactive: unreadable / cli_below_min park; hooks_not_loaded / drift
+#     warn once, record a Decisions Log entry and proceed.
+#   /automate PICK (automate-next-step.sh step `config-integrity`, between `ceiling` and `meta-push`):
+#     exit 1, or an empty / unrecognised answer (read as `unreadable`) ⇒ RUN-level park
+#     `pause_reason: config_integrity_refused`, `## Current` `- config_integrity: <status>`, run lock
+#     released; `--resume` re-runs the check.
+#   SessionStart (session-resume.sh): `check --report`, advisory only, never refuses.
+#
+# Bash 3.2 / BSD-safe: no namerefs, mapfile, associative arrays or GNU-only flags.
+set -u
+
+CI_HERE="${BASH_SOURCE[0]%/*}"
+[ "$CI_HERE" = "${BASH_SOURCE[0]}" ] && CI_HERE="."
+CI_HERE="$(cd "$CI_HERE" 2>/dev/null && pwd)" || CI_HERE="."
+CI_SELF="$CI_HERE/config-integrity.sh"
+CI_FLOOR_FILE="$CI_HERE/../docs/cli-floor.json"
+CI_TAB="$(printf '\t')"
+CI_CLI_DEADLINE_TICKS=50   # 5 s in 0.1 s ticks
+# The host's names, each written ONCE here (every other use goes through these):
+CI_SESSION_ENV=CLAUDECODE          # set in every Claude Code session's tool environment
+CI_BARE_ENV=CLAUDE_CODE_SIMPLE     # set by `claude --bare` (no plugin hooks load)
+CI_USER_REL=.claude/loomwright     # the user-scope Loomwright dir under HOME
+
+# shellcheck source=run-root.sh
+. "$CI_HERE/run-root.sh" 2>/dev/null || true
+# shellcheck source=guard-backstop.sh
+. "$CI_HERE/guard-backstop.sh" 2>/dev/null || true
+
+ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm]\n' >&2; return 2; }
+
+# ci_sid_ok <id> — guard-backstop.sh's bs_valid_sid (the shape guard-arm.sh applies before an id is
+# used in a path) plus the `[A-Za-z0-9._:-]{1,128}` shape the /automate driver uses. A library that
+# failed to load accepts no id.
+ci_sid_ok() {
+  declare -F bs_valid_sid >/dev/null 2>&1 && bs_valid_sid "$1" && [[ "$1" =~ ^[A-Za-z0-9._:-]{1,128}$ ]]
+}
+
+ci_semver_ok() { [[ "$1" =~ ^[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}$ ]]; }
+
+# ci_ver_ge <a> <b> — 0 when a >= b (numeric per component; both already pass ci_semver_ok).
+ci_ver_ge() {
+  local a1 a2 a3 b1 b2 b3
+  IFS=. read -r a1 a2 a3 <<CI_EOF
+$1
+CI_EOF
+  IFS=. read -r b1 b2 b3 <<CI_EOF
+$2
+CI_EOF
+  [ $((10#$a1)) -ne $((10#$b1)) ] && { [ $((10#$a1)) -gt $((10#$b1)) ]; return; }
+  [ $((10#$a2)) -ne $((10#$b2)) ] && { [ $((10#$a2)) -gt $((10#$b2)) ]; return; }
+  [ $((10#$a3)) -ge $((10#$b3)) ]
+}
+
+ci_sev() {
+  case "$1" in
+    unreadable) echo 5 ;; cli_below_min) echo 4 ;; hooks_not_loaded) echo 3 ;; drift) echo 2 ;; *) echo 0 ;;
+  esac
+}
+
+# Items: one `<sev>\t<status>\t<kind>\t<name>\t<why>` line each (tokens only — never content).
+CI_ITEMS=""
+ci_item() { CI_ITEMS="${CI_ITEMS}$(ci_sev "$1")${CI_TAB}$1${CI_TAB}$2${CI_TAB}$3${CI_TAB}$4
+"; }
+
+# ci_read_cli — sets CI_CLI_ACTUAL (N.N.N) and returns 0, or sets CI_CLI_WHY and returns 1. One
+# `claude --version`, stdin from /dev/null, stdout to a temp file, 5 s deadline then kill. Only the
+# parsed version token is kept; the raw line never leaves this function.
+CI_CLI_ACTUAL=""; CI_CLI_WHY=""
+ci_read_cli() {
+  local bin tmp pid i=0 rc line=""
+  bin="$(command -v claude 2>/dev/null)" || bin=""
+  [ -n "$bin" ] || { CI_CLI_WHY=not_found; return 1; }
+  tmp="$(mktemp "${TMPDIR:-/tmp}/ci-cli.XXXXXX" 2>/dev/null)" || { CI_CLI_WHY=not_found; return 1; }
+  "$bin" --version > "$tmp" 2>/dev/null < /dev/null &
+  pid=$!
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$i" -ge "$CI_CLI_DEADLINE_TICKS" ]; then
+      kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$tmp"; CI_CLI_WHY=timeout; return 1
+    fi
+    sleep 0.1; i=$((i + 1))
+  done
+  wait "$pid"; rc=$?
+  IFS= read -r line < "$tmp" 2>/dev/null || [ -n "$line" ] || line=""
+  rm -f "$tmp"
+  [ "$rc" -eq 0 ] || { CI_CLI_WHY=exit_nonzero; return 1; }
+  if [[ "$line" =~ (^|[^0-9.])([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})([^0-9]|$) ]]; then
+    CI_CLI_ACTUAL="${BASH_REMATCH[2]}.${BASH_REMATCH[3]}.${BASH_REMATCH[4]}"
+    return 0
+  fi
+  CI_CLI_WHY=no_version
+  return 1
+}
+
+# ci_read_floor — prints `.min_cli` of docs/cli-floor.json (schema_version 1, N.N.N), else nothing + 1.
+ci_read_floor() {
+  local f
+  f="$(jq -r 'if type == "object" and .schema_version == 1 and ((.min_cli | type) == "string") then .min_cli else empty end' "$CI_FLOOR_FILE" 2>/dev/null)" || f=""
+  ci_semver_ok "$f" || return 1
+  printf '%s' "$f"
+}
+
+# ci_read_approved — sets CI_APPROVED (absent | present | malformed | unreadable | unset) and
+# CI_APPROVED_CLI (the pinned version, empty when the file holds no `cli` item).
+CI_APPROVED=""; CI_APPROVED_CLI=""; CI_APPROVED_FILE=""
+ci_read_approved() {
+  local v
+  [ -n "${HOME:-}" ] || { CI_APPROVED=unset; return 0; }
+  CI_APPROVED_FILE="$HOME/$CI_USER_REL/approved-config.json"
+  if [ ! -e "$CI_APPROVED_FILE" ] && [ ! -L "$CI_APPROVED_FILE" ]; then CI_APPROVED=absent; return 0; fi
+  [ -f "$CI_APPROVED_FILE" ] && [ -r "$CI_APPROVED_FILE" ] || { CI_APPROVED=unreadable; return 0; }
+  v="$(jq -r 'if type == "object" and .schema_version == 1
+      and ((has("cli") | not) or ((.cli | type) == "object" and ((.cli.version | type) == "string")))
+      and ((has("repos") | not) or ((.repos | type) == "object"))
+    then "ok\t" + (.cli.version // "") else empty end' "$CI_APPROVED_FILE" 2>/dev/null)" || v=""
+  case "$v" in
+    "ok$CI_TAB"*) CI_APPROVED_CLI="${v#ok$CI_TAB}" ;;
+    *) CI_APPROVED=malformed; return 0 ;;
+  esac
+  if [ -n "$CI_APPROVED_CLI" ] && ! ci_semver_ok "$CI_APPROVED_CLI"; then CI_APPROVED=malformed; CI_APPROVED_CLI=""; return 0; fi
+  CI_APPROVED=present
+}
+
+# ci_repo_requested <root> — the REPO_REQUESTED_APPROVAL lines (names only; an unprintable path or key
+# prints a placeholder, so no repo-controlled text reaches the output).
+ci_repo_requested() {
+  local root="$1" base f rel k depth
+  for base in .supervisor .agent; do
+    [ -d "$root/$base" ] || continue
+    find "$root/$base" -maxdepth 4 -type f \( -name '*.json' -o -name approved-config.json \) 2>/dev/null \
+      | env LC_ALL=C sort | while IFS= read -r f; do
+        rel="${f#"$root"/}"
+        depth="${rel//[!\/]/}"
+        [[ "$rel" =~ ^[A-Za-z0-9._/-]{1,200}$ ]] || rel="<unprintable-path>"
+        if [ "${f##*/}" = approved-config.json ]; then
+          printf 'REPO_REQUESTED_APPROVAL=%s\n' "$rel"; continue
+        fi
+        [ "${#depth}" -le 2 ] || continue
+        jq -r '[paths | map(tostring) | join(".")] | map(select(test("approv"; "i"))) | .[0:5][]' "$f" 2>/dev/null \
+          | while IFS= read -r k; do
+            [[ "$k" =~ ^[A-Za-z0-9._-]{1,80}$ ]] || k="<unprintable-key>"
+            printf 'REPO_REQUESTED_APPROVAL=%s#%s\n' "$rel" "$k"
+          done
+      done
+  done
+}
+
+ci_project_root() { # <given or empty> — prints the root to judge, or nothing + 1
+  local p="$1" r=""
+  if [ -n "$p" ]; then
+    [ -d "$p" ] || return 1
+    (cd "$p" 2>/dev/null && pwd)
+    return
+  fi
+  if declare -F lw_run_root >/dev/null 2>&1 && r="$(lw_run_root "$PWD" 2>/dev/null)" && [ -n "$r" ]; then
+    printf '%s' "$r"
+  else
+    printf '%s' "$PWD"
+  fi
+}
+
+ci_plural() { [ "$1" = 1 ] && printf '1 item' || printf '%s items' "$1"; }
+
+# --------------------------------------------------------------------------------------------- check
+ci_check() {
+  local project="" sid="" sid_given=0 json=0 report=0 root="" floor="" cli_status=ok hooks_status=ok
+  local d="" status="" sorted="" advisory="" message="" first_kind="" first_name="" first_why="" n_drift=0
+  local rr="" out="" bare=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --project) [ $# -ge 2 ] || { ci_usage; return 2; }; project="$2"; shift 2 ;;
+      --session-id) sid_given=1; if [ $# -ge 2 ]; then sid="$2"; shift 2; else sid=""; shift; fi ;;
+      --json) json=1; shift ;;
+      --report) report=1; shift ;;
+      *) ci_usage; return 2 ;;
+    esac
+  done
+  root="$(ci_project_root "$project")" || root=""
+
+  if ! command -v jq >/dev/null 2>&1; then
+    ci_check_no_jq "$root" "$sid" "$json" "$report"
+    return 1
+  fi
+
+  # ---- cli leg (not opt-in) ----
+  ci_read_approved
+  case "$CI_APPROVED" in
+    malformed|unreadable) ci_item unreadable approved_file approved-config.json "$CI_APPROVED" ;;
+    unset) ci_item unreadable approved_file HOME unset ;;
+  esac
+  if ! floor="$(ci_read_floor)"; then floor=""; ci_item unreadable cli floor floor_unreadable; cli_status=unreadable; fi
+  if ci_read_cli; then
+    if [ -n "$floor" ] && ! ci_ver_ge "$CI_CLI_ACTUAL" "$floor"; then
+      ci_item cli_below_min cli version below_min; cli_status=below_min
+    fi
+    if [ "$CI_APPROVED" = present ] && [ -n "$CI_APPROVED_CLI" ] && [ "$CI_APPROVED_CLI" != "$CI_CLI_ACTUAL" ]; then
+      ci_item drift cli version changed; n_drift=$((n_drift + 1))
+      [ "$cli_status" = ok ] && cli_status=drift
+    fi
+  else
+    ci_item unreadable cli version "$CI_CLI_WHY"; cli_status=unreadable
+  fi
+
+  # ---- hooks_loaded leg (not opt-in) ----
+  case "${!CI_BARE_ENV:-}" in ''|0|false) bare="" ;; *) bare=1 ;; esac
+  if [ -z "$root" ]; then
+    ci_item unreadable project root missing; hooks_status=unreadable
+  fi
+  if [ "$sid_given" = 0 ] || [ -z "$sid" ]; then
+    ci_item unreadable hooks_loaded session_id missing; hooks_status=unreadable
+  elif ! ci_sid_ok "$sid"; then
+    ci_item unreadable hooks_loaded session_id malformed; hooks_status=unreadable
+  fi
+  if [ -n "$root" ]; then
+    if ! declare -F lw_hooks_live_dir >/dev/null 2>&1 || ! d="$(lw_hooks_live_dir "$root")" || [ -z "$d" ]; then
+      d=""; ci_item unreadable hooks_loaded git_common_dir unresolvable; hooks_status=unreadable
+    fi
+  fi
+  if [ -n "$bare" ]; then
+    ci_item hooks_not_loaded hooks_loaded "$CI_BARE_ENV" bare_session
+    [ "$hooks_status" = ok ] && hooks_status=not_loaded
+  elif [ "$hooks_status" = ok ]; then
+    if [ ! -f "$d/$sid" ]; then
+      sleep 1
+      if [ ! -f "$d/$sid" ]; then ci_item hooks_not_loaded hooks_loaded marker missing; hooks_status=not_loaded; fi
+    fi
+  fi
+
+  # ---- decision ----
+  sorted="$(printf '%s' "$CI_ITEMS" | env LC_ALL=C sort -s -t "$CI_TAB" -k1,1nr)"
+  status="$(printf '%s\n' "$sorted" | sed -n '1p' | cut -f2)"
+  if [ -z "$status" ]; then
+    if [ "$CI_APPROVED" = absent ]; then status=absent; else status=match; fi
+  fi
+  first_kind="$(printf '%s\n' "$sorted" | sed -n '1p' | cut -f3)"
+  first_name="$(printf '%s\n' "$sorted" | sed -n '1p' | cut -f4)"
+  first_why="$(printf '%s\n' "$sorted" | sed -n '1p' | cut -f5)"
+  case "$status" in
+    unreadable) message="the run-start config check could not read $first_kind:$first_name ($first_why): unattended runs will refuse to start until it reads" ;;
+    cli_below_min) message="Claude Code $CI_CLI_ACTUAL is older than the floor $floor: unattended runs will refuse to start — update Claude Code" ;;
+    hooks_not_loaded) message="Loomwright's hooks are not loaded in this session ($first_name: $first_why): unattended runs will refuse to start — start Claude Code with the Loomwright plugin and without --bare" ;;
+    drift) message="config changed since you approved it: $(ci_plural "$n_drift") ($first_kind:$first_name $first_why) — run \`bash $CI_SELF approve\` in your terminal" ;;
+  esac
+  [ -n "$message" ] && advisory="$message
+"
+  [ "$CI_APPROVED" = absent ] && advisory="${advisory}no approved config yet: run \`bash $CI_SELF approve\` in your own terminal to pin this setup (the CLI floor and the hooks check apply either way)
+"
+  [ -n "$root" ] && rr="$(ci_repo_requested "$root")"
+
+  out="$(jq -n -c --arg status "$status" --arg floor "$floor" --arg actual "$CI_CLI_ACTUAL" \
+    --arg cli_status "$cli_status" --arg hooks_status "$hooks_status" --arg items "$sorted" \
+    --arg advisory "$advisory" --arg rr "$rr" --arg approved "$CI_APPROVED" --arg message "$message" '
+    def lines($s): $s | split("\n") | map(select(length > 0));
+    {schema_version: 1, status: $status,
+     legs: {cli: {floor: (if $floor == "" then null else $floor end),
+                  actual: (if $actual == "" then null else $actual end),
+                  status: $cli_status},
+            hooks_loaded: {status: $hooks_status}},
+     items: (lines($items) | map(split("\t") | {kind: .[2], name: .[3], why: .[4]})),
+     advisory: lines($advisory),
+     repo_requested: lines($rr),
+     approved_file: $approved,
+     message: (if $message == "" then null else $message end)}')" || out=""
+  if [ -z "$out" ]; then
+    # jq failed to build the object: fail CLOSED with the jq-less form.
+    ci_check_no_jq "$root" "$sid" "$json" "$report" failed
+    return 1
+  fi
+
+  [ "$report" = 0 ] && ci_log_append "$root" "$sid" "$out"
+  if [ "$json" = 1 ]; then
+    printf '%s\n' "$out"
+  elif [ "$report" = 1 ]; then
+    [ -n "$message" ] && printf '%s\n' "$message"
+  else
+    printf 'CONFIG_INTEGRITY_CHECK v1 status=%s\n' "$status"
+    printf 'cli: floor=%s actual=%s status=%s\n' "${floor:--}" "${CI_CLI_ACTUAL:--}" "$cli_status"
+    printf 'hooks_loaded: status=%s\n' "$hooks_status"
+    printf '%s\n' "$sorted" | while IFS="$CI_TAB" read -r _s _st k n w; do
+      [ -n "$k" ] && printf 'item: %s:%s %s\n' "$k" "$n" "$w"
+    done
+    printf '%s' "$advisory" | while IFS= read -r a; do printf 'advisory: %s\n' "$a"; done
+    [ -n "$rr" ] && printf '%s\n' "$rr"
+  fi
+  case "$status" in match|absent) return 0 ;; *) return 1 ;; esac
+}
+
+# ci_log_append <root> <sid> <result json> — one `config_integrity_check` line, ONLY into an existing
+# `<root>/.supervisor/logs/`; kinds, names, versions and counts only. Fail-SAFE: every failure is
+# silent and never changes the decision.
+ci_log_append() {
+  local root="$1" sid="$2" line
+  [ -n "$root" ] && [ -d "$root/.supervisor/logs" ] && ci_sid_ok "$sid" || return 0
+  line="$(printf '%s' "$3" | jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" '
+    {event: "config_integrity_check", ts: $ts, schema_version, status, legs, items,
+     approved_file, counts: {items: (.items | length), repo_requested: (.repo_requested | length)}}' 2>/dev/null)" || return 0
+  [ -n "$line" ] && printf '%s\n' "$line" >> "$root/.supervisor/logs/$sid.jsonl" 2>/dev/null
+  return 0
+}
+
+# ci_check_no_jq <root> <sid> <json> <report> [why] — the fail-CLOSED form when jq is missing (why
+# `missing`, the default) or failed to build the result (why `failed`): `unreadable`, printf only.
+ci_check_no_jq() {
+  local root="$1" sid="$2" why="${5:-missing}" msg
+  msg="the run-start config check could not read tool:jq ($why): unattended runs will refuse to start until it reads"
+  if [ "$3" = 1 ]; then
+    printf '{"schema_version":1,"status":"unreadable","legs":{"cli":{"floor":null,"actual":null,"status":"not_checked"},"hooks_loaded":{"status":"not_checked"}},"items":[{"kind":"tool","name":"jq","why":"%s"}],"advisory":["%s"],"repo_requested":[],"approved_file":"not_checked","message":"%s"}\n' "$why" "$msg" "$msg"
+  elif [ "$4" = 1 ]; then
+    printf '%s\n' "$msg"
+  else
+    printf 'CONFIG_INTEGRITY_CHECK v1 status=unreadable\nitem: tool:jq %s\nadvisory: %s\n' "$why" "$msg"
+  fi
+  if [ "$4" = 0 ] && [ -n "$root" ] && [ -d "$root/.supervisor/logs" ] && ci_sid_ok "$sid"; then
+    printf '{"event":"config_integrity_check","schema_version":1,"status":"unreadable","items":[{"kind":"tool","name":"jq","why":"%s"}],"counts":{"items":1,"repo_requested":0}}\n' "$why" \
+      >> "$root/.supervisor/logs/$sid.jsonl" 2>/dev/null
+  fi
+  return 0
+}
+
+# ------------------------------------------------------------------------------------------- approve
+# ci_owner_terminal — 0 only in the owner's own terminal: the session variable unset AND stdin a TTY (the TTY
+# seam replaces only the `-t 0` test, and only under HERMETIC_TEST_ENV=1). Sets CI_OT_WHY on refusal.
+CI_OT_WHY=""
+ci_owner_terminal() {
+  if [ -n "${!CI_SESSION_ENV:-}" ]; then CI_OT_WHY="$CI_SESSION_ENV is set (a Claude Code session)"; return 1; fi
+  if [ "${HERMETIC_TEST_ENV:-}" = 1 ] && [ -n "${CONFIG_INTEGRITY_TTY_SEAM:-}" ]; then
+    [ "$CONFIG_INTEGRITY_TTY_SEAM" = tty ] && return 0
+    CI_OT_WHY="stdin is not a terminal"; return 1
+  fi
+  [ -t 0 ] && return 0
+  CI_OT_WHY="stdin is not a terminal"; return 1
+}
+
+ci_repo_key() { # <root> — resolve-egress-config.sh's REPO_SLUG (only that key is read)
+  [ -n "$1" ] || return 0
+  (cd "$1" 2>/dev/null && bash "$CI_HERE/resolve-egress-config.sh" 2>/dev/null) | sed -n 's/^REPO_SLUG=//p' | head -n1
+}
+
+ci_approve() {
+  local project="" confirm=0 root="" key="" rr="" plan="" json="" dir="" tmp="" ts=""
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --project) [ $# -ge 2 ] || { ci_usage; return 2; }; project="$2"; shift 2 ;;
+      --confirm) confirm=1; shift ;;
+      *) ci_usage; return 2 ;;
+    esac
+  done
+  if [ "$confirm" = 1 ] && ! ci_owner_terminal; then
+    printf 'config-integrity: config_write_needs_owner_terminal: %s — run `bash %s approve --confirm` in your own terminal; nothing written\n' "$CI_OT_WHY" "$CI_SELF" >&2
+    return 1
+  fi
+  command -v jq >/dev/null 2>&1 || { printf 'config-integrity: approve: jq is required; nothing written\n' >&2; return 1; }
+  root="$(ci_project_root "$project")" || root=""
+  ci_read_approved
+  case "$CI_APPROVED" in
+    unset) printf 'config-integrity: approve: HOME is unset; nothing written\n' >&2; return 1 ;;
+    malformed|unreadable) printf 'config-integrity: approve: %s is %s — move it aside and re-run; nothing written\n' "$CI_APPROVED_FILE" "$CI_APPROVED" >&2; return 1 ;;
+  esac
+  if ! ci_read_cli; then
+    printf 'config-integrity: approve: the Claude Code version is unreadable (%s); nothing to approve, nothing written\n' "$CI_CLI_WHY" >&2
+    return 1
+  fi
+  if [ -z "$CI_APPROVED_CLI" ]; then plan="new cli:version $CI_CLI_ACTUAL"
+  elif [ "$CI_APPROVED_CLI" != "$CI_CLI_ACTUAL" ]; then plan="changed cli:version $CI_APPROVED_CLI -> $CI_CLI_ACTUAL"
+  else plan="unchanged cli:version $CI_CLI_ACTUAL"; fi
+  key="$(ci_repo_key "$root")"
+  printf 'approve: file %s\n' "$CI_APPROVED_FILE"
+  printf 'approve: repo key %s (no project-scoped items in this part)\n' "${key:-none}"
+  printf 'approve: %s\n' "$plan"
+  [ -n "$root" ] && rr="$(ci_repo_requested "$root")"
+  [ -n "$rr" ] && printf '%s\n' "$rr"
+  if [ "$confirm" = 0 ]; then
+    printf 'approve: dry run — nothing written; re-run `bash %s approve --confirm` in your own terminal to write it\n' "$CI_SELF"
+    return 0
+  fi
+  case "$plan" in unchanged*) printf 'approve: nothing changed; nothing written\n'; return 0 ;; esac
+  ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
+  if [ "$CI_APPROVED" = present ]; then
+    json="$(jq --arg v "$CI_CLI_ACTUAL" --arg ts "$ts" '.schema_version = 1 | .cli = {version: $v} | .approved_at = $ts | .repos = (.repos // {})' "$CI_APPROVED_FILE" 2>/dev/null)" || json=""
+  else
+    json="$(jq -n --arg v "$CI_CLI_ACTUAL" --arg ts "$ts" '{schema_version: 1, approved_at: $ts, cli: {version: $v}, repos: {}}' 2>/dev/null)" || json=""
+  fi
+  [ -n "$json" ] || { printf 'config-integrity: approve: could not build the approved file; nothing written\n' >&2; return 1; }
+  dir="${CI_APPROVED_FILE%/*}"
+  tmp="$dir/.approved-config.json.tmp.$$"
+  if ( umask 077; mkdir -p "$dir" && set -C && printf '%s\n' "$json" > "$tmp" ) 2>/dev/null && mv -f "$tmp" "$CI_APPROVED_FILE" 2>/dev/null; then
+    printf 'approve: wrote %s\n' "$CI_APPROVED_FILE"
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null
+  printf 'config-integrity: approve: could not write %s; nothing written\n' "$CI_APPROVED_FILE" >&2
+  return 1
+}
+
+ci_main() {
+  local cmd="${1:-}"
+  [ $# -gt 0 ] && shift
+  case "$cmd" in
+    check) ci_check "$@" ;;
+    approve) ci_approve "$@" ;;
+    -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$CI_SELF"; return 0 ;;
+    *) ci_usage ;;
+  esac
+}
+
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then ci_main "$@"; exit $?; fi

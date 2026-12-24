@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "min_cli": "2.1.319",
+  "why": [
+    "owner-set mill floor, 2026-11-09: the oldest Claude Code CLI an unattended Loomwright run may start on",
+    "onFailure: \"block\" evidence: scripts/fixtures/onfailure-block-probe.json — a host before the field ignores the key and a crashed fail-CLOSED guard fails open; the floor must stay at or above the newest probed host whose run shows tool_ran: false (test-config-integrity.sh pins it)"
+  ],
+  "read_by": "scripts/config-integrity.sh check (the cli leg); the ONE copy of the floor — no script carries the literal"
+}
