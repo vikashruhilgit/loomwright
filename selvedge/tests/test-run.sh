@@ -421,8 +421,9 @@ Fro="$(folder ro-hook "$RRO" "$(stub_spec 43 44)")"
 RUN_CWD="$RRO" run ro-hook "$Fro" "$STUB"
 check "AC5 read_only with an approved reset hook: every criterion BLOCKED env_hooks_read_only (relayed from env hook), the hook did not run, nothing launched" \
   'rc === 2 && ids.every((id) => vj.criteria[id].verdict === "BLOCKED" && vj.criteria[id].reason === "env_hooks_read_only") && txt(E.STUB_PW_LOG) === "" && JSON.stringify(vj.hooks_run) === "[]" && has("evidence.jsonl")'
-# A port nothing listens on (bound, then released).
-DOWN_PORT="$(node -e 'const s = require("net").createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => console.log(p)); });')"
+# A port nothing listens on, and one listen(0) can never hand out: a bound-then-released ephemeral
+# port can be given to the ready poll's own guard proxy, which then answers 400 (not "no answer").
+DOWN_PORT=2
 RDN="$TMP/repo-not-ready"; newrepo "$RDN"
 printf '{"schema_version":1,"origins":["%s","http://localhost:%s"],"ready":{"url":"http://localhost:%s/health/ready","timeout_s":1},"comment":{"redact":["nothing-[0-9]+"]}}\n' "$AURL" "$DOWN_PORT" "$DOWN_PORT" > "$RDN/selvedge.json"
 Fdn="$(folder not-ready "$RDN" "$(stub_spec 45 46)")"

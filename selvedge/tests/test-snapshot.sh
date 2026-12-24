@@ -517,7 +517,10 @@ check "AC5 a {{NAME}} value in a request path is listed as {{NAME}}, never raw, 
   'rc === 0 && json().requests.some((r) => r.step === 1 && r.method === "GET" && r.path === "/api/users/{{AC5_PATHV}}" && r.status === 404) && !out.includes(E.AC5_PATHV) && !out.includes("p[w%20d]1") && !out.includes(encodeURI(E.AC5_PATHV)) && !out.includes(encodeURIComponent(E.AC5_PATHV))'
 
 echo "-- the url itself does not load"
-C="$(node -e 'const s = require("net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close(); })')"
+# A dead port listen(0) can never hand out: a bound-then-released ephemeral port can be given to the
+# guard proxy itself, which then answers the page 400 instead of 502. Not port 1: Chromium refuses it
+# (ERR_UNSAFE_PORT) before the proxy sees the request.
+C=2
 R3="$TMP/repo3"; mkdir -p "$R3" && git -C "$R3" init -q
 printf '{"schema_version":1,"origins":["http://localhost:%s","http://localhost:%s"]}\n' "$A" "$C" > "$R3/selvedge.json"
 D="$(rundir closed)"
