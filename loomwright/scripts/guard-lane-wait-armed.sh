@@ -235,7 +235,7 @@ TAB="$(printf '\t')"
 stop_raised() {
   [ -n "${TPATH:-}" ] && [ -r "$TPATH" ] || return 1
   grep -qF -- "[no-PR stop: $1 $2]" "$TPATH" 2>/dev/null && return 0
-  grep -E '"header": ?"AUT-NOPR"' "$TPATH" 2>/dev/null | grep -qE "(^|[^A-Za-z0-9])$1([^A-Za-z0-9]|\$)"
+  grep -qE "(^|[^A-Za-z0-9])$1([^A-Za-z0-9]|\$)" <<<"$(grep -E '"header": ?"AUT-NOPR"' "$TPATH" 2>/dev/null)"
 }
 SH_ANY=""   # some lane parks scope_hold or no_pr_stop (a cheap grep; the readers below decide)
 while IFS="$TAB" read -r lane path _item run _rest; do

@@ -82,7 +82,7 @@ _lanes_stop_answer() {
     { [ -n "$who" ] && [ "${#by}" -le 48 ]; } || die "lane-answer: refused — --answered-by '$by': use owner, or 1-48 of letters, digits, space and _.,- starting with a letter or digit"
   fi
   jq -e 'type == "object"' >/dev/null 2>&1 <<<"$in" || die "lane-answer: refused — answers are not a JSON object"
-  _lanes_stop_held "$LN_TABLE" | cut -f1 | grep -qxF -- "$lane" || die "lane-answer: refused — $lane is not a lane stopped with no PR (no no_pr_stop question)"
+  grep -qxF -- "$lane" <<<"$(_lanes_stop_held "$LN_TABLE" | cut -f1)" || die "lane-answer: refused — $lane is not a lane stopped with no PR (no no_pr_stop question)"
   qf="$(mktemp "${TMPDIR:-/tmp}/lane-stop-q.XXXXXX" 2>/dev/null)" || die "lane-answer: refused — no temp file"
   _lanes_stop_question "$lane" "$(_lt_get "$LN_TABLE" "$lane" 3)" "$LN_DIR/.supervisor/automate/$LN_RUN.md" | jq -c '{questions: [.]}' > "$qf"
   out="$(_lanes_validate_answers "$qf" "$in")" || { rm -f "$qf"; die "lane-answer: refused — $(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"; }
