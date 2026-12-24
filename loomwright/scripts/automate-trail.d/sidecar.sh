@@ -48,7 +48,9 @@ RH_V2_ALLOWED = set(RH_V2_REQUIRED + [
     # the PR claim outcome (docs/PR_CLAIM.md v1, review-heal-result.md `claim`).
     "claim",
     # #1294: the head the last review of a READY covered (present only on READY).
-    "reviewed_sha"])
+    "reviewed_sha",
+    # the report-only line of a budget_deferred run, or of an ESCALATED command_refused (the command and why).
+    "summary"])
 # v1 (the default loop): its claim exits carry `claim` and their `termination_reason`.
 RH_V1_ALLOWED = set(RH_V1_REQUIRED + ["claim", "termination_reason"])
 # channels_scanned vocabulary — mirrors skills/review-heal/SKILL.md
@@ -104,6 +106,9 @@ for key in required:
 for key in fields:
     if key not in allowed:
         say("fail %s: %s carries non-schema key %s" % (path, name, key))
+if name == "REVIEW_HEAL_RESULT" and sv == 2 and R.present(fields, "summary") \
+        and R.as_text(fields.get("decision")).strip() not in ("ESCALATED", "budget_deferred"):
+    say("fail %s: REVIEW_HEAL_RESULT summary outside decision ESCALATED / budget_deferred" % path)
 
 if name == "REVIEW_HEAL_RESULT" and R.present(fields, "channels_scanned"):
     chans = fields.get("channels_scanned")

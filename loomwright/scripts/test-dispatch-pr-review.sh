@@ -133,6 +133,11 @@
 #      each, no seat dir.
 #      57f: DRY_RUN with an ambient IS_FORK=true or SEAT_DIR (/etc, or injected rule text) prints the clean
 #      preview's lists; mutation control: the early `IS_FORK=""; SEAT_DIR=""` blanking deleted goes red.
+#  58. the CI reads and the default test entry points (DRY_RUN and REAL): every drain's `Bash(gh ` rules are exactly
+#      gh pr view/diff/comment plus Bash(gh run view:*) and Bash(gh pr checks:*) (no other gh run rule, no raw gh api,
+#      no gh pr merge); a normal drain's ci-local.sh / scripts/test- rules are exactly the --affected prefix rule and
+#      the two loomwright/scripts/test-*.sh forms, a review-only drain has none. Set comparisons, never substring
+#      absence. Mutation controls per Pin mutations row (a flipped, widened or added rule turns its leg red).
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -2990,6 +2995,61 @@ if M57="$(g55_mutant 57ambient 'IS_FORK=""; SEAT_DIR=""' ':')"; then
   if [ -n "$F57" ]; then ok "57 MUTATION CONTROL: the early IS_FORK/SEAT_DIR blanking deleted ⇒ red ($F57)"; else no "57 MUTATION CONTROL (ambient): stayed green"; fi
   rm -f "$M57"
 else no "57 MUTATION CONTROL (ambient): mutant not built"; fi
+
+echo "== 58. the CI reads and the default test entry points: every drain reads CI (gh run view, gh pr checks), only a normal drain runs the declared tests =="
+# Probed shapes: drain-allowlist-probe.json `default_ci_reads_and_tests`. Each check compares a SET of rules, never
+# a substring's absence, so a broader rule (`Bash(gh run:*)`, a full-pool ci-local.sh rule) turns it red too.
+G58_GH='Bash(gh pr checks:*) Bash(gh pr comment:*) Bash(gh pr diff:*) Bash(gh pr view:*) Bash(gh run view:*)'
+G58_TESTS='Bash(bash loomwright/scripts/test-*.sh *) Bash(bash loomwright/scripts/test-*.sh) Bash(bash scripts/ci-local.sh --affected:*)'
+# g58_set <ERE> — the allow-list rules (G57_AT) matching <ERE>, sorted, space-joined
+g58_set() { printf '%s' "$G57_AT" | tr ',' '\n' | grep -E -- "$1" | env LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//'; }
+# g58_bad <ro|rw> — F58 empty when G57_AT holds exactly the gh reads (both kinds) and exactly the test entry
+# points (rw) or none of them (ro)
+g58_bad() {
+  F58=""
+  [ -n "$G57_AT" ] || { F58=" unparsed"; return 0; }
+  [ "$(g58_set '^Bash\(gh run')" = 'Bash(gh run view:*)' ] || F58="$F58 gh-run-set:[$(g58_set '^Bash\(gh run')]"
+  [ "$(g58_set '^Bash\(gh ')" = "$G58_GH" ] || F58="$F58 gh-set:[$(g58_set '^Bash\(gh ')]"
+  [ -z "$(g58_set 'gh api|gh pr merge')" ] || F58="$F58 raw-gh-api-or-merge"
+  if [ "$1" = rw ]; then
+    [ "$(g58_set 'ci-local\.sh|scripts/test-')" = "$G58_TESTS" ] || F58="$F58 test-set:[$(g58_set 'ci-local\.sh|scripts/test-')]"
+  else
+    [ -z "$(g58_set 'ci-local\.sh|scripts/test-')" ] || F58="$F58 test-entry-in-review-only:[$(g58_set 'ci-local\.sh|scripts/test-')]"
+  fi
+}
+g57_dry "$DISPATCH" "$NH57"; g58_bad rw
+[ -z "$F58" ] && ok "58a: DRY_RUN normal — Bash(gh run view:*) and Bash(gh pr checks:*) beside the gh pr reads, the ci-local.sh --affected and loomwright/scripts/test-*.sh entry points; no other gh run rule, no raw gh api, no gh pr merge" \
+  || no "58a: DRY_RUN normal ⇒$F58"
+g57_dry "$DISPATCH" "$PH57"; g58_bad ro
+[ -z "$F58" ] && ok "58b: DRY_RUN review-only — the two CI reads, no test entry point" || no "58b: DRY_RUN review-only ⇒$F58"
+g57_real "$DISPATCH" - 0; g58_bad rw
+[ -z "$F58" ] && ok "58c: REAL normal launch — the runner's allow list holds the same CI reads and test entry points" || no "58c: REAL normal ⇒$F58"
+g57_real "$DISPATCH" "$PH57" 0; g58_bad ro
+[ -z "$F58" ] && ok "58d: REAL review-only launch — the two CI reads, no test entry point" || no "58d: REAL review-only ⇒$F58"
+# mutation controls (the brief's Pin mutations rows): each mutant turns its leg red
+g58_mut() { # <tag> <anchor> <replacement> <dry-rw|dry-ro|real-rw|real-ro> <what>
+  local m
+  if ! m="$(g55_mutant "58$1" "$2" "$3")"; then no "58 MUTATION CONTROL ($5): mutant not built"; return 0; fi
+  case "$4" in
+    dry-rw) g57_dry "$m" "$NH57"; g58_bad rw ;;
+    dry-ro) g57_dry "$m" "$PH57"; g58_bad ro ;;
+    real-rw) g57_real "$m" - 0; g58_bad rw ;;
+    real-ro) g57_real "$m" "$PH57" 0; g58_bad ro ;;
+  esac
+  if [ -n "$F58" ]; then ok "58 MUTATION CONTROL: $5 ⇒ red ($F58)"; else no "58 MUTATION CONTROL ($5): stayed green"; fi
+  rm -f "$m"
+}
+g58_mut run-list 'Bash(gh run view:*)' 'Bash(gh run list:*)' dry-rw "Bash(gh run view:*) flipped to gh run list (normal)"
+g58_mut run-list-ro 'Bash(gh run view:*)' 'Bash(gh run list:*)' dry-ro "Bash(gh run view:*) flipped to gh run list (review-only)"
+g58_mut checks 'Bash(gh pr checks:*)' 'Bash(gh pr status:*)' dry-rw "Bash(gh pr checks:*) flipped to gh pr status (normal)"
+g58_mut checks-ro 'Bash(gh pr checks:*)' 'Bash(gh pr status:*)' dry-ro "Bash(gh pr checks:*) flipped to gh pr status (review-only)"
+g58_mut affected 'Bash(bash scripts/ci-local.sh --affected:*)' 'Bash(bash scripts/ci-local.sh --all:*)' dry-rw "ci-local.sh --affected flipped to --all"
+g58_mut suite 'Bash(bash loomwright/scripts/test-*.sh),Bash(bash loomwright/scripts/test-*.sh *)' 'Bash(bash loomwright/scripts/tst-*.sh),Bash(bash loomwright/scripts/tst-*.sh *)' dry-rw "loomwright/scripts/test- flipped to tst-"
+g58_mut run-broad 'Bash(gh run view:*)' 'Bash(gh run:*)' dry-rw "Bash(gh run view:*) widened to Bash(gh run:*)"
+g58_mut rerun 'Bash(gh run view:*)' 'Bash(gh run view:*),Bash(gh run rerun:*)' dry-ro "Bash(gh run rerun:*) added beside gh run view"
+g58_mut gh-api 'Bash(gh pr comment:*),%s,%s,Bash(jq *)' 'Bash(gh pr comment:*),Bash(gh api:*),%s,%s,Bash(jq *)' dry-rw "Bash(gh api:*) added to the normal allow list"
+g58_mut ro-tests '"$DRAIN_CI_READS" "$scripts"' '"$DRAIN_CI_READS,$DRAIN_TEST_COMMANDS" "$scripts"' dry-ro "the test entry points added to the review-only allow list"
+g58_mut ro-tests-real '"$DRAIN_CI_READS" "$scripts"' '"$DRAIN_CI_READS,$DRAIN_TEST_COMMANDS" "$scripts"' real-ro "the test entry points added to the review-only allow list (REAL launch)"
 rm -rf "$PH57" "$NH57"
 
 echo
