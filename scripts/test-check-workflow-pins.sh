@@ -57,6 +57,14 @@ red 'a 41-hex ref'                 "      - uses: actions/checkout@${SHA}0 # v7.
 red 'a docker tag'                 '      - uses: docker://alpine:3.20'          'must be pinned to an @sha256:<64-hex> digest'
 red 'a docker short digest'        '      - uses: docker://alpine@sha256:0123abcd' 'must be pinned to an @sha256:<64-hex> digest'
 
+echo "== other spellings of the uses key fire"
+red 'a tag pin under uses with a blank before the colon' '      - uses : actions/checkout@v7' 'actions/checkout@v7 — pinned to a tag'
+red 'a tag pin under a double-quoted uses key' '      - "uses": actions/checkout@v7'     'actions/checkout@v7 — pinned to a tag'
+red 'a tag pin under a single-quoted uses key' "      - 'uses': actions/checkout@v7"     'actions/checkout@v7 — pinned to a tag'
+red 'a uses key in a flow mapping'             '      - { uses: actions/checkout@v7 }'   'inside a { } flow mapping'
+red 'a uses key after a comma in a flow mapping' '      - { name: x, uses: actions/checkout@v7 }' 'inside a { } flow mapping'
+red 'a quoted uses key with no blank before its value' '      - "uses":actions/checkout@v7' 'no blank after a quoted key'
+
 echo "== refs that pass"
 green 'a SHA pin with a version comment'  "      - uses: actions/checkout@$SHA # v7.0.1"   1
 green 'a SHA pin under a name: key'       "$(printf '      - name: x\n        uses: actions/checkout@%s # v7.0.1' "$SHA")" 1
@@ -65,6 +73,7 @@ green 'a local action'                    '      - uses: ./.github/actions/local
 green 'a docker digest'                   "      - uses: docker://alpine@sha256:$DIGEST"   1
 green 'a double-quoted value'             "      - uses: \"actions/checkout@$SHA\" # v1"    1
 green "a single-quoted value"             "      - uses: 'actions/checkout@$SHA' # v1"      1
+green 'a SHA pin under a double-quoted uses key' "      - \"uses\": actions/checkout@$SHA # v1" 1
 green 'a commented-out uses: line is ignored' '      # uses: actions/checkout@v1'          0
 green 'prose naming uses: is ignored'     '      - run: echo "uses: actions/checkout@v1"'  0
 green 'a uses:x scalar is not the key'    '      - uses:actions/checkout@v1'               0

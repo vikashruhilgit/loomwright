@@ -18,9 +18,15 @@
 # `@ref`, unbalanced quote, text after the value); and zero workflow files under --root (a 0-file
 # run of a fail-closed gate is a false green).
 #
+# KEY SPELLINGS: the `uses` key is recognised bare, single- or double-quoted, and with blanks before
+# its colon (`uses :`, `"uses":`, `'uses':`). A `uses` key inside a `{ … }` flow mapping (a `uses`
+# key right after `{` or `,`) fails as cannot parse: write the step as a block mapping instead.
+#
 # LIMIT (accepted): a line scan, not a YAML parser. A `uses:`-shaped line inside a `run: |` block is
-# judged as a step reference, and a `uses:` whose value sits on the next line fails as empty. Composite
-# actions outside .github/workflows/ are not scanned.
+# judged as a step reference, a `{`/`,`-led `uses:` in a run: value or a trailing comment fails as a
+# flow mapping, and a `uses:` whose value sits on the next line fails as empty. A YAML complex key
+# (`? uses`) or a tag or anchor before the key is not recognised. Composite actions outside
+# .github/workflows/ are not scanned.
 #
 # usage: check-workflow-pins.sh [--root DIR]   (default: the repo root this script lives in)
 # Self-test: scripts/test-check-workflow-pins.sh (offline fixtures, plus controls on the real tree).
@@ -66,14 +72,30 @@ while IFS= read -r f; do
     function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t\r]+$/, "", s); return s }
     function hex(s, n) { return length(s) == n && s ~ /^[0-9a-f]+$/ }
     function fail(msg) { printf "%s:%d: %s\n", F, NR, msg; nbad++ }
+    BEGIN {
+      # The key, bare or quoted, with optional blanks before its colon. Built as a string so the
+      # single quote can come in through SQ.
+      Q = "[\"" SQ "]?"
+      KEY = "^[ \t]*(-[ \t]+)?" Q "uses" Q "[ \t]*:"
+      FLOW = "[{,][ \t]*" Q "uses" Q "[ \t]*:"
+    }
     {
-      # The line-start anchor is the ONE thing that keeps a whole-line `# uses:` comment (and prose
-      # that mentions uses:) out of the scan: only indentation and an optional list dash may precede
-      # the key. There is no separate comment skip.
-      if (!match($0, /^[ \t]*(-[ \t]+)?uses:/)) next
+      # The line-start anchor keeps a whole-line `# uses:` comment (and prose that mentions uses:)
+      # out of the KEY scan: only indentation and an optional list dash may precede the key.
+      if (!match($0, KEY)) {
+        # A `uses` key in a flow mapping cannot be judged by a line scan: fail it, never skip it.
+        # Whole-line comments are skipped here only.
+        if ($0 !~ /^[ \t]*#/ && match($0, FLOW)) { nrefs++; fail("cannot parse uses: key inside a { } flow mapping — write the step as a block mapping (uses: on its own line)") }
+        next
+      }
+      k = substr($0, RSTART, RLENGTH)
       v = substr($0, RSTART + RLENGTH)
       c = substr(v, 1, 1)
-      if (c != "" && c != " " && c != "\t" && c != "\r") next   # `uses:x` is a scalar, not the key
+      if (c != "" && c != " " && c != "\t" && c != "\r") {
+        # A bare `uses:x` is a scalar, not the key; a quoted key may take its value with no blank.
+        if (index(k, "\"") || index(k, SQ)) { nrefs++; fail("cannot parse uses: value " v " — no blank after a quoted key"); }
+        next
+      }
       nrefs++
       v = trim(v)
       if (v == "" || substr(v, 1, 1) == "#") { fail("cannot parse uses: value — it is empty (put the action ref on the uses: line)"); next }
