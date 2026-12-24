@@ -43,7 +43,8 @@
 #
 # STEPS — each is ONE `case` arm of rh_dispatch (the strings inventory homes cite as
 #   `script:review-heal-next-step.sh <step>`):
-#   start       the PR claim (CLAIM below: scope, holder, session-check, take), the test-integrity guard's arm
+#   start       the `drain_fix` write seat, resolved once (SEAT below), the PR claim (CLAIM below: scope, holder,
+#               session-check, take), the test-integrity guard's arm
 #               (GUARD below; unattended and unarmed ⇒ `test_guard_unarmed`, ESCALATED before any round), fix floor
 #               resolved once (`fix-floor.sh resolve`; refused ⇒ `fix_floor_invalid`, ESCALATED before any fix), the PR's
 #               base / head ref / fork flag (`gh pr view`), `drain-rounds.sh init`. The fork flag is
@@ -129,6 +130,7 @@
 #   RH_GUARD_CMD       arm review-heal                     default: bash guard-arm.sh
 #   RH_TRUSTED_ROOT_CMD  <base> <head sha> --root <checkout>   default: `git fetch origin` of the base branch and
 #                      `refs/pull/<n>/head` into <checkout>, then bash classify-risk.sh --trusted-root origin/<base> <head sha>
+#   RH_ROUTING_CMD     seat drain_fix --repo <checkout>   default: bash resolve-routing.sh
 #   `gh` (LOOMWRIGHT_GH_BIN overrides it, as in every helper; drain-gh-read.sh receives it as GH) — the
 #   PR reads and the PR comments; tests stub it on PATH.
 #
@@ -181,6 +183,20 @@
 # `test_guard_unarmed` (cause other, remaining 0, no round opened, so no postmortem), its detail leading
 # `test_guard_unarmed: <reason>` on the PR comment and the `done` message; else (attended) one stderr line and the
 # run goes on unguarded. The flag is the ONLY way past the unattended refusal: no config key or env var turns it off.
+#
+# SEAT (the `drain_fix` write seat, docs/PROVIDER_ROUTING.md §"Write seats"). `start` asks
+# `resolve-routing.sh seat drain_fix --repo <checkout>` ONCE per run, first (a marked drain worktree reads its run
+# root's config), keeps the answer in the sidecar (`drain_fix_seat`) and prints one stderr line
+# `seat_routing drain_fix provider=<p> source=<config|route|default> cwd=<checkout>` (SOURCE route_flag / flag read
+# `route`; an empty strict PROVIDER prints `provider=`). Every `fix worker` spawn of the run reads it back, never a
+# second resolve. PROVIDER=claude ⇒ the spawn has no `write_seat` key (the unrouted spawn, byte for byte). Any other
+# provider ⇒ the spawn carries `write_seat` {provider, model, on_unavailable, source, prompt_file, out_file,
+# prompt_line}: the files sit in $LOOMWRIGHT_DRAIN_SEAT_DIR (the dispatcher's admitted scratch dir) or, with it unset,
+# in a `mktemp -d` dir of this run's own (sidecar `dir_owner: driver`, removed at `finish`); `prompt_line` is the one
+# prompt line skills/review-heal/SKILL.md §"Seat routing (`drain_fix`)" shows. An EMPTY PROVIDER (strict, the
+# provider unavailable) spawns no fix worker: `decide` answers itself with the fix report's `write_seat_failed:`
+# push_failed shape, so the run ends ESCALATED through that one branch. A resolver that answers nothing reads
+# provider=claude source=default, named on stderr (the resolver's own fail-closed direction).
 #
 # TRUSTED ROOT (the drain never heals a PR that changes the files a review session loads). Every `round` asks, for the
 # head it just read, which trusted-root files the PR's diff against its base changes: `classify-risk.sh --trusted-root`
@@ -713,8 +729,56 @@ rh_guard_start() {
   rh_err "guard_armed: failed: $why — an attended drain goes on with the test-integrity guard unarmed"
 }
 
+# the `drain_fix` write seat (SEAT in the header)
+# shellcheck disable=SC2086
+rh_routing_call() { if [ -n "${RH_ROUTING_CMD:-}" ]; then $RH_ROUTING_CMD seat drain_fix --repo "$ROOT" </dev/null 2>/dev/null; else bash "$HERE/resolve-routing.sh" seat drain_fix --repo "$ROOT" </dev/null 2>/dev/null; fi; }
+rh_kv() { printf '%s\n' "$1" | sed -n "s/^$2=//p" | head -n 1 | tr -d '\r'; }   # <KEY=VALUE text> <KEY>
+rh_seat() { stj drain_fix_seat '{}' | "$JQ" -r --arg k "$1" '.[$k] // empty'; }
+# rh_seat_routed — 0 when the run's seat names a provider other than Claude (an empty strict PROVIDER is not routed)
+rh_seat_routed() { local p; p="$(rh_seat provider)"; [ -n "$p" ] && [ "$p" != claude ]; }
+# rh_seat_start — resolve once per run, keep it in the sidecar, print the one seat_routing line; 1 when a routed
+# seat has no scratch dir for its files (a helper failure: the next no-result call retries `start`)
+rh_seat_start() {
+  local out p m s ou r src d own=""
+  [ -z "$(st drain_fix_seat)" ] || return 0
+  out="$(rh_routing_call)"
+  if printf '%s\n' "$out" | grep -qx 'SEAT=drain_fix'; then
+    p="$(rh_kv "$out" PROVIDER)"; m="$(rh_kv "$out" MODEL)"; s="$(rh_kv "$out" SOURCE)"
+    ou="$(rh_kv "$out" ON_UNAVAILABLE)"; r="$(rh_kv "$out" REASON)"
+  else
+    p=claude; m=""; s=default; ou=fallback_to_default; r=""
+    rh_err "resolve-routing.sh seat drain_fix gave no answer in $ROOT — the drain_fix seat reads provider=claude source=default"
+  fi
+  case "$s" in config) src=config ;; route_flag|flag) src=route ;; *) src=default ;; esac
+  d=""
+  if [ -n "$p" ] && [ "$p" != claude ]; then
+    d="${LOOMWRIGHT_DRAIN_SEAT_DIR:-}"; own=launcher
+    case "$d" in /*) [ -d "$d" ] || d="" ;; *) d="" ;; esac
+    if [ -z "$d" ]; then
+      own=driver
+      d="$(mktemp -d "${TMPDIR:-/tmp}/loomwright-drain-seat-rh-XXXXXX" 2>/dev/null)" && d="$(cd "$d" 2>/dev/null && pwd -P)" || d=""
+      [ -n "$d" ] || { rh_err "drain_fix seat $p: mktemp -d under ${TMPDIR:-/tmp} failed — no scratch dir for the write seat's prompt and --out files"; RC=1; return 1; }
+    fi
+  fi
+  st_setj drain_fix_seat "$("$JQ" -cn --arg p "$p" --arg m "$m" --arg ou "$ou" --arg s "$src" --arg r "$r" --arg d "$d" --arg o "$own" \
+    '{provider: $p, model: $m, on_unavailable: $ou, source: $s, reason: $r} + (if $d == "" then {} else {dir: $d, dir_owner: $o} end)')"
+  printf 'seat_routing drain_fix provider=%s source=%s cwd=%s\n' "$p" "$src" "$ROOT" >&2
+}
+# rh_seat_json — `{write_seat: {…}}` for a routed seat's fix worker spawn, else {} (the unrouted spawn is unchanged)
+rh_seat_json() {
+  rh_seat_routed || { printf '{}'; return 0; }
+  stj drain_fix_seat '{}' | "$JQ" -c --arg root "$(cd "$HERE/.." && pwd)" '
+    (.dir + "/drain-fix-prompt.md") as $pf | (.dir + "/drain-fix-out.json") as $of
+    | {write_seat: {provider, model, on_unavailable, source, prompt_file: $pf, out_file: $of,
+        prompt_line: ("Write seat: " + .provider + (if .model == "" then "" else ":" + .model end)
+          + " (seat drain_fix, on_unavailable " + .on_unavailable + "). Do not edit files yourself: hand the listed fixes to the provider per "
+          + $root + "/docs/PROVIDER_ROUTING.md §\"Write seats\", with --prompt " + $pf + " and --out " + $of
+          + ", then run the tests and the self-review (one that needs an edit is a failed post-edit check). A failure under fallback_to_default: make the fix yourself on the restored tree and print one seat_routing drain_fix line. Under strict: print WRITE_SEAT_FAILED: <status> — <notes> and stop. On write_git_tampered, in either mode: print WRITE_SEAT_TAMPERED: <notes> and stop.")}}'
+}
+
 rh_start() {
   local fl errf rc meta
+  rh_seat_start || return 1
   rh_claim_start
   [ "$NEXT" = escalate ] && return 0
   rh_guard_start
@@ -1319,6 +1383,14 @@ rh_decide() {
     rh_escalate_to fork_no_push other "$((af + nh + rff))" "$(stj auto_fixable | "$JQ" -r --arg why "$why" '"fork_no_push — " + $why + "; findings are posted for a human:", (.[] | "- " + .finding + " (" + .source + ")")')"
     return 0
   fi
+  # a strict drain_fix seat that resolved no provider (SEAT in the header) never spawns a fix worker: the driver
+  # answers for it with the report a routed worker's WRITE_SEAT_FAILED line gets, so the one write_seat_ branch ends it
+  if [ -n "$(st drain_fix_seat)" ] && [ -z "$(rh_seat provider)" ]; then
+    ANSWER="$("$JQ" -cn --arg r "$(rh_seat reason)" --arg ou "$(rh_seat on_unavailable)" '{pushed: false,
+      push_failed: ("write_seat_failed:" + (if $r == "" then "provider_unavailable_strict" else $r end)
+        + " — the drain_fix seat (on_unavailable " + $ou + ") resolved no provider at start, so no fix worker ran and nothing was pushed")}')"
+    rh_fix; return 0
+  fi
   # a full lease right before the spawn (a fix worker can outlast half a lease); a lost claim never spawns it
   local assert=""
   if rh_claim_held; then
@@ -1335,12 +1407,13 @@ rh_decide() {
   st_set fix_deep "$(st deep_review_due)"
   rh_emit spawn decide "$("$JQ" -cn --argjson rf "$(stj required_failing_fixable)" --argjson af "$(stj auto_fixable)" \
       --arg deep "$(st deep_review_due)" --arg refold "$HERE/release-refold.sh" --arg ref "$(st head_ref)" --argjson m "$(rh_model)" \
-      --arg assert "$assert" --arg mk "loomwright-fix-worker: pr=$PR head_ref=$(st head_ref) checkout=$co" --argjson att "$att" '{what: "fix worker",
+      --arg assert "$assert" --arg mk "loomwright-fix-worker: pr=$PR head_ref=$(st head_ref) checkout=$co" --argjson att "$att" \
+      --argjson ws "$(rh_seat_json)" '{what: "fix worker",
       agent: "general-purpose"} + $m + (if $att > 1 then {attempt: $att} else {} end) + {tools: ["Read", "Write", "Edit", "Bash", "Glob", "Grep"],
       required_failing: [$rf[].name], findings: [$af[] | {finding, source} + (if .severity then {severity} else {} end) + (if .text then {text} else {} end)],
       fix_the_class: ($deep == "true"),
       push: (["bash " + $refold] + (if $assert == "" then [] else [$assert] end) + ["git push origin HEAD:" + $ref]),
-      marker: $mk,
+      marker: $mk} + $ws + {
       contract: "skills/review-heal/SKILL.md §\"Step U4 — The bounded drain loop\" (the fix-worker prompt) and §\"Fork-aware push\"",
       then: ("--result {\"pushed\": true, \"pushed_sha\": \"<the pushed head sha>\", \"self_review\": \"self_review: <risk classes checked> — clean | fixed-in-pass: <what>\"} — or {\"pushed\": false, \"refold_refused\": \"<release-refold.sh reason>\"} / {\"pushed\": false, \"push_failed\": \"<reason>\"}"
         + (if $assert == "" then "" else " — a non-zero pr-claim.sh assert means do not push: {\"pushed\": false, \"push_failed\": \"claim_lost — <the assert line>\"}" end)
@@ -1702,6 +1775,11 @@ rh_finish() {
   local r
   # release on EVERY terminal path this run took the claim on — once; never the caller's (--claim-outer)
   if [ "$(st claim_taken)" = true ] && [ "$(st flag_claim_outer)" != 1 ]; then rh_once claim_release rh_claim_release; fi
+  # the seat scratch dir this run made itself (SEAT in the header) — never the launcher's, never any other path
+  local sd; sd="$(rh_seat dir)"
+  if [ "$(rh_seat dir_owner)" = driver ]; then
+    case "${sd##*/}" in loomwright-drain-seat-rh-*) [ -d "$sd" ] && rm -rf -- "$sd" ;; esac
+  fi
   # a claim exit's message is its detail (`claimed by <holder> …`, or the fix for a missing holder); so are the
   # unarmed guard's (`test_guard_unarmed: <reason> — …`) and the trusted-root refusal's (the paths, or the cause),
   # the slug still leading each
