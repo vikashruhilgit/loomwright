@@ -76,12 +76,19 @@
 #   (a) security / financial / migration surfaces — path OR content, case-insensitive:
 #       *auth*, *authz*, *security*, *crypto*, *secret*, *token*, *payment*, migrations/, terraform/,
 #       packages/contracts/, *migration*
+#       A changed PATH matches as a substring. A changed LINE matches a word pattern only when one of
+#       its forms (the CONTENT_WORD_FORMS data list below — the one copy) is a WHOLE identifier part:
+#       the line is split at camelCase humps, lowercased, and every byte outside a-z is a boundary
+#       (`_`, `-`, `.`, `/`, digits, punctuation), so `AUTH_TOKEN`, `authToken` and `OAuth2` match
+#       while "Authority" and "author" do not. A trailing `*` on a form means any lowercase letters
+#       may follow. The slash entries (migrations/, terraform/, packages/contracts/) have no forms and
+#       keep the substring content match.
 #   (b) workflow-automation / orchestration / cross-agent prompt surfaces —
 #       any changed path under .github/workflows/, hooks/, agents/, commands/, command-parts/, skills/
 #       (the directory at the path root or anywhere below it — `command-parts/` is where the split
 #       command docs' moved text lives, `docs/command-parts/<cmd>/`, so a parts-only edit to /setup,
 #       /dreaming or /agent-help is as high-risk as the same edit to its router), OR path/content
-#       matching (case-insensitive):
+#       matching (case-insensitive substring, content included):
 #       workflow, automation, orchestration
 #   (c) sheer size — changed_lines > 400 OR changed_files > 15, where changed_lines is the count of
 #       `+`/`-` lines of `git diff <base>...<head>` (the `+++`/`---` file headers excluded) and
@@ -136,8 +143,16 @@
 # flag is given) — fixed literals only, no caller text; every other object is built with `jq --arg` /
 # `--argjson`.
 #
-# HONEST LIMITS: the match is pattern-based, not semantic — a comment or a variable containing
-# `token` trips (a); a path under `skills/` trips (b) however small the change. An ADDED line whose
+# HONEST LIMITS: the match is pattern-based, not semantic — a comment or a variable whose identifier
+# part IS a form (`token`, `secret`) trips (a), and prose holding the whole word trips it too, by
+# design: no file, path or flag skips content matching (changelog, docs and evidence lines are read
+# like code). The whole-word rule also MISSES credential names the old substring rule caught:
+# lower-case joined names (`csrftoken`, `accesstoken`, `authtoken`, `apitoken`), suffixed forms not
+# listed (`tokenizer`, `tokenized`) and any unlisted prefix (`preauth`, `reauthenticate`); a path
+# under an `*auth*` / `*secret*` / `*token*` name still matches, and a form is one word of data.
+# The --owner-policy keyword count (`on a high-risk path matched`) is still a substring match: it
+# only adds a reason to a path that already parks, so it cannot change a verdict.
+# A path under `skills/` trips (b) however small the change. An ADDED line whose
 # own content begins with `++` (or a REMOVED one beginning `--`) diffs as `+++…`/`---…`, is
 # indistinguishable from a file header, and is not counted (nor content-matched). In an
 # agent-orchestration repo (this one) nearly every PR touches agents/, commands/ or skills/, so
@@ -168,6 +183,18 @@ SELF="classify-risk.sh"
 # The heuristic as DATA — the classifier and --kind-table both read these lists (no second copy).
 # ---------------------------------------------------------------------------
 GENERIC_GLOBS='*auth* *authz* *security* *crypto* *secret* *token* *payment* migrations/ terraform/ packages/contracts/ *migration*'
+# Class-(a) content forms: one `<pattern>=<forms>` line per GENERIC_GLOBS word pattern. A changed line counts
+# for <pattern> only when one form is a whole identifier part (content_word_hits); a trailing `*` = any
+# lowercase letters follow. Forms are fixed lowercase [a-z*] data, never caller text, iterated under noglob.
+# A pattern with no line here (the slash entries, the GENERIC_WORDS) keeps the substring match.
+CONTENT_WORD_FORMS='*auth*=auth auths authn authz authenticat* authoriz* authoris* oauth unauthoriz* unauthenticat*
+*authz*=authz
+*security*=security
+*crypto*=crypto*
+*secret*=secret secrets
+*token*=token tokens
+*payment*=payment payments
+*migration*=migration migrations'
 GENERIC_DIRS='.github/workflows/ hooks/ agents/ commands/ command-parts/ skills/'
 GENERIC_WORDS='workflow automation orchestration'
 # Trusted-root surfaces — the files that carry the rules a PR is judged by. PLAIN words (no `*`, `?`
@@ -193,11 +220,19 @@ list_as_code() {  # "a b c" -> "`a`, `b`, `c`"
   for w in $1; do out="${out:+$out, }\`$w\`"; done
   printf '%s' "$out"
 }
+forms_as_code() {  # CONTENT_WORD_FORMS -> "`*auth*`: `auth`, `auths`, …; `*authz*`: `authz`; …"
+  local out="" l
+  while IFS= read -r l; do
+    [ -z "$l" ] && continue
+    out="${out:+$out; }\`${l%%=*}\`: $(list_as_code "${l#*=}")"
+  done <<< "$CONTENT_WORD_FORMS"
+  printf '%s' "$out"
+}
 print_kind_table() {
   printf '%s\n' \
     '| Branch | Rule | Scope | Reason prefix |' \
     '|--------|------|-------|---------------|' \
-    "| (a) security / financial / migration | $(list_as_code "$GENERIC_GLOBS") | changed path OR changed line, case-insensitive substring | \`path:\` / \`content:\` |" \
+    "| (a) security / financial / migration | $(list_as_code "$GENERIC_GLOBS") | changed path, case-insensitive substring; OR changed line, where a word pattern counts a line only when one of its forms is a whole identifier part (camelCase split, lowercased, every byte outside \`a-z\` a boundary; a trailing \`*\` = any lowercase letters follow) — $(forms_as_code); the slash entries match a changed line as a case-insensitive substring | \`path:\` / \`content:\` |" \
     "| (b) workflow / orchestration surfaces | $(list_as_code "$GENERIC_DIRS") | changed path under that directory (at the root or anywhere below) | \`path:\` |" \
     "| (b) workflow / orchestration words | $(list_as_code "$GENERIC_WORDS") | changed path OR changed line, case-insensitive substring | \`path:\` / \`content:\` |" \
     "| (c) size | \`changed_lines > $SIZE_LINES\` | added+removed lines of \`git diff <base>...<head>\` (\`+++\`/\`---\` headers excluded) | \`size:\` |" \
@@ -361,6 +396,10 @@ else
   fi
   : > "$tmp/lines"
 fi
+# Word-normalized changed lines, one per changed line (empty under --paths, whose $tmp/lines is empty): camelCase
+# humps split, lowercased, every byte outside a-z made a space. `env LC_ALL=C` keeps [A-Z] / [a-z] bytewise.
+env LC_ALL=C sed -E -e 's/([A-Z]+)([A-Z][a-z])/\1 \2/g' -e 's/([a-z0-9])([A-Z])/\1 \2/g' "$tmp/lines" \
+  | env LC_ALL=C tr '[:upper:]' '[:lower:]' | env LC_ALL=C tr -c 'a-z\n' ' ' > "$tmp/wlines"
 changed_files="$(grep -c . "$tmp/paths" || true)"; changed_files="${changed_files:-0}"
 changed_lines="$(grep -c . "$tmp/lines" || true)"; changed_lines="${changed_lines:-0}"
 tr '[:upper:]' '[:lower:]' < "$tmp/paths" > "$tmp/lpaths"
@@ -372,6 +411,31 @@ tr '[:upper:]' '[:lower:]' < "$tmp/paths" > "$tmp/lpaths"
 content_hits() {
   [ -z "$1" ] && { echo 0; return; }
   local n; n="$(grep -icF -- "$1" "$tmp/lines" || true)"; echo "${n:-0}"
+}
+
+# content_forms_for <pattern> -> its CONTENT_WORD_FORMS forms on stdout; exit 1 when it has no forms line
+content_forms_for() {
+  local l
+  while IFS= read -r l; do
+    case "$l" in "$1="*) printf '%s' "${l#"$1="}"; return 0 ;; esac
+  done <<< "$CONTENT_WORD_FORMS"
+  return 1
+}
+
+# content_word_hits <pattern> -> number of word-normalized changed lines holding one of its forms as a whole
+# word (0 when none). The ERE is built from the fixed forms data only (`*` -> `[a-z]*`), never caller text.
+content_word_hits() {
+  local forms f ere="" n
+  forms="$(content_forms_for "$1")" || { echo 0; return; }
+  for f in $forms; do ere="${ere:+$ere|}${f//\*/[a-z]*}"; done
+  [ -z "$ere" ] && { echo 0; return; }
+  n="$(env LC_ALL=C grep -cE -- "(^| )($ere)( |\$)" "$tmp/wlines" || true)"; echo "${n:-0}"
+}
+
+# content_hits_for <pattern> <literal> — the class-(a) content count: whole identifier parts for a pattern with a
+# CONTENT_WORD_FORMS line, else the substring count of content_hits (slash entries, the (b) words).
+content_hits_for() {
+  if content_forms_for "$1" >/dev/null; then content_word_hits "$1"; else content_hits "$2"; fi
 }
 
 # strip_stars — `*auth*` -> `auth` (the literal the substring match uses)
@@ -401,7 +465,8 @@ if [ -n "$owner_flag" ]; then
 fi
 
 if [ -z "$owner_mode" ]; then
-# (a) + (b)-words: path OR content, case-insensitive substring.
+# (a) + (b)-words: path (case-insensitive substring) OR content (content_hits_for: whole identifier parts for a
+# CONTENT_WORD_FORMS pattern, else a case-insensitive substring).
 for pat in $GENERIC_GLOBS $GENERIC_WORDS; do
   lit="$(strip_stars "$pat" | tr '[:upper:]' '[:lower:]')"
   [ -z "$lit" ] && continue
@@ -409,7 +474,7 @@ for pat in $GENERIC_GLOBS $GENERIC_WORDS; do
     [ -z "$p" ] && continue
     case "$p" in *"$lit"*) reason "path: $p matched $pat" ;; esac
   done < "$tmp/lpaths"
-  n="$(content_hits "$lit")"
+  n="$(content_hits_for "$pat" "$lit")"
   [ "$n" -gt 0 ] && reason "content: $n changed line(s) matched $pat"
 done
 
