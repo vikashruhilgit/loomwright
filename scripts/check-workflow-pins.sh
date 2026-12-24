@@ -19,13 +19,17 @@
 # run of a fail-closed gate is a false green).
 #
 # KEY SPELLINGS: the `uses` key is recognised bare, single- or double-quoted, and with blanks before
-# its colon (`uses :`, `"uses":`, `'uses':`). A `uses` key inside a `{ … }` flow mapping (a `uses`
-# key right after `{` or `,`) fails as cannot parse: write the step as a block mapping instead.
+# its colon (`uses :`, `"uses":`, `'uses':`). A `uses` key inside a flow collection — right after a
+# `[`, `{` or `,`, in any of those spellings, with or without blanks, a `? ` complex-key marker, or a
+# `!tag` / `&anchor` before it (so the JSON form `["uses": "…"]` too) — fails as cannot parse: write
+# the step as a block mapping instead.
 #
 # LIMIT (accepted): a line scan, not a YAML parser. A `uses:`-shaped line inside a `run: |` block is
-# judged as a step reference, a `{`/`,`-led `uses:` in a run: value or a trailing comment fails as a
-# flow mapping, and a `uses:` whose value sits on the next line fails as empty. A YAML complex key
-# (`? uses`) or a tag or anchor before the key is not recognised. Composite actions outside
+# judged as a step reference, a `[`/`{`/`,`-led `uses:` in a run: value or a trailing comment fails
+# as a flow collection, and a `uses:` whose value sits on the next line fails as empty. Outside a flow
+# collection, a YAML complex key (`? uses`) or a tag or anchor before the key is not recognised. A
+# flow collection spread over several lines is judged line by line: a `uses:` that starts its line is
+# judged as a block key, so a trailing `,` `]` or `}` fails it. Composite actions outside
 # .github/workflows/ are not scanned.
 #
 # usage: check-workflow-pins.sh [--root DIR]   (default: the repo root this script lives in)
@@ -77,15 +81,17 @@ while IFS= read -r f; do
       # single quote can come in through SQ.
       Q = "[\"" SQ "]?"
       KEY = "^[ \t]*(-[ \t]+)?" Q "uses" Q "[ \t]*:"
-      FLOW = "[{,][ \t]*" Q "uses" Q "[ \t]*:"
+      # A flow-collection key: after `[`, `{` or `,` (the `[` first in the bracket, where it is literal),
+      # then an optional `? ` complex-key marker and any `!tag` / `&anchor` properties.
+      FLOW = "[[{,][ \t]*([?][ \t]+)?([!&][^ \t]*[ \t]+)*" Q "uses" Q "[ \t]*:"
     }
     {
       # The line-start anchor keeps a whole-line `# uses:` comment (and prose that mentions uses:)
       # out of the KEY scan: only indentation and an optional list dash may precede the key.
       if (!match($0, KEY)) {
-        # A `uses` key in a flow mapping cannot be judged by a line scan: fail it, never skip it.
+        # A `uses` key in a flow collection cannot be judged by a line scan: fail it, never skip it.
         # Whole-line comments are skipped here only.
-        if ($0 !~ /^[ \t]*#/ && match($0, FLOW)) { nrefs++; fail("cannot parse uses: key inside a { } flow mapping — write the step as a block mapping (uses: on its own line)") }
+        if ($0 !~ /^[ \t]*#/ && match($0, FLOW)) { nrefs++; fail("cannot parse uses: key inside a flow collection ([ … ] or { … }) — write the step as a block mapping (uses: on its own line)") }
         next
       }
       k = substr($0, RSTART, RLENGTH)
