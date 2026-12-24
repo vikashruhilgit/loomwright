@@ -31,6 +31,9 @@
 #   (r2) a claim whose holder died is reclaimed
 #   (s1) set writes the Run Config lines; scan fires only running coordinator runs, never in a lane clone, and
 #        its SessionStart form (--detach) does nothing under host mode
+#   (sp) the DEFAULT spawn (no launcher seam): the exact argv a PATH-stub `claude` receives, `--strict-mcp-config`
+#        included and never `--mcp-config` / `--setting-sources`; with the seam set, the launcher's four arguments
+#        and no `claude` start; mutation control: the flag removed ⇒ the argv check fails
 #   (c1) contracts: the cause table's causes are current-escalation causes and its versions released;
 #        the headless coordinator's tool policy equals the lane's; the lane-status keys read are documented
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -660,6 +663,48 @@ nbw_run
 check "nb23 mutation: the key without the retry count ⇒ the second park is never handed over (nb21 would fail)" \
   '! cmp -s "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/nbw/mw/automate-merge-watch.sh" && [ "$(ncalls auto-resume)" = 1 ]'
 cp "$SCRIPT_DIR/automate-merge-watch.sh" "$ROOT/nbw/mw/"
+
+echo "(sp) the default spawn's argv"
+# the only group that leaves LOOMWRIGHT_AUTO_RESUME_LAUNCHER unset; `claude` is a PATH stub, one argument per line
+# (newlines never occur in this argv), published by rename so a reader never sees half of it
+mkdir -p "$ROOT/spbin"
+cat > "$ROOT/spbin/claude" <<'EOF'
+#!/usr/bin/env bash
+printf '%s\n' "$@" > "$STUB_REC/claude.tmp" && mv "$STUB_REC/claude.tmp" "$STUB_REC/claude.argv"
+exec sleep 2
+EOF
+chmod +x "$ROOT/spbin/claude"
+sp_const() { sed -n "s/^$1=\"\(.*\)\"\$/\1/p" "$AR"; }
+# sp_fire <automate-auto-resume.sh> — one wave_closed resume through the default launcher
+sp_fire() {
+  ( unset LOOMWRIGHT_AUTO_RESUME_LAUNCHER
+    PATH="$ROOT/spbin:$PATH" STUB_GH_STATE=MERGED bash "$1" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/50 ) >/dev/null 2>&1
+  wait_for_cmd 5 test -s "$STUB_REC/claude.argv"; kill_claim
+}
+# sp_want <plugin root> — the whole expected argv
+sp_want() {
+  printf '%s\n' -p "/loomwright:automate --resume $RUN" --output-format stream-json --verbose --strict-mcp-config \
+    --permission-mode acceptEdits --allowedTools "$(sp_const AR_ALLOWED_TOOLS)" --disallowedTools "$(sp_const AR_DISALLOWED_FIXED)" \
+    --plugin-dir "$1" --append-system-prompt "$(sp_const AR_SYS)"
+}
+fixture sp1
+sp_fire "$AR"
+check "sp1 claude receives exactly the pinned argv, --strict-mcp-config included" \
+  '[ -s "$STUB_REC/claude.argv" ] && [ "$(cat "$STUB_REC/claude.argv")" = "$(sp_want "$(cd "$SCRIPT_DIR/.." && pwd -P)")" ]'
+check "sp2 no connector set and no settings filter is passed (project settings still load)" \
+  '[ -s "$STUB_REC/claude.argv" ] && ! grep -qxE -e "--mcp-config|--setting-sources" "$STUB_REC/claude.argv"'
+fixture sp3
+PATH="$ROOT/spbin:$PATH" STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/50 >/dev/null 2>&1
+wait_for_cmd 5 test -s "$STUB_REC/launcher.calls"
+check "sp3 with the launcher seam set: its four arguments, and claude is never started" \
+  '[ "$(calls launcher)" = "$(cd "$P" && pwd -P)|$RUN|/loomwright:automate --resume $RUN|wave_closed" ] && [ ! -e "$STUB_REC/claude.argv" ]'
+# mutation control: the flag deleted from a copy of the script tree ⇒ sp1's comparison fails
+mkdir -p "$ROOT/spmut"; cp -R "$SCRIPT_DIR" "$ROOT/spmut/scripts"
+sed 's/ --strict-mcp-config / /' "$AR" > "$ROOT/spmut/scripts/automate-auto-resume.sh"
+fixture sp4
+sp_fire "$ROOT/spmut/scripts/automate-auto-resume.sh"
+check "sp4 mutation: without the flag the argv differs from the pinned one (sp1 would fail)" \
+  '! cmp -s "$AR" "$ROOT/spmut/scripts/automate-auto-resume.sh" && [ -s "$STUB_REC/claude.argv" ] && [ "$(cat "$STUB_REC/claude.argv")" != "$(sp_want "$(cd "$ROOT/spmut" && pwd -P)")" ]'
 
 echo "(c1) contracts"
 enum="$(sed -n 's/.*cause enum \([a-z_|]*\).*/\1/p' "$SCRIPT_DIR/automate-helpers.d/runfile.sh" | head -n 1)"

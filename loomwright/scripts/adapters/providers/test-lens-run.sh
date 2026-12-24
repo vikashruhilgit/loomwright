@@ -730,6 +730,7 @@ CLI_RAN_N="$TMP/cli-ran-n.txt"
 cat > "$STUB_N_DIR/claude" <<STUB
 #!/usr/bin/env bash
 printf 'ran\\n' > "$CLI_RAN_N"
+printf '%s\\n' "\$@" > "$TMP/argv-n.txt"
 printf '%s\\n' '{"result":"{\\"issues\\":[]}"}'
 STUB
 chmod +x "$STUB_N_DIR/claude"
@@ -739,6 +740,10 @@ run_lens_named claude "$STUB_N_DIR" "$OUT_N" || RC_N=$?
 assert_eq "N rc=0" "0" "$RC_N"
 assert_eq "N the claude CLI was reached with no claude grant" "1" "$( [ -f "$CLI_RAN_N" ] && echo 1 || echo 0 )"
 assert_eq "N lens_status=ok (no provider_not_granted for claude)" "ok" "$(jq -r '.lens_status' "$OUT_N" 2>/dev/null)"
+# The sandbox is a checkout of the reviewed commit, so its .mcp.json is the reviewed change's own text: the flag
+# keeps the CLI from starting any server it names. Read from the argv the stub received (the prompt is last).
+assert_eq "N the claude argv starts no MCP server: --strict-mcp-config before the prompt, never --mcp-config" \
+  "-p|--output-format|json|--strict-mcp-config" "$(head -n 4 "$TMP/argv-n.txt" 2>/dev/null | paste -sd'|' -)"
 
 echo ""
 echo "==== O / P: declared login crosses the isolated HOME; an undeclared one is named not_logged_in_isolated ===="

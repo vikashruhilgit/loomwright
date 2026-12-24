@@ -8,7 +8,7 @@
 #
 # INVOCATION — verified against a real `claude --help` on this dev machine
 # (2026-09-18):
-#   claude -p --output-format json [--model <model>] "<composed prompt>"
+#   claude -p --output-format json --strict-mcp-config [--model <model>] "<composed prompt>"
 # `claude --help` has no `--workspace`-shaped flag, so PROVIDER_WORKSPACE_FLAG=0
 # below tells lens-run.sh this provider relies on `cd`-into-worktree (cwd) for
 # workspace scoping instead of an explicit flag — the "or that provider's
@@ -16,6 +16,12 @@
 # lens-run.sh ALWAYS runs the subprocess with cwd = the throwaway sandbox
 # clone regardless of provider, so this is satisfied unconditionally, not
 # skipped.
+#
+# NO MCP SERVERS — `--strict-mcp-config`: a lens reads a diff and answers with
+# JSON, so it needs none. The cwd is a checkout of the reviewed commit, and
+# without the flag the CLI starts a server that commit's own `.mcp.json`
+# names (probed 2026-12-24, CLI 2.1.355, isolated HOME, no login:
+# docs/evidence/coordinator-wake-cost.md).
 #
 # OUTPUT ENVELOPE — a real `claude -p --output-format json` response wraps the
 # agent's final text reply in a top-level `.result` string field. Since
@@ -57,7 +63,7 @@ PROVIDER_LOGIN_ENV=("ANTHROPIC_API_KEY" "CLAUDE_CODE_OAUTH_TOKEN")
 # binary name. PROMPT_CONTENT MUST be the LAST element (lens-run.sh's test
 # stub locates test directives by reading the last positional argv element).
 provider_build_argv() {
-  PROVIDER_ARGV=("-p" "--output-format" "json")
+  PROVIDER_ARGV=("-p" "--output-format" "json" "--strict-mcp-config")
   if [ -n "${MODEL:-}" ]; then
     PROVIDER_ARGV+=("--model" "$MODEL")
   fi
