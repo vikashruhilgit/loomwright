@@ -73,7 +73,9 @@ The plugin paths it ran are all `loomwright/18.8.0`.
   root's config. Pinned by `test-resolve-routing.sh`.
 - `dispatch-pr-review.sh` admits `write-run.sh` / `lens-run.sh` / `resolve-routing.sh`. It gives a routed
   drain one per-dispatch scratch dir (`LOOMWRIGHT_DRAIN_SEAT_DIR`, one `Edit(//<dir>/**)` rule). It strips every
-  write rule from a review-only drain and denies `Bash(git push:*)`. It logs
+  write rule from a review-only drain (`Edit(./**)`, `git add`/`commit`/`push`, `write-run.sh`, `release-refold.sh`,
+  which commits and runs the checkout's `bump-version.sh`, and any double-declared test/lint runner, which runs the
+  checkout's code) and denies `Bash(git push:*)`. It logs
   `seat_routing drain_fix provider=… source=… cwd=<worktree>` in the RUN_LOG header. Pinned by
   `test-dispatch-pr-review.sh`.
 - `review-heal-next-step.sh` resolves `drain_fix` once at `start` through `RH_ROUTING_CMD` and prints the same
@@ -91,3 +93,10 @@ The plugin paths it ran are all `loomwright/18.8.0`.
 - The runner can still choose not to follow the step's `prompt_line`. The hand-off is now mechanical (the
   driver emits it in the step JSON), but the drain's own result validators do not check that a routed run's
   fix commits were written by the provider.
+- A routed reviewer seat (`drain_reviewer`, `fallback_reviewer`) most likely still falls back to a Claude review
+  in a detached drain. `lens-run.sh` is admitted, but it needs `--diff`, `--prompt` and `--out` files. The runner
+  has Write/Edit disallowed, the drain admits no `git diff` (only `gh pr diff`, to stdout), and a review-only
+  drain has no Edit rule and no seat scratch dir. Whether a shell redirect of `gh pr diff` into a file passes
+  `dontAsk` was not probed. If it does not, the runner has no admitted way to author those inputs, and the seat
+  protocol's non-`ok` branch runs the Claude Task instead. Only the `drain_fix` write seat
+  has a mechanical hand-off here.

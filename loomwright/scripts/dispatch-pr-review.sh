@@ -172,7 +172,9 @@
 #   is ignored with one log line, decision R2: an opt-in never lives in a file the repo
 #   alone can write). A REVIEW-ONLY drain (the same predicate that exports
 #   `LOOMWRIGHT_PR_IS_FORK=1`, `drain_review_only`) gets no write rule at all: no
-#   `Edit(./**)`, no `git add` / `git commit` / `git push`, no write-run.sh and no seat
+#   `Edit(./**)`, no `git add` / `git commit` / `git push`, no write-run.sh, no
+#   release-refold.sh (it commits and runs the checkout's bump-version.sh), no
+#   double-declared test/lint runner (it runs the checkout's code) and no seat
 #   scratch dir — its push is denied by the tool list, not only by the driver's step
 #   choice. If this `claude` build's `--help` no longer advertises a headless
 #   allowlist-honouring mode (`--permission-mode` / `dontAsk` / `--allowedTools` /
@@ -394,7 +396,11 @@ drain_allowed_commands_extra() {
 # nested `adapters/providers/` path, so test-dispatch-pr-review.sh pins these by name.
 # DRAIN_WRITE_SCRIPTS is the subset a review-only drain drops (build_allowed_tools).
 DRAIN_SCRIPTS="drain-gh-read.sh drain-rounds.sh drain-subfloor-decision.sh fix-floor.sh wait-for-checks.sh ci-run-probe.sh classify-bot-review.sh wrap-external-text.sh rules-gate-verdict.sh release-refold.sh guard-arm.sh notify-desktop.sh send-webhook.sh dispatch-pr-postmortem.sh review-heal-next-step.sh checks-rollup.sh resolve-routing.sh adapters/providers/lens-run.sh adapters/providers/write-run.sh"
-DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh"
+# release-refold.sh is a write script too: it runs `git add` + `git commit` and executes the
+# CHECKOUT's own scripts/bump-version.sh --refold (on a fork PR, code the PR author wrote, run
+# with the operator's credentials — a child process the push deny rule cannot see).
+# Its one caller is the fix worker's same-repo push step, which a review-only drain never runs.
+DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh release-refold.sh"
 DRAIN_SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 # DRAIN_PLUGIN_ROOT — the plugin copy the runner LOADS, pinned with --plugin-dir at
 # both invocation sites. Every allowlisted script rule names DRAIN_SCRIPT_DIR, while
@@ -435,8 +441,10 @@ DRAIN_PLUGIN_ROOT="$(cd "$DRAIN_SCRIPT_DIR/.." 2>/dev/null && pwd)"
 #     `/` is relative to the project root); probed, drain-allowlist-probe.json
 #     `absolute_path_edit_rule`. Present only when the dir exists (real launch).
 #   - REVIEW-ONLY (drain_review_only): no Edit(./**), no git add/commit/push, no
-#     DRAIN_WRITE_SCRIPTS entry and no seat dir rule; reads, PR comments and the
-#     other plugin scripts stay. build_disallowed_tools adds the push deny.
+#     DRAIN_WRITE_SCRIPTS entry (write-run.sh, release-refold.sh), no seat dir rule and
+#     no drain_allowed_commands_extra runner (a test/lint runner executes the checkout's
+#     code — on a fork PR, the PR author's); reads, PR comments and the other plugin
+#     scripts stay. build_disallowed_tools adds the push deny.
 # drain_review_only — the ONE review-only predicate: a fork PR (IS_FORK, read at step ④)
 # or a refused permission regime. On the DRY_RUN path IS_FORK is not read yet, so the
 # preview narrows on REGIME_REFUSED alone (the same as its LOOMWRIGHT_PR_IS_FORK=1).
@@ -467,8 +475,8 @@ build_allowed_tools() {
     scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/pr-claim.sh ${s} *)"
   done
   if [ "$ro" -eq 1 ]; then
-    printf 'Read,Grep,Glob,Task,Bash(git fetch:*),Bash(git checkout:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
-      "$scripts" "$(drain_allowed_commands_extra)"
+    printf 'Read,Grep,Glob,Task,Bash(git fetch:*),Bash(git checkout:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s' \
+      "$scripts"
     return 0
   fi
   [ -z "${SEAT_DIR:-}" ] || scripts="${scripts},Edit(/${SEAT_DIR}/**)"

@@ -2791,6 +2791,8 @@ g57_lists() {
 g57_dry() {
   local wd line
   wd="$(fresh_repo)"
+  # the repo half of a double-declared runner; its user half lives in the HOME a leg passes
+  printf '{"drain_allowed_commands":["g57-runner"]}\n' > "$wd/.supervisor/config.json"
   line="$( cd "$wd" && HOME="${2:-$wd/.fakehome}" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 bash "$1" "$PR" 2>/dev/null | grep '^DRY_RUN_DISPATCH: ')"
   rm -rf "$wd"
   g57_lists "$line"
@@ -2804,6 +2806,8 @@ g57_ro_bad() {
   case "$G57_AT" in *"git add"*) F57="$F57 add" ;; esac
   case ",$G57_AT," in *",Edit(./**),"*) F57="$F57 edit-checkout" ;; esac
   case "$G57_AT" in *"write-run.sh"*) F57="$F57 write-run" ;; esac
+  case "$G57_AT" in *"release-refold.sh"*) F57="$F57 release-refold" ;; esac
+  case "$G57_AT" in *"g57-runner"*) F57="$F57 extra-runner" ;; esac
   case "$G57_AT" in *"Edit(//"*) F57="$F57 seat-dir-rule" ;; esac
   case "$G57_AT" in *"Bash(bash $1/adapters/providers/lens-run.sh *)"*) ;; *) F57="$F57 lens-run-dropped" ;; esac
   case "$G57_AT" in *"Bash(gh pr comment:*)"*) ;; *) F57="$F57 comment-dropped" ;; esac
@@ -2871,14 +2875,20 @@ CLEOF
   rm -rf "$(dirname "$FX_REPO")" "$r" "$t"
 }
 SHORT57="$(pr_hash | cut -c1-12)"
-# 57a/57b — DRY_RUN: review-only (a permissive regime) and normal
-PH57="$(permissive_home)"
+# 57a/57b — DRY_RUN: review-only (a permissive regime) and normal. Both HOMEs double-declare `g57-runner` for
+# this repo slug, so 57b's positive control proves the fixture reaches the allow list and 57a proves its absence.
+PH57="$(permissive_home)"; NH57="$(mktemp -d)"
+for h57 in "$PH57" "$NH57"; do
+  d57="$h57/.claude/loomwright"; mkdir -p "$d57"; printf '{"acme/widgets":["g57-runner"]}\n' > "$d57/drain-allowlist.json"
+done
 g57_dry "$DISPATCH" "$PH57"; g57_ro_bad "$HERE"
-if [ -z "$F57" ]; then ok "57a: DRY_RUN review-only — no git push/commit/add, no Edit(./**), no write-run.sh, no seat dir rule; lens-run.sh + gh pr comment stay; deny list carries Bash(git push:*)"
+if [ -z "$F57" ]; then ok "57a: DRY_RUN review-only — no git push/commit/add, no Edit(./**), no write-run.sh, no release-refold.sh, no double-declared runner, no seat dir rule; lens-run.sh + gh pr comment stay; deny list carries Bash(git push:*)"
 else no "57a: DRY_RUN review-only lists wrong ⇒$F57 (at='$G57_AT' dt='$G57_DT')"; fi
-g57_dry "$DISPATCH"; g57_rw_bad "$HERE"
+g57_dry "$DISPATCH" "$NH57"; g57_rw_bad "$HERE"
 case "$G57_AT" in *"Edit(//"*) F57="$F57 seat-dir-rule-in-dry-run" ;; esac
-if [ -z "$F57" ]; then ok "57b: DRY_RUN normal — write-run.sh, lens-run.sh and resolve-routing.sh admitted by absolute path, exact push + Edit(./**) kept, no push deny, no seat dir rule (DRY_RUN makes no dir)"
+case "$G57_AT" in *"Bash(bash $HERE/release-refold.sh *)"*) ;; *) F57="$F57 release-refold-lost" ;; esac
+case "$G57_AT" in *"Bash(g57-runner:*)"*) ;; *) F57="$F57 extra-runner-lost" ;; esac
+if [ -z "$F57" ]; then ok "57b: DRY_RUN normal — write-run.sh, lens-run.sh, resolve-routing.sh, release-refold.sh and the double-declared runner admitted by absolute path, exact push + Edit(./**) kept, no push deny, no seat dir rule (DRY_RUN makes no dir)"
 else no "57b: DRY_RUN normal lists wrong ⇒$F57 (at='$G57_AT' dt='$G57_DT')"; fi
 # 57c — REAL review-only (permissive HOME, no routing): no write rule, push denied, no seat dir, the inherited
 # LOOMWRIGHT_DRAIN_SEAT_DIR dropped, and the RUN_LOG records the unrouted seat
@@ -2934,11 +2944,14 @@ g57_mut ro-allow 'drain_review_only && ro=1' ':' dry-ro "the review-only branch 
 g57_mut ro-deny "if drain_review_only; then printf '%s,Bash(git push:*)'" "if false; then printf '%s,Bash(git push:*)'" dry-ro "the review-only branch of build_disallowed_tools deleted"
 g57_mut ro-deny-real "if drain_review_only; then printf '%s,Bash(git push:*)'" "if false; then printf '%s,Bash(git push:*)'" real-ro "the review-only deny branch deleted (REAL launch)"
 g57_mut always-ro 'drain_review_only() { [ "${IS_FORK:-}" = "true" ] || [ "$REGIME_REFUSED" -eq 1 ]; }' 'drain_review_only() { true; }' dry-rw "the review-only predicate flipped to always-true"
+g57_mut refold-ro 'DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh release-refold.sh"' 'DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh"' dry-ro "release-refold.sh dropped from DRAIN_WRITE_SCRIPTS"
+g57_mut refold-ro-real 'DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh release-refold.sh"' 'DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh"' real-ro "release-refold.sh dropped from DRAIN_WRITE_SCRIPTS (REAL launch)"
+g57_mut extra-ro "    printf 'Read,Grep,Glob,Task,Bash(git fetch:*)" "    scripts=\"\${scripts}\$(drain_allowed_commands_extra)\"; printf 'Read,Grep,Glob,Task,Bash(git fetch:*)" dry-ro "the double-declared runner re-added to the review-only allow list"
 g57_mut write-run 'lens-run.sh adapters/providers/write-run.sh"' 'lens-run.sh"' dry-rw "adapters/providers/write-run.sh deleted from DRAIN_SCRIPTS"
 g57_mut seat-rule '[ -z "${SEAT_DIR:-}" ] || scripts="${scripts},Edit(/${SEAT_DIR}/**)"' ':' real-routed "the seat dir Edit( rule deleted"
 g57_mut seat-rm '  [ -z "$_seat" ] || rm -rf "$_seat" 2>/dev/null || true' '  :' real-routed "the trap's seat dir rm -rf deleted"
 g57_mut seat-line "  printf 'seat_routing drain_fix" "  : 'seat_routing drain_fix" real-routed "the RUN_LOG seat_routing printf deleted"
-rm -rf "$PH57"
+rm -rf "$PH57" "$NH57"
 
 echo
 echo "RESULT: $pass passed, $fail failed"

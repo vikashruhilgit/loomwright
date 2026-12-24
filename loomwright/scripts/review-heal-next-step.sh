@@ -742,7 +742,7 @@ rh_seat_start() {
   local out p m s ou r src d own=""
   [ -z "$(st drain_fix_seat)" ] || return 0
   out="$(rh_routing_call)"
-  if printf '%s\n' "$out" | grep -qx 'SEAT=drain_fix'; then
+  if grep -qx 'SEAT=drain_fix' <<<"$out"; then
     p="$(rh_kv "$out" PROVIDER)"; m="$(rh_kv "$out" MODEL)"; s="$(rh_kv "$out" SOURCE)"
     ou="$(rh_kv "$out" ON_UNAVAILABLE)"; r="$(rh_kv "$out" REASON)"
   else
