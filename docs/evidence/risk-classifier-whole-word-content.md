@@ -47,7 +47,8 @@ the `*auth*` forms (`auth`, `auths`, `authn`, `authz`, `authenticat*`, `authoriz
 `src/app/handler.ts`, a changelog "Authority" case, `AUTH_TOKEN` on `changelog.d/` and `docs/evidence/` lines (still
 matched — no path skips content), and the unchanged path, project `content[]` and class (b) substring rules. Each
 `## Pin mutations` row of the brief is wired as an in-suite mutation control (QM1–QM17, plus H for the content
-branch), and QM18 / QM19 do the same for the British forms `authoris*` / `unauthoris*`; each one turns its named
+branch), and QM18 / QM19 do the same for the British forms `authoris*` / `unauthoris*`, and
+QM20–QM33 for every remaining form in `CONTENT_WORD_FORMS`; each one turns its named
 rows red. O1a's replay of the #1267 live case drops exactly its two prose
 "Protocol authority" `*auth*` hits and keeps the 5 `*token*` hits.
 

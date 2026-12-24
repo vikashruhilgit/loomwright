@@ -80,11 +80,13 @@
 #   Q. class-(a) content is whole-word (brief 2026-12-24-risk-classifier-whole-word-content): a MUST / MUST-NOT
 #      table, one fixture per token on src/app/handler.ts — MUST tokens (AUTH_TOKEN, authToken, csrfToken,
 #      UnauthorizedException, …) each yield the exact `content:` reason of every pattern they name, MUST-NOT
-#      tokens (Authority, author, authored, Authorship, secretary) read false with no `content:` reason; a
+#      tokens (Authority, author, authored, Authorship, secretary, insecurity, noncryptographic, immigration) read
+#      false with no `content:` reason; a
 #      changelog "Authority" line reads false (Q2), AUTH_TOKEN on changelog.d/ and docs/evidence/ still matches
 #      (no path skips content, Q3), the path rule (Q4), project content[] (Q5) and the (b) words (Q6) keep their
 #      substring match; mutation controls QM1-QM17, one per ## Pin mutations row (QM17 serves both
-#      `grep -icwF` rows), plus QM18/QM19 for the British `authoris*` / `unauthoris*` forms, each gated on
+#      `grep -icwF` rows), plus QM18/QM19 for the British `authoris*` / `unauthoris*` forms and
+#      QM20-QM33 for every remaining CONTENT_WORD_FORMS form, each gated on
 #      the literal occurring once + non-empty + differs + `bash -n`
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -1358,13 +1360,26 @@ q-m-unauthorized|throw new UnauthorizedException();|*auth*
 q-m-unauthenticated|const unauthenticated = 1;|*auth*
 q-m-jwttoken|const JWTToken = 1;|*token*
 q-m-authorisation|const authorisation = 1;|*auth*
-q-m-unauthorised|throw new UnauthorisedException();|*auth*'
+q-m-unauthorised|throw new UnauthorisedException();|*auth*
+q-m-auths|const auths = 1;|*auth*
+q-m-authn|const authn = 1;|*auth*
+q-m-authz|const authz = 1;|*auth* *authz*
+q-m-security|const security = 1;|*security*
+q-m-cryptography|const cryptography = 1;|*crypto*
+q-m-secrets|const secrets = 1;|*secret*
+q-m-tokens|const tokens = 1;|*token*
+q-m-payment|const payment = 1;|*payment*
+q-m-migration|const migration = 1;|*migration*
+q-m-migrations|const migrations = 1;|*migration*'
 # MUST-NOT: <branch>|<changed line> — prose / identifiers that merely CONTAIN a pattern's letters.
 Q_MUSTNOT='q-n-authority|const label = "Authority";
 q-n-author|const author = 1;
 q-n-authored|// authored by the team
 q-n-authorship|const Authorship = 1;
-q-n-secretary|const secretary = 1;'
+q-n-secretary|const secretary = 1;
+q-n-insecurity|const insecurity = 1;
+q-n-noncryptographic|const noncryptographic = 1;
+q-n-immigration|const immigration = 1;'
 while IFS='|' read -r qb ql _; do qmk "$qb" "$QF" "$ql"; done <<<"$Q_MUST"
 while IFS='|' read -r qb ql; do qmk "$qb" "$QF" "$ql"; done <<<"$Q_MUSTNOT"
 qmk q-cl-authority changelog.d/x.md 'The Authority of the release notes, as before.'
@@ -1422,8 +1437,8 @@ grep -q '`\*auth\*`: `auth`, `auths`, ' "$TMP/table" && grep -q '`\*migration\*`
   && ok "Q7 --kind-table row (a) prints the forms from CONTENT_WORD_FORMS" || no "Q7 --kind-table row (a) lacks the forms"
 
 # QM — mutation controls, one per ## Pin mutations row of this brief (QM1-QM17) plus the British-spelling
-# forms (QM18 `authoris*`, QM19 `unauthoris*`), each applied to a COPY as a FIXED string and
-# gated on the literal occurring exactly once + non-empty + differs + bash -n.
+# forms (QM18 `authoris*`, QM19 `unauthoris*`) and every other form (QM20-QM33), each applied to a
+# COPY as a FIXED string and gated on the literal occurring exactly once + non-empty + differs + bash -n.
 q_count() {  # q_count <literal> <file> — fixed-string occurrences
   QA="$1" awk 'BEGIN { a = ENVIRON["QA"] } { s = $0; while ((i = index(s, a)) > 0) { c++; s = substr(s, i + length(a)) } } END { print c + 0 }' "$2"
 }
@@ -1475,6 +1490,7 @@ if q_mutant qm-dash flip "tr -c 'a-z\n' ' '" "tr -c 'a-z-\n' ' '"; then q_red_mu
 if q_mutant qm-digit flip "tr -c 'a-z\n' ' '" "tr -c 'a-z0-9\n' ' '"; then q_red_must QM13 q-m-oauth2; else no "QM13 mutant not gated"; fi
 if q_mutant qm-substring flip 'n="$(content_hits_for "$pat" "$lit")"' 'n="$(content_hits "$lit")"'; then
   q_exact "$MS" main q-cl-authority '[]' && no "QM14 (mutant) Q2 still green ($OUT)" || ok "QM14 (mutant) substring content rule ⇒ Q2 (changelog 'Authority') goes red — live"
+  q_red_mustnot QM14 q-n-insecurity q-n-noncryptographic q-n-immigration
   OS="$MS" orun b-1267 h-1267; OS=""
   has_reason "content: 2 changed line(s) matched *auth*" && ok "QM14 (mutant) ⇒ O1a's replay regains the prose *auth* entry — O1a's re-pin is live" \
     || no "QM14 (mutant) O1a not discriminated ($OUT)"
@@ -1496,6 +1512,22 @@ if q_mutant qm-wordgrep flip 'grep -icF -- "$1" "$tmp/lines"' 'grep -icwF -- "$1
 else no "QM17 mutant not gated"; fi
 if q_mutant qm-authoris flip 'authoriz* authoris*' 'authoriz*'; then q_red_must QM18 q-m-authorisation; else no "QM18 mutant not gated"; fi
 if q_mutant qm-unauthoris flip 'unauthenticat* unauthoris*' 'unauthenticat*'; then q_red_must QM19 q-m-unauthorised; else no "QM19 mutant not gated"; fi
+# QM20-QM33 — the CONTENT_WORD_FORMS forms no control above removes. QM23 / QM24 break the `authz` form of
+# the *auth* line and of the *authz* line separately; the q-m-authz row asserts both reasons.
+if q_mutant qm-auth flip '*auth*=auth auths' '*auth*=auths'; then q_red_must QM20 q-m-auth-token q-m-x-auth-header q-m-oauth2; else no "QM20 mutant not gated"; fi
+if q_mutant qm-auths flip 'auth auths authn' 'auth authn'; then q_red_must QM21 q-m-auths; else no "QM21 mutant not gated"; fi
+if q_mutant qm-authn flip 'auths authn authz' 'auths authz'; then q_red_must QM22 q-m-authn; else no "QM22 mutant not gated"; fi
+if q_mutant qm-auth-authz flip 'authn authz authenticat*' 'authn authenticat*'; then q_red_must QM23 q-m-authz; else no "QM23 mutant not gated"; fi
+if q_mutant qm-authz flip '*authz*=authz' '*authz*=authzx'; then q_red_must QM24 q-m-authz; else no "QM24 mutant not gated"; fi
+if q_mutant qm-security flip '*security*=security' '*security*=securityx'; then q_red_must QM25 q-m-security; else no "QM25 mutant not gated"; fi
+if q_mutant qm-crypto flip '*crypto*=crypto*' '*crypto*=crypto'; then q_red_must QM26 q-m-cryptography; else no "QM26 mutant not gated"; fi
+if q_mutant qm-secret-one flip '*secret*=secret secrets' '*secret*=secrets'; then q_red_must QM27 q-m-client-secret; else no "QM27 mutant not gated"; fi
+if q_mutant qm-secrets flip '*secret*=secret secrets' '*secret*=secret'; then q_red_must QM28 q-m-secrets; else no "QM28 mutant not gated"; fi
+if q_mutant qm-token-one flip '*token*=token tokens' '*token*=tokens'; then q_red_must QM29 q-m-access-token; else no "QM29 mutant not gated"; fi
+if q_mutant qm-tokens flip '*token*=token tokens' '*token*=token'; then q_red_must QM30 q-m-tokens; else no "QM30 mutant not gated"; fi
+if q_mutant qm-payment-one flip '*payment*=payment payments' '*payment*=payments'; then q_red_must QM31 q-m-payment; else no "QM31 mutant not gated"; fi
+if q_mutant qm-migration-one flip '*migration*=migration migrations' '*migration*=migrations'; then q_red_must QM32 q-m-migration; else no "QM32 mutant not gated"; fi
+if q_mutant qm-migrations flip '*migration*=migration migrations' '*migration*=migration'; then q_red_must QM33 q-m-migrations; else no "QM33 mutant not gated"; fi
 }
 
 echo
