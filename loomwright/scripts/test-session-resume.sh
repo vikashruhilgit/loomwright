@@ -2595,7 +2595,7 @@ HL_HOME="$(mktmp)"; hl_approve "$HL_HOME" "$HL_FLOOR"; HL_LINE="$HL_ABOVE (Claud
 r="$(new_repo)"; make_plugin_active "$r"
 c="$(ctx_of "$(hl_run "$HOOK" "$r" "$(hl_payload startup hl7-a)")")"
 n="$(grep -cF -- "$HL_DRIFT_TXT" <<<"$c")"
-[ "$(lastrc)" = 0 ] && [ "$n" = 1 ] && grep -F -- "$HL_DRIFT_TXT" <<<"$c" | grep -qF 'config-integrity.sh approve' \
+[ "$(lastrc)" = 0 ] && [ "$n" = 1 ] && grep -qF 'config-integrity.sh approve' < <(grep -F -- "$HL_DRIFT_TXT" <<<"$c") \
   && ok "(hl7) drift ⇒ ONE startup line with the item count and the config-integrity.sh approve command, rc 0" \
   || no "(hl7) startup: rc=$(lastrc) n=$n ctx=[$c]"
 [ -f "$(hl_adv "$r")/hl7-a" ] && ok "(hl7) the once-per-session dedupe hooks-advised/<sid> is in the git dir" || no "(hl7) no dedupe file"

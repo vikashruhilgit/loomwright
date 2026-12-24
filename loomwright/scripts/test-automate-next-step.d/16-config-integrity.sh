@@ -192,7 +192,7 @@ leg_p16ci_order() {
   local body
   body="$(sed -n '/^ns_ceiling() {/,/^}/p' "$DRIVER")"
   [ "$(grep -o 'NEXT=config-integrity' <<<"$body" | grep -c .)" = 2 ] && ! grep -q 'NEXT=meta-push' <<<"$body" \
-    && sed -n '/^ns_config_integrity() {/,/^}/p' "$DRIVER" | grep -q 'NEXT=meta-push' \
+    && grep -q 'NEXT=meta-push' < <(sed -n '/^ns_config_integrity() {/,/^}/p' "$DRIVER") \
     || { LEG_MSG="ns_ceiling does not hand on to config-integrity on both pass paths (or config-integrity not to meta-push)"; return 1; }
 }
 

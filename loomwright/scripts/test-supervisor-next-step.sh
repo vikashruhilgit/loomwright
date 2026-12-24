@@ -1793,7 +1793,7 @@ ci_drive "$DRIVER" no 'ci_answer match 0'; ci_m_out="$NC_OUT"; ci_m_keys="$(jq -
 ci_drive "$DRIVER" no 'ci_answer absent 0'
 if [ -n "$ci_m_out" ] && [ "$NC_OUT" = "$ci_m_out" ] && [ ! -s "$CASE_DIR/nc.err" ] \
    && [ "$(jq -c 'keys' "$CASE_ROOT/.supervisor/logs/$CASE_SID.supervisor-next-step.json" 2>/dev/null)" = "$ci_m_keys" ] \
-   && ! printf '%s' "$NC_OUT" | grep -q config_integrity; then
+   && ! grep -q config_integrity <<<"$NC_OUT"; then
   ok "CI: absent and match ⇒ the identical INIT instruction and sidecar keys, no warning, no config_integrity record"
 else no "CI absent vs match: $(ci_why)"; fi
 # R6(f) — the seam is a test-injection point: with HERMETIC_TEST_ENV unset the seam (a match stub) is not
