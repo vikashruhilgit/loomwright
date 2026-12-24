@@ -200,6 +200,7 @@ while heal_iterations < max_heal_iterations:
              races); fix any in this same pass. PRINT an observable `self_review:` line naming the risk
              classes checked and the result (`clean` | `fixed-in-pass: <what>`) — a fix that pushes with
              no `self_review:` line is incomplete.
+             REFUSED: a command you need that the tool allowlist refuses (a CI read, a test run) ends the fix — answer `{"pushed": false, "push_failed": "command_refused: <exact command> — <why>"}`.
              CLAIM: immediately before the push run `bash <plugin root>/scripts/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`."
   )
   # issues_fixed += number of findings addressed
@@ -486,6 +487,7 @@ A `rules_replay` finding is local repo data (the check text + binds via read-rul
              cross-session collisions, broken run-once guards, check-then-act races); fix any in this same
              pass. PRINT an observable `self_review:` line naming the risk classes checked and the result
              (`clean` | `fixed-in-pass: <what>`) — a fix that pushes with no `self_review:` line is incomplete.
+             REFUSED: a command you need that the tool allowlist refuses (a CI read, a test run) ends the fix — answer `{"pushed": false, "push_failed": "command_refused: <exact command> — <why>"}`.
              CLAIM: immediately before the push run `bash <plugin root>/scripts/pr-claim.sh assert <pr_url>`; on a non-zero exit do NOT push — answer `{"pushed": false, "push_failed": "claim_lost — <the assert line>"}`."
   )
   # Self-review gate (v14.43.0, drain): the drain fix worker MUST print a `self_review:` line (risk classes

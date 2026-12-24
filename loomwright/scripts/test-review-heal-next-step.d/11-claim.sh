@@ -99,6 +99,62 @@ for kp in "push_failed|finalize_publish_guard: denied — children_unsettled" "o
     ok "PF: push_failed '${kp#*|}' ⇒ ESCALATED, escalation_cause ${kp%%|*}"
   else no "PF: push_failed '${kp#*|}' ⇒ $(grep -E '^  (decision|escalation_cause):' <<<"$(k_block)" | tr '\n' ' ') (want ${kp%%|*})"; fi
 done
+# CR — a command the allowlist refused the fix worker (PR #1113: gh run view / ci-local.sh denied, nothing committed,
+# misfiled as push_failed). `command_refused: <cmd> — <why>` ends ESCALATED command_refused with cause `other` (never
+# push_failed: there is no commit for RECONCILE to push), the comment and the done message naming the command and
+# why; the driver re-reads the PR head, so a moved head is named as not judged. <label>|<moved 0|1>|<comment text>
+CR_PF='command_refused: gh run view 47542224215 --log-failed — needed the failing step of the red ci check'
+cr_leg() { # <moved 0|1> — one drive to the refusal; CR_BAD empty when the shared assertions hold
+  setup_case "$FIX/converged-ready"
+  drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+  [ "$1" = 0 ] || { printf '0\t*\tpr view * --json headRefOid\t@../_common/head-b.json\n' | cat - "$C/gh.table" > "$C/gh.table.new" && mv "$C/gh.table.new" "$C/gh.table"; }
+  drv "$DRIVER" --result "$(jq -cn --arg p "$CR_PF" '{pushed: false, push_failed: $p}')"
+  CR_BAD=""
+  [ "$(k_field do)" = done ] && [ "$(k_field decision)" = ESCALATED ] || CR_BAD="$CR_BAD decision:$(k_field decision)"
+  grep -qxF "  escalation_cause: other" <<<"$(k_block)" || CR_BAD="$CR_BAD cause:$(k_block | grep '^  escalation_cause:')"
+  grep -qF "$CR_PF (seen on head a1b2c3d4e5f60718293a4b5c6d7e8f9012345678" <<<"$(k_field message)" || CR_BAD="$CR_BAD message:$(k_field message)"
+  grep -qF 'review-heal drain ESCALATED (command_refused)' "$C/comments.log" || CR_BAD="$CR_BAD no-comment"
+  grep -qF "$CR_PF" "$C/comments.log" || CR_BAD="$CR_BAD comment-lacks-command"
+  return 0
+}
+cr_leg 0
+grep -qF 'still the PR head' "$C/comments.log" || CR_BAD="$CR_BAD unmoved-not-said"
+[ -z "$CR_BAD" ] && ok "CR: push_failed command_refused, head unmoved ⇒ ESCALATED command_refused, escalation_cause other, the command and the judged head in the comment and the done message" \
+  || no "CR: command_refused, head unmoved ⇒$CR_BAD"
+cr_leg 1
+grep -qF 'the PR head has since moved to b2c3d4e5f60718293a4b5c6d7e8f901234567890, which this drain did not judge' "$C/comments.log" || CR_BAD="$CR_BAD moved-not-said"
+[ -z "$CR_BAD" ] && ok "CR: push_failed command_refused, head moved ⇒ ESCALATED command_refused, cause other, the comment names the head it was seen on and says the live head was not judged" \
+  || no "CR: command_refused, head moved ⇒$CR_BAD"
+# the PR head unreadable at that re-read: fail CLOSED, ESCALATED pr_unreadable (never a judged-head claim it cannot back)
+setup_case "$FIX/converged-ready"
+drv "$DRIVER" --start drain; drv "$DRIVER" --result "$GOOD"
+printf '1\t*\tpr view * --json headRefOid\t\n' | cat - "$C/gh.table" > "$C/gh.table.new" && mv "$C/gh.table.new" "$C/gh.table"
+drv "$DRIVER" --result "$(jq -cn --arg p "$CR_PF" '{pushed: false, push_failed: $p}')"
+[ "$(k_field decision)" = ESCALATED ] && [ "$(k_field message)" = pr_unreadable ] \
+  && grep -qF "the fix worker reported $CR_PF and gh pr view could not read the PR head" "$C/comments.log" \
+  && ok "CR: command_refused with the PR head unreadable ⇒ ESCALATED pr_unreadable, the refused command still named in the comment" \
+  || no "CR: command_refused, head unreadable ⇒ $(jq -c '{do, decision, message}' <<<"$OUT" 2>/dev/null) $ERR"
+# mutation controls (Pin mutations): a driver copy whose command_refused escalation lines are neutralised, or whose
+# command_refused branch reads no live head, turns its leg red. <awk program> builds the copy beside symlinks to
+# every other scripts/ entry (the driver runs its siblings from its own dirname), as 15-mutants.sh's build_mutant does.
+cr_mutant() { # <name> <awk program> — prints the mutant's path; gated: differs, bash -n
+  local d="$WORK/mut-cr-$1" e _ln=()
+  mkdir -p "$d"; for e in "$HERE"/*; do [ "$e" = "$DRIVER" ] || _ln+=("$e"); done; [ "${#_ln[@]}" -eq 0 ] || ln -sf "${_ln[@]}" "$d/"
+  awk "$2" "$DRIVER" > "$d/review-heal-next-step.sh"
+  [ -s "$d/review-heal-next-step.sh" ] && ! cmp -s "$DRIVER" "$d/review-heal-next-step.sh" && bash -n "$d/review-heal-next-step.sh" 2>/dev/null || return 1
+  printf '%s' "$d/review-heal-next-step.sh"
+}
+if [ "${RH_SKIP_MUTANTS:-0}" != 1 ]; then
+  CR_DRIVER="$DRIVER"
+  if CR_M="$(cr_mutant esc '/^ +rh_escalate_to command_refused other/ { sub(/rh_escalate_to command_refused/, ": rh_escalate_to command_refused") } { print }')"; then
+    DRIVER="$CR_M"; cr_leg 0; DRIVER="$CR_DRIVER"
+    [ -n "$CR_BAD" ] && ok "CR MUTATION CONTROL: the rh_escalate_to command_refused lines neutralised ⇒ red ($CR_BAD)" || no "CR MUTATION CONTROL (escalation line): stayed green"
+  else no "CR MUTATION CONTROL (escalation line): mutant not built"; fi
+  if CR_M="$(cr_mutant head '/elif \[ "\$\{pf#command_refused\}" != "\$pf" \]; then/ { f = 1 } f && !d && /live="\$\(rh_gh pr view/ { print "      live=\"$(st head_sha)\""; d = 1; next } { print }')"; then
+    DRIVER="$CR_M"; cr_leg 1; grep -qF 'which this drain did not judge' "$C/comments.log" || CR_BAD="$CR_BAD moved-not-said"; DRIVER="$CR_DRIVER"
+    [ -n "$CR_BAD" ] && ok "CR MUTATION CONTROL: the command_refused branch's live-head re-read deleted ⇒ the moved-head leg goes red ($CR_BAD)" || no "CR MUTATION CONTROL (head re-read): stayed green"
+  else no "CR MUTATION CONTROL (head re-read): mutant not built"; fi
+fi
 # F — a fix worker that STOPPED without pushing (run automate-2026-12-09-005520 L1, PR #1130: the worker left
 # its edit uncommitted and stopped; the lead then waited for its push with no bound). The report
 # `{"pushed": false, "worker_stopped": …}` with the PR head unmoved is a failed fix: the driver re-prints the

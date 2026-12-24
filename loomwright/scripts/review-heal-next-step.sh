@@ -1472,6 +1472,18 @@ rh_fix() {
     elif [ "${pf#write_seat_}" != "$pf" ]; then
       # a write seat failed or was tampered with: no push was attempted — never a push to retry
       rh_escalate_to push_failed other "$(st last_fixable_count)" "push_failed — $pf"
+    elif [ "${pf#command_refused}" != "$pf" ]; then
+      # the allowlist refused a command the worker needed (#1113): nothing was committed for a push to retry, so
+      # cause `other`, never `push_failed`. The live head is read first: the refusal was seen on the round's head,
+      # and a head that moved since was never judged — its checks are not this drain's to report.
+      live="$(rh_gh pr view "$PR" --json headRefOid | "$JQ" -r '.headRefOid // empty' 2>/dev/null)"
+      if ! rh_sha_ok "$live"; then
+        rh_escalate_to pr_unreadable other "$(st last_fixable_count)" "pr_unreadable — the fix worker reported $pf and gh pr view could not read the PR head$(rh_read_why)"
+      elif [ "$live" != "$(st head_sha)" ]; then
+        rh_escalate_to command_refused other "$(st last_fixable_count)" "$pf (seen on head $(st head_sha); the PR head has since moved to $live, which this drain did not judge — its checks are not reported here)" "$(st head_sha)"
+      else
+        rh_escalate_to command_refused other "$(st last_fixable_count)" "$pf (seen on head $(st head_sha), still the PR head)" "$(st head_sha)"
+      fi
     else
       # the push itself was refused (a publish-guard deny, a rejected push): escalation_cause push_failed — the
       # precise cause /automate's RECONCILE keys its push retry on (the fix commit is on the checkout, unpushed)
@@ -1781,10 +1793,10 @@ rh_finish() {
     case "${sd##*/}" in loomwright-drain-seat-rh-*) [ -d "$sd" ] && rm -rf -- "$sd" ;; esac
   fi
   # a claim exit's message is its detail (`claimed by <holder> …`, or the fix for a missing holder); so are the
-  # unarmed guard's (`test_guard_unarmed: <reason> — …`) and the trusted-root refusal's (the paths, or the cause),
-  # the slug still leading each
+  # unarmed guard's (`test_guard_unarmed: <reason> — …`), the trusted-root refusal's (the paths, or the cause) and a
+  # refused command's (`command_refused: <command> — <why> (seen on head …)`), the slug still leading each
   r="$(st esc_reason)"
-  case "$r" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session|test_guard_unarmed|trusted_root_changed|trusted_root_unreadable) r="$(st esc_detail)" ;; esac
+  case "$r" in claimed|claim_unreadable|claim_lost|claim_holder_not_in_session|test_guard_unarmed|trusted_root_changed|trusted_root_unreadable|command_refused) r="$(st esc_detail)" ;; esac
   rh_emit done finish "$("$JQ" -cn --arg d "$(st decision)" --arg t "$(st termination_reason)" --arg f "$RESULT_PATH" \
       --arg b "$(st result_text)" --arg r "$r" '{decision: $d,
       termination_reason: (if $t == "" then null else $t end), result_file: $f, review_heal_result: $b}

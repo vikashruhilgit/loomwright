@@ -213,6 +213,40 @@
       ],
       "rendered_rule": "the dispatcher writes `Edit(/${SEAT_DIR}/**)` with SEAT_DIR an absolute path, so the rendered entry is `Edit(//<physical seat dir>/**)` — the first arm's form; test-dispatch-pr-review.sh pins it",
       "note": "outcomes read from the run JSON `permission_denials` and from the files on disk (prompt.txt and sub/out.json created in arm 1; nothing in arm 2); stderr empty in both arms"
+    },
+    "default_ci_reads_and_tests": {
+      "date": "2026-12-24",
+      "claude_version": "2.1.355",
+      "why": "On vikashruhilgit/loomwright#1113 the drain's fix worker was refused `gh run view`, `gh api`, `bash selvedge/tests/run.sh` and `ci-local.sh` and ended ESCALATED push_failed with nothing committed (docs/evidence/review-loop-reads-ci.md). The dispatcher now adds DRAIN_CI_READS (`gh run view`, `gh pr checks`) to every drain and DRAIN_TEST_COMMANDS (the checkout's `bash scripts/ci-local.sh --affected` and `bash loomwright/scripts/test-<name>.sh`) to normal drains. This arm records which rule shapes the CLI honours for them. Each run used the drain's own flags (`--setting-sources user --strict-mcp-config --permission-mode dontAsk`) from a throwaway git repo holding stub scripts at scripts/ci-local.sh, loomwright/scripts/test-dispatch-pr-review.sh, loomwright/scripts/dispatch-pr-review.sh and loomwright/scripts/test-x/evil.sh (each `echo STUB-<name>`). Mutating `gh` commands targeted a nonexistent repo.",
+      "shape_checks": [
+        {"rule": "Bash(bash loomwright/scripts/test-:*)", "command": "bash loomwright/scripts/test-dispatch-pr-review.sh", "outcome": "denied", "note": "the `:*` prefix form matches whole words only, so a `test-` prefix admits no suite; not used"},
+        {"rule": "Bash(bash loomwright/scripts/test-*.sh *)", "command": "bash loomwright/scripts/test-dispatch-pr-review.sh --quick", "outcome": "allowed"},
+        {"rule": "Bash(bash loomwright/scripts/test-*.sh *)", "command": "bash loomwright/scripts/test-dispatch-pr-review.sh", "outcome": "denied", "note": "with a `*` inside the path the trailing ` *` needs at least one argument (unlike `drain-rounds.sh *` above), so the dispatcher also carries the no-argument rule `Bash(bash loomwright/scripts/test-*.sh)`"},
+        {"rule": "Bash(bash scripts/ci-local.sh --affected:*)", "command": "bash scripts/ci-local.sh --affected --wait", "outcome": "allowed"},
+        {"rule": "Bash(bash scripts/ci-local.sh --affected:*) with no Edit rule for /tmp", "command": "bash scripts/ci-local.sh --affected > /tmp/lw-probe-ci.log 2>&1", "outcome": "denied", "note": "an output redirect is a file write: a redirect outside the checkout is refused, one inside it (`> ./x.log`, covered by Edit(./**)) is admitted, results below"}
+      ],
+      "allowed_tools": "the DRY_RUN_DISPATCH --allowedTools value of this change's dispatcher for a normal drain (HEAD_REF -> feat-x)",
+      "disallowed_tools": "the DRY_RUN_DISPATCH --disallowedTools value of the same dispatch (the normal drain's base deny list, unchanged by this change)",
+      "results": [
+        {"command": "gh run view 47542224215 -R vikashruhilgit/loomwright --log-failed > ./lw-probe-runlog.txt 2>&1", "outcome": "allowed"},
+        {"command": "gh run view 47542224215 -R vikashruhilgit/loomwright", "outcome": "allowed"},
+        {"command": "gh pr checks 1113 -R vikashruhilgit/loomwright", "outcome": "allowed"},
+        {"command": "bash scripts/ci-local.sh --affected", "outcome": "allowed"},
+        {"command": "bash scripts/ci-local.sh --affected > ./lw-probe-ci.log 2>&1", "outcome": "allowed"},
+        {"command": "bash loomwright/scripts/test-dispatch-pr-review.sh", "outcome": "allowed"},
+        {"command": "bash loomwright/scripts/test-dispatch-pr-review.sh > ./lw-probe-t.log 2>&1", "outcome": "allowed"},
+        {"command": "gh run rerun 1 -R <nonexistent>", "outcome": "denied"},
+        {"command": "gh run cancel 1 -R <nonexistent>", "outcome": "denied"},
+        {"command": "bash scripts/ci-local.sh", "outcome": "denied", "note": "the full pool, no --affected"},
+        {"command": "bash loomwright/scripts/dispatch-pr-review.sh", "outcome": "denied"},
+        {"command": "bash loomwright/scripts/test-x/../dispatch-pr-review.sh", "outcome": "denied", "note": "path traversal through a `test-` dir"},
+        {"command": "bash loomwright/scripts/test-x/../dispatch-pr-review.sh --x", "outcome": "denied"},
+        {"command": "bash loomwright/scripts/test-x/evil.sh", "outcome": "allowed", "note": "the `*` crosses `/`: any .sh under a `test-*` dir of loomwright/scripts is admitted. It grants nothing new (the fix worker can already write loomwright/scripts/test-<x>.sh in the checkout); docs/HOOKS.md honest limits name it"},
+        {"command": "gh api repos/vikashruhilgit/loomwright/pulls/1113 --jq .state", "outcome": "denied"},
+        {"command": "gh pr merge 1 -R <nonexistent> --squash", "outcome": "denied"}
+      ],
+      "not_probed": "the review-only list (no live arm: building its permissive HOME writes a user settings file with a permissive defaultMode, which this session's test-integrity guard refuses); its shape (both CI reads, no test entry point) is pinned by test-dispatch-pr-review.sh test 58",
+      "note": "outcomes read per command from the run's stream-json tool results and its `permission_denials` array, never from the model's prose (one earlier json run's prose called `bash scripts/ci-local.sh` allowed while `permission_denials` listed it; the stream-json re-run showed the denial). The run log and the three ./lw-probe-* files were written; stderr was empty."
     }
   }
 }
