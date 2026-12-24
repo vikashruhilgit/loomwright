@@ -400,6 +400,7 @@ lanes_fill() {
       awaiting_merge) _lanes_fill_slot owner_card "$lane ($item) waits on the owner to merge ${pr:-its PR}" 1 "merge ${pr:-the PR} (lane-base-check keeps it current)" "$item" "$lane" ;;
       ready_for_release) _lanes_fill_slot owner_card "$lane ($item) is ready and waits for the wave PR" 1 "build and merge the wave (wave-build)" "$item" "$lane" ;;
       merged|done) _lanes_fill_slot closing "$lane ($item) is merged; its slot frees at the next fleet-closeout" 1 "run /automate --resume <run_id>" "$item" "$lane" ;;
+      no_pr_stop) _lanes_fill_slot lane_parked "$lane ($item) is no_pr_stop${why:+: $why}" 1 "answer its Defer / Drop question (AUT-NOPR) — lane-status <parent_runfile> --inbox lists it" "$item" "$lane" ;;
       *) if [ -n "$hj" ]; then _lanes_fill_slot hold "$lane ($item) is held: $hj" 0 "it starts itself once the hold is released" "$item" "$lane"
          else _lanes_fill_slot lane_parked "$lane ($item) is $st${why:+: $why}" 1 "the coordinator's step for $st (lanes.md \"Lane states\")" "$item" "$lane"; fi ;;
     esac

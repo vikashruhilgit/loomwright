@@ -356,7 +356,7 @@ _lanes_optout_once() {
 _lanes_optout_check() {
   LN_OPTOUT_ONCE=0
   if ! _lanes_optout_q "$1"; then
-    [ "$4" = 0 ] || die "lane-answer: refused — --answered-by applies to a scope_hold or $LN_OPTOUT_GATE answer only"
+    [ "$4" = 0 ] || die "lane-answer: refused — --answered-by applies to a scope_hold, no_pr_stop or $LN_OPTOUT_GATE answer only"
     return 0
   fi
   [ "$3" = owner ] || die "lane-answer: refused — $LN_OPTOUT_GATE is owner-only: no one but the owner answers it (--answered-by '$3'); nothing written"
@@ -392,7 +392,7 @@ lanes_answer() {
     esac
   done
   _lane_ctx "$dir" || die "lane-answer: not a lane: ${dir:-<none>}"
-  { [ "$byset" = 0 ] || [ "$deliver" = 0 ]; } || die "lane-answer: refused — --answered-by applies to a scope_hold or $LN_OPTOUT_GATE answer only"
+  { [ "$byset" = 0 ] || [ "$deliver" = 0 ]; } || die "lane-answer: refused — --answered-by applies to a scope_hold, no_pr_stop or $LN_OPTOUT_GATE answer only"
   if [ "$deliver" = 1 ]; then
     [ -z "$id" ] || die "lane-answer: --deliver-pending takes no tool_use_id (it delivers the stored one)"
     { [ "$ahave" = 0 ] && [ "$selhave" = 0 ] && [ -z "$afile$nfile" ]; } || die "lane-answer: --deliver-pending takes no answer (it delivers the stored one)"
@@ -403,12 +403,17 @@ lanes_answer() {
   # --selection: the draft numbers of an AUT-DISMISS `Fix selected on this PR` answer, beside --answer (an --answers-file
   # or stdin answer carries its own "selection"); never on a scope decision
   if [ "$selhave" = 1 ]; then
-    [ "$id" != scope_hold ] || die "lane-answer: refused — --selection names AUT-DISMISS draft numbers; a scope_hold answer takes none"
+    case "$id" in scope_hold|no_pr_stop) die "lane-answer: refused — --selection names AUT-DISMISS draft numbers; a $id answer takes none" ;; esac
     [ "$ahave" = 1 ] || die "lane-answer: refused — --selection goes with --answer (an --answers-file or stdin answer carries its own \"selection\")"
     case "$selflag" in *[0-9]*) ;; *) die "lane-answer: refused — --selection needs draft numbers, e.g. --selection \"1,3\"" ;; esac
     case "$selflag" in *[!0-9,[:space:]]*) die "lane-answer: refused — --selection is draft numbers separated by commas or spaces, e.g. \"1,3\" (got '$selflag')" ;; esac
   fi
   if [ "$id" = scope_hold ]; then _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; _lanes_scope_answer "$owner" "$via" "$by"; return $?; fi
+  # `no_pr_stop`: a lane that stopped with no PR, answered Defer or Drop (stop-question.sh); --answered-by only as given
+  if [ "$id" = no_pr_stop ]; then
+    [ "$byset" = 1 ] || by=""
+    _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; _lanes_stop_answer "$owner" "$via" "$by"; return $?
+  fi
   case "$id" in ''|*[!A-Za-z0-9_-]*) die "lane-answer: bad tool_use_id '$id'" ;; esac
   local qf="$LN_INBOX/questions/$id.json" af="$LN_INBOX/answers/$id.json" last in out rc pf sup
   if sup="$(_lanes_superseded_msg "$LN_INBOX" "$id")"; then die "lane-answer: refused — $sup"; fi

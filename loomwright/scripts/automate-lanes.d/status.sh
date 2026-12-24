@@ -159,7 +159,8 @@ _lanes_list() {
 }
 
 # _lanes_inbox_rows <table> — the inbox's ONE row source (text view and `--inbox --json`): one JSON object
-# per pending HUMAN question call, {at, lane, id, qs}, plus every lane held scope_hold (scope.sh).
+# per pending HUMAN question call, {at, lane, id, qs}, plus every lane held scope_hold (scope.sh) and
+# every lane stopped with no PR (stop-question.sh).
 _lanes_inbox_rows() {
   local tab lane path q id rows=""
   tab="$(printf '\t')"
@@ -176,6 +177,8 @@ _lanes_inbox_rows() {
 $(_lanes_pending_questions "$path/.supervisor/inbox")
 EOF
   done < "$1"; rows="$rows$(_lanes_scope_inbox_rows "$1" 2>/dev/null)"   # + every lane held scope_hold (scope.sh)
+  rows="$rows
+$(_lanes_stop_inbox_rows "$1" 2>/dev/null)"   # + every lane stopped no_pr_stop (stop-question.sh)
   printf '%s' "$rows"
 }
 
@@ -554,7 +557,7 @@ lanes_wait() {
           && mv "$ledger.tmp.$$" "$ledger" 2>/dev/null || rm -f "$ledger.tmp.$$" 2>/dev/null
         printf '%s\n' "$new" | _lanes_wait_print
         grep -q '^state ' <<<"$new" \
-          && echo "lane-wait: act — handle each state line per the automate-loop skill §14 \"Lane states and what the coordinator does\" (report it to the owner; resume a stalled lane once, by the command its reason names; ready_for_release ⇒ wave-end handling; scope_hold ⇒ the scope re-gate: lane-status --inbox shows its question (clear with no widening ⇒ lane-scope-decide <lane> continue; otherwise relay its LP-SCOPE / AUT-OVERLAP / AUT-DRIFT question — AUT-DRIFT when its requirement changed, an unreadable requirement refusing continue until it reads — and record the answer with lane-answer <lane_dir> scope_hold — cannot ask ⇒ leave it, the inbox holds it for the owner); no_pr_stop ⇒ never resume it, the owner refines the requirement and chooses lane-scope-decide defer or drop; any other state — died / lost_to_reset / escalated / failed / gone or a run-file park such as token_ceiling — the owner decides), then re-arm lane-wait"
+          && echo "lane-wait: act — handle each state line per the automate-loop skill §14 \"Lane states and what the coordinator does\" (report it to the owner; resume a stalled lane once, by the command its reason names; ready_for_release ⇒ wave-end handling; scope_hold ⇒ the scope re-gate: lane-status --inbox shows its question (clear with no widening ⇒ lane-scope-decide <lane> continue; otherwise relay its LP-SCOPE / AUT-OVERLAP / AUT-DRIFT question — AUT-DRIFT when its requirement changed, an unreadable requirement refusing continue until it reads — and record the answer with lane-answer <lane_dir> scope_hold — cannot ask ⇒ leave it, the inbox holds it for the owner); no_pr_stop ⇒ never resume it: relay its AUT-NOPR question (Defer / Drop) from lane-status --inbox and record the answer with lane-answer <lane_dir> no_pr_stop — cannot ask ⇒ leave it, the inbox holds it — while the other lanes go on; any other state — died / lost_to_reset / escalated / failed / gone or a run-file park such as token_ceiling — the owner decides), then re-arm lane-wait"
         grep -q '^deliver ' <<<"$new" \
           && echo "lane-wait: deliver — load allows each held answer above now: run its lane-answer <lane_dir> --deliver-pending --owner-command '<the /automate --resume command the owner typed in this session>' (a HELD reply keeps it pending; it is reported again once load allows), then re-arm lane-wait"
         grep -q '^relaunch ' <<<"$new" \
