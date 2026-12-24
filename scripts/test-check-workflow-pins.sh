@@ -113,6 +113,25 @@ if [ -r "$d/probe" ]; then
 else
   unreadable 'an unreadable file (mode 000)' "printf 'on: push\\n' > bad.yml; chmod 000 bad.yml" 'unreadable'
 fi
+# A listing that fails part-way (find cannot descend into a mode-000 subdir of a plain tree) is red,
+# never a green over the files it did print. Root descends anyway, so the case is skipped there.
+d="$T/perm"; mkdir -p "$d/dir"; chmod 000 "$d/dir"
+if ls "$d/dir" >/dev/null 2>&1; then
+  chmod 755 "$d/dir"
+  echo "  SKIP: a listing that fails — this user lists mode-000 dirs (root)"
+else
+  chmod 755 "$d/dir"
+  d="$(tree "      - uses: actions/checkout@$SHA # v7.0.1")"; mkdir "$d/.github/workflows/sub"; chmod 000 "$d/.github/workflows/sub"
+  bash "$GATE" --root "$d" > "$T/list.out" 2>&1; rc=$?; out="$(cat "$T/list.out")"
+  chmod 755 "$d/.github/workflows/sub"
+  if [ "$rc" -ne 1 ]; then no "a listing that fails exits 1 — exited $rc: $out"
+  else case "$out" in *"cannot list the workflow files"*) ok 'a listing that fails is red and named' ;; *) no "a listing that fails: cause not named: $out" ;; esac; fi
+fi
+# A scan that prints no counts line (awk failing, shimmed through PATH) is a problem, never zero refs.
+shim="$T/shim"; mkdir -p "$shim"; printf '#!/bin/sh\nexit 1\n' > "$shim/awk"; chmod +x "$shim/awk"
+d="$(tree "      - uses: actions/checkout@$SHA # v7.0.1")"
+if out="$(PATH="$shim:$PATH" bash "$GATE" --root "$d" 2>&1)"; then no 'a scan with no result — gate stayed green'
+else case "$out" in *"$WFILE: cannot read — the scan produced no result"*) ok 'a scan with no result is red and named' ;; *) no "a scan with no result: cause not named: $out" ;; esac; fi
 
 echo "== coverage"
 d="$(tree "      - uses: actions/checkout@$SHA # v7.0.1")"
