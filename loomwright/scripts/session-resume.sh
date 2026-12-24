@@ -194,7 +194,7 @@ SOURCE="$(printf '%s' "$INPUT" | jq -r '.source // empty' 2>/dev/null || true)"
 # markers older than 7 days for OTHER sessions are pruned (never this session's). Every step is
 # silent and none can end the hook. SR_SID / SR_LIVE stay set only when the marker landed —
 # config_advisory_line below runs only then (a marker this hook could not write is not news to relay).
-SR_SID="$(printf '%s' "$INPUT" | jq -r '.session_id // empty | strings' 2>/dev/null || true)"
+SR_SID="$(printf '%s' "$INPUT" | jq -r -s 'if length == 1 and (.[0] | type) == "object" then (.[0].session_id // empty | strings) else empty end' 2>/dev/null || true)"
 SR_LIVE=""
 if [ -n "$SR_SID" ] && . "$(dirname "$SR_SELF")/guard-backstop.sh" 2>/dev/null \
    && bs_valid_sid "$SR_SID" && declare -F lw_hooks_live_dir >/dev/null 2>&1 \

@@ -567,13 +567,14 @@ sn_config_check() {
   else
     out="$(bash "$HERE/config-integrity.sh" check --project "$ROOT" --session-id "$SID" --json </dev/null 2>/dev/null)"; rc=$?
   fi
-  s="$(printf '%s' "$out" | "$JQ" -r 'if type == "object" then (.status // empty | strings) else empty end' 2>/dev/null)"
+  # slurped and held to exactly ONE object document: zero or several documents read unreadable
+  s="$(printf '%s' "$out" | "$JQ" -r -s 'if length == 1 and (.[0] | type) == "object" then (.[0].status // empty | strings) else empty end' 2>/dev/null)"
   SN_CI_STATUS=unreadable; SN_CI_ITEM=""; SN_CI_MSG=""
   case "$rc:$s" in
     0:match|0:absent|1:unreadable|1:cli_below_min|1:hooks_not_loaded|1:drift)
       SN_CI_STATUS="$s"
-      SN_CI_ITEM="$(printf '%s' "$out" | "$JQ" -r '(.items // [])[0] // empty | "\(.kind // "?"):\(.name // "?") \(.why // "?")" | .[0:300]' 2>/dev/null | head -n 1)"
-      SN_CI_MSG="$(printf '%s' "$out" | "$JQ" -r '.message // empty | strings | .[0:600]' 2>/dev/null | head -n 1)" ;;
+      SN_CI_ITEM="$(printf '%s' "$out" | "$JQ" -r -s '(.[0].items // [])[0] // empty | "\(.kind // "?"):\(.name // "?") \(.why // "?")" | .[0:300]' 2>/dev/null | head -n 1)"
+      SN_CI_MSG="$(printf '%s' "$out" | "$JQ" -r -s '.[0].message // empty | strings | .[0:600]' 2>/dev/null | head -n 1)" ;;
     *)
       case "$s" in
         ''|*[!a-z_]*) SN_CI_ITEM="config-integrity.sh:answer $([ -n "$out" ] && echo unrecognised || echo empty) (exit $rc)" ;;

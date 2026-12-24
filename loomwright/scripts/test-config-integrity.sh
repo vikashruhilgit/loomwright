@@ -342,6 +342,22 @@ printf '{"schema_version":2,"cli":{"version":"%s"}}\n' "$FLOOR" > "$(APPROVED)"
 ci "$FLOOR" check --session-id "$S" --json;              run_unreadable "approved file of an unknown schema_version" malformed
 printf '{"schema_version":1,"cli":{"version":7}}\n' > "$(APPROVED)"
 ci "$FLOOR" check --session-id "$S" --json;              run_unreadable "approved cli.version not a string" malformed
+# several JSON documents in one file read malformed — never the document that happens to pass
+printf '{"schema_version":1,"cli":{"version":"%s"}}\n{"x":1}\n' "$FLOOR" > "$(APPROVED)"
+ci "$FLOOR" check --session-id "$S" --json;              run_unreadable "two-document approved file (valid first)" malformed
+printf '{"x":1}\n{"schema_version":1,"cli":{"version":"%s"}}\n' "$FLOOR" > "$(APPROVED)"
+ci "$FLOOR" check --session-id "$S" --json;              run_unreadable "two-document approved file (valid last)" malformed
+printf '{"schema_version":1,"cli":{"version":"%s"}}\n{"schema_version":1,"cli":{"version":"%s"}}\n' "$FLOOR" "$FLOOR" > "$(APPROVED)"
+ci "$FLOOR" check --session-id "$S" --json;              run_unreadable "two identical valid documents" malformed
+cp "$(APPROVED)" "$TMP/approved.multi"
+EXTRA_ENV="HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty"
+ci "$ABOVE" approve --confirm
+EXTRA_ENV=""
+eq "R1 approve on a multi-document file: exit 1" 1 "$RC"
+has "R1 approve on a multi-document file: names malformed" "$ERR" "is malformed"
+cmp -s "$TMP/approved.multi" "$(APPROVED)" && ok "R1 approve left the multi-document file byte-unchanged" || no "R1 approve rewrote the multi-document file"
+: > "$(APPROVED)"
+ci "$FLOOR" check --session-id "$S" --json;              run_unreadable "empty approved file (zero documents)" malformed
 rm -f "$(APPROVED)"
 ci "$FLOOR" check --json;                                run_unreadable "no --session-id" missing
 ci "$FLOOR" check --json --session-id;                   run_unreadable "--session-id with no value" missing
@@ -360,6 +376,13 @@ for f in config-integrity.sh run-root.sh guard-backstop.sh resolve-egress-config
 printf '{"schema_version":1,"min_cli":"two"}\n' > "$CP/docs/cli-floor.json"
 CI_REAL="$CI"; CI="$CP/scripts/config-integrity.sh"
 ci "$ABOVE" check --session-id "$S" --json;              run_unreadable "a malformed floor file" floor_unreadable
+jq -c . "$FLOOR_FILE" > "$CP/docs/cli-floor.json"; printf '{"x":1}\n' >> "$CP/docs/cli-floor.json"
+ci "$ABOVE" check --session-id "$S" --json;              run_unreadable "a two-document floor file (valid first)" floor_unreadable
+{ printf '{"x":1}\n'; jq -c . "$FLOOR_FILE"; } > "$CP/docs/cli-floor.json"
+ci "$ABOVE" check --session-id "$S" --json;              run_unreadable "a two-document floor file (valid last)" floor_unreadable
+jq -c . "$FLOOR_FILE" > "$CP/docs/cli-floor.json"
+ci "$ABOVE" check --session-id "$S" --json
+eq "R1 a single-document floor copy still reads (control)" ok "$(jf .legs.cli.status)"
 rm -f "$CP/docs/cli-floor.json"
 ci "$ABOVE" check --session-id "$S" --json;              run_unreadable "a missing floor file" floor_unreadable
 CI="$CI_REAL"

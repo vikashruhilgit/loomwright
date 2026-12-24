@@ -182,9 +182,12 @@ ci_read_cli() {
 }
 
 # ci_read_floor — prints `.min_cli` of docs/cli-floor.json (schema_version 1, N.N.N), else nothing + 1.
+# Slurped (-s) and held to exactly ONE object document: a file of zero or several JSON documents
+# reads unreadable, never the field of whichever document happens to pass.
 ci_read_floor() {
   local f
-  f="$(jq -r 'if type == "object" and .schema_version == 1 and ((.min_cli | type) == "string") then .min_cli else empty end' "$CI_FLOOR_FILE" 2>/dev/null)" || f=""
+  f="$(jq -r -s 'if length == 1 and (.[0] | type) == "object" and .[0].schema_version == 1
+      and ((.[0].min_cli | type) == "string") then .[0].min_cli else empty end' "$CI_FLOOR_FILE" 2>/dev/null)" || f=""
   ci_semver_ok "$f" || return 1
   printf '%s' "$f"
 }
@@ -198,7 +201,10 @@ ci_read_approved() {
   CI_APPROVED_FILE="$HOME/$CI_USER_REL/approved-config.json"
   if [ ! -e "$CI_APPROVED_FILE" ] && [ ! -L "$CI_APPROVED_FILE" ]; then CI_APPROVED=absent; return 0; fi
   [ -f "$CI_APPROVED_FILE" ] && [ -r "$CI_APPROVED_FILE" ] || { CI_APPROVED=unreadable; return 0; }
-  v="$(jq -r 'if type == "object" and .schema_version == 1
+  # Slurped (-s) and held to exactly ONE object document (the shape automate-next-step.sh's
+  # ns_config_integrity reads): zero or several documents read malformed, never present.
+  v="$(jq -r -s 'if length == 1 and (.[0] | type) == "object" then .[0] else null end
+    | if type == "object" and .schema_version == 1
       and ((has("cli") | not) or ((.cli | type) == "object" and ((.cli.version | type) == "string")))
       and ((has("repos") | not) or ((.repos | type) == "object"))
     then "ok\t" + (.cli.version // "") else empty end' "$CI_APPROVED_FILE" 2>/dev/null)" || v=""
@@ -465,7 +471,9 @@ ci_approve() {
   case "$plan" in unchanged*) printf 'approve: nothing changed; nothing written\n'; return 0 ;; esac
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
   if [ "$CI_APPROVED" = present ]; then
-    json="$(jq --arg v "$CI_CLI_ACTUAL" --arg ts "$ts" '.schema_version = 1 | .cli = {version: $v} | .approved_at = $ts | .repos = (.repos // {})' "$CI_APPROVED_FILE" 2>/dev/null)" || json=""
+    # -s + one-document check again: a file that gained a second document since ci_read_approved
+    # read it builds nothing (refused below), never a multi-document rewrite.
+    json="$(jq -s --arg v "$CI_CLI_ACTUAL" --arg ts "$ts" 'if length == 1 and (.[0] | type) == "object" then .[0] | .schema_version = 1 | .cli = {version: $v} | .approved_at = $ts | .repos = (.repos // {}) else empty end' "$CI_APPROVED_FILE" 2>/dev/null)" || json=""
   else
     json="$(jq -n --arg v "$CI_CLI_ACTUAL" --arg ts "$ts" '{schema_version: 1, approved_at: $ts, cli: {version: $v}, repos: {}}' 2>/dev/null)" || json=""
   fi

@@ -1769,6 +1769,7 @@ ci_r1_read() { # <driver> <answer text> <exit>
 ci_r1_read "$DRIVER" "" 0 && ok "CI R1: an empty answer (exit 0) ⇒ config_integrity_unreadable" || no "CI R1 empty: $(ci_why)"
 ci_r1_read "$DRIVER" '{"status":"fine"}' 0 && ok "CI R1: an unrecognised status (exit 0) ⇒ config_integrity_unreadable" || no "CI R1 unrecognised: $(ci_why)"
 ci_r1_read "$DRIVER" 'not json' 1 && ok "CI R1: a non-JSON answer (exit 1) ⇒ config_integrity_unreadable" || no "CI R1 non-JSON: $(ci_why)"
+ci_r1_read "$DRIVER" '{"status":"match"}[1]' 0 && ok "CI R1: a two-document answer (exit 0) ⇒ config_integrity_unreadable" || no "CI R1 two-document: $(ci_why)"
 # R6(c) — the call's non-zero exit parks even when the answer reads match (no `|| true` can turn it green)
 ci_r6c() { # <driver> <flags…>
   local drv="$1"; shift
