@@ -942,6 +942,24 @@ assert_has "D6b the refusal names the running one's --out" "$(jf "$D6_LOSE" .not
 wait_final "$D6_WIN"
 assert_eq "D6b the running one ends ok, tree clean" "0:ok:" "$WRC:$(jf "$D6_WIN" .write_status):$(tree_state)"
 reset_d
+# D6c: a live --start holds the worktree's launch lock naming --out X and has
+# not made X's state dir yet. A second --start on X refused by an EARLY check
+# (no provider-table entry: provider_unavailable, before any launch-lock check)
+# still never writes over X: stderr says so, exit 0, X as it was.
+( exec -a write-run.sh sleep 60 ) &
+D6C_FAKE=$!
+echo "$D6C_FAKE" >> "$TMP/fakes.list"
+printf 'pid=%s\nrun_id=wr-d6c-live\nout=%s\n' "$D6C_FAKE" "$TMP/out-d6c.json" > "$LOCK"
+printf '{"write_status":"running","run_id":"wr-d6c-live"}\n' > "$TMP/out-d6c.json"
+D6C_BEFORE="$(cat "$TMP/out-d6c.json")"
+mkstub d6c "printf 'early\\n' > src.txt"
+run_start d6c "no-such-provider" worker
+assert_eq "D6c an early refusal on a live lock's --out exits 0, --out untouched, no state dir" "0:$D6C_BEFORE:absent" \
+  "$RC:$(cat "$TMP/out-d6c.json"):$(present "$TMP/out-d6c.json.run")"
+assert_has "D6c it says so on stderr" "$(cat "$TMP/err-d6c")" "belongs to a detached run"
+assert_eq "D6c the live run's lock untouched" "wr-d6c-live" "$(sed -n 's/^run_id=//p' "$LOCK" 2>/dev/null)"
+kill -s KILL "$D6C_FAKE" 2>/dev/null; wait "$D6C_FAKE" 2>/dev/null
+reset_d
 
 echo ""
 echo "==== KD: the detached bound — config key, env override, default 1800, clamp 3600 ===="

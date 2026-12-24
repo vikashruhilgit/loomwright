@@ -951,14 +951,26 @@ else
   PRE_SHA="$R_PRE_SHA"
 fi
 
+# launch_lock_path — set LAUNCH_LOCK (`loomwright-write-launch` in the
+# checkout's own git dir) when unset; 1 when that git dir does not resolve.
+launch_lock_path() {
+  local gd
+  [ -n "$LAUNCH_LOCK" ] && return 0
+  gd="$(wgit rev-parse --absolute-git-dir 2>/dev/null)"
+  [ -n "$gd" ] && [ -d "$gd" ] || return 1
+  LAUNCH_LOCK="$gd/loomwright-write-launch"
+}
+
 # out_held_by_other_run — --start only: 0 when --out is another detached run's
 # (its state dir is unfinished, or the worktree's launch lock another live
 # --start holds names this --out — it may not have made its state dir yet).
+# It resolves the lock path itself, so every refusal consults the lock, the
+# ones before the first launch-lock check included.
 out_held_by_other_run() {
   local i=0
   [ "$DETACHED" = "start" ] || return 1
   run_unfinished "$OUT_FILE" && return 0
-  [ "$LAUNCH_LOCK_TAKEN" = "0" ] && [ -n "$LAUNCH_LOCK" ] && [ -e "$LAUNCH_LOCK" ] || return 1
+  [ "$LAUNCH_LOCK_TAKEN" = "0" ] && launch_lock_path && [ -e "$LAUNCH_LOCK" ] || return 1
   while [ ! -s "$LAUNCH_LOCK" ] && [ "$i" -lt 10 ]; do sleep 0.1; i=$((i + 1)); done
   [ "$(st_get out "$LAUNCH_LOCK")" = "$OUT_FILE" ] && [ "$(st_get run_id "$LAUNCH_LOCK")" != "$RUN_ID" ] \
     && pid_is_write_run "$(st_get pid "$LAUNCH_LOCK")"
