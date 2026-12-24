@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stub `claude` for test-config-integrity.sh (and the driver suites): appends its argv, one call per
+# line, to $CI_STUB_ARGV_LOG, then answers by $CI_STUB_MODE:
+#   version (default)  print $CI_STUB_VERSION_LINE, exit 0 (the line is the test's: a bare version,
+#                      a `<v> (Claude Code)` suffix form, or `garbage`)
+#   hang               exec sleep 30 (the caller's deadline must kill it)
+#   fail               print $CI_STUB_VERSION_LINE, exit 3 (a non-zero exit is never readable)
+# It never carries a version literal: the tests derive every version from docs/cli-floor.json.
+[ -n "${CI_STUB_ARGV_LOG:-}" ] && printf '%s\n' "$*" >> "$CI_STUB_ARGV_LOG"
+case "${CI_STUB_MODE:-version}" in
+  hang) exec sleep 30 ;;
+  fail) printf '%s\n' "${CI_STUB_VERSION_LINE:-}"; exit 3 ;;
+  *) printf '%s\n' "${CI_STUB_VERSION_LINE:-}"; exit 0 ;;
+esac
