@@ -144,6 +144,13 @@
 # file (not reused from elsewhere here): LOOMWRIGHT_GH_BIN names the gh binary
 # (default `gh`), the same seam name automate-helpers.sh uses.
 #
+# Also feeds the run-start config check (config-integrity.sh, part 08a). Its FIRST write, on every
+# source and in every git repo, is the hooks-live marker `<git common dir>/loomwright/hooks-live/
+# <session_id>` (the "Hooks-live marker" block below — it is the evidence `check` reads that this
+# session loaded Loomwright's hooks; it lives in the git dir, so a repo the plugin never ran in still
+# gets no `.supervisor/`). And in a plugin-active repo, on both arms, config_advisory_line relays the
+# one line `check --report` prints on a refusing status, at most once per session, within 3 s.
+#
 # INVARIANT: ALWAYS exits 0. Hook output is JSON via stdout. Silent-pass
 # on any failure (no .supervisor/, no state, missing tools) so the session
 # starts normally without diagnostic noise.
@@ -175,6 +182,29 @@ if ! command -v jq >/dev/null 2>&1; then
   exit 0
 fi
 SOURCE="$(printf '%s' "$INPUT" | jq -r '.source // empty' 2>/dev/null || true)"
+
+# ---- Hooks-live marker (config-integrity.sh's hooks_loaded leg) — THE FIRST WRITE ----------------
+# On EVERY source, before the host-mode block and the `case "$SOURCE"` below, so no later step can
+# keep it from landing: touch `<git common dir>/loomwright/hooks-live/<session_id>`. Its one path rule
+# is run-root.sh's lw_hooks_live_dir (the reader, `config-integrity.sh check`, resolves the same dir);
+# the id is checked with guard-backstop.sh's bs_valid_sid (sourced, never copied). The dir is in the
+# repo's git dir: in no worktree's file set and never under `.supervisor/`, so it creates nothing any
+# presence gate reads — in host mode too (never lw_state_dir, which would make the D1 root). Not a git
+# work tree, no or a malformed id, or a helper that failed to load ⇒ no marker, nothing written. Then
+# markers older than 7 days for OTHER sessions are pruned (never this session's). Every step is
+# silent and none can end the hook. SR_SID / SR_LIVE stay set only when the marker landed —
+# config_advisory_line below runs only then (a marker this hook could not write is not news to relay).
+SR_SID="$(printf '%s' "$INPUT" | jq -r '.session_id // empty | strings' 2>/dev/null || true)"
+SR_LIVE=""
+if [ -n "$SR_SID" ] && . "$(dirname "$SR_SELF")/guard-backstop.sh" 2>/dev/null \
+   && bs_valid_sid "$SR_SID" && declare -F lw_hooks_live_dir >/dev/null 2>&1 \
+   && SR_LIVE="$(lw_hooks_live_dir "$PWD")" && [ -n "$SR_LIVE" ]; then
+  mkdir -p "$SR_LIVE" 2>/dev/null && touch "$SR_LIVE/$SR_SID" 2>/dev/null
+  find "$SR_LIVE" -mindepth 1 -maxdepth 1 -type f -mtime +7 ! -name "$SR_SID" -delete 2>/dev/null
+  [ -f "$SR_LIVE/$SR_SID" ] || { SR_SID=""; SR_LIVE=""; }   # no marker landed ⇒ no advisory either
+else
+  SR_SID=""; SR_LIVE=""
+fi
 
 # ---- Host mode (host-mode.sh — the one resolver) -----------------------------
 # Off (LOOMWRIGHT_HOST_MODE unset / not `1`): SR_STATE is the cwd-relative
@@ -748,9 +778,56 @@ automate_inflight_lines() {
 # dropped from the end (orphaned_worktrees_block). The final cap below is a last resort for a startup
 # whose OTHER blocks alone pass the bound; it cuts from the end.
 STARTUP_MAX_CHARS=8000
+
+# config_advisory_line — the run-start config check's advisory (BOTH arms: a part of startup_arm_emit,
+# and Section 1.8 on resume/clear/compact). Relays the ONE line `config-integrity.sh check --report`
+# prints on a refusing status (the line's only home — never rebuilt here; `absent` / `match` print
+# nothing), else NOTHING. Gates: the OWN cwd-relative `.supervisor/` check (the plugin-active gate;
+# on resume it sits behind the shared bail as well), the session id and hooks-live dir the marker
+# write above resolved (SR_SID / SR_LIVE), and the once-per-session dedupe
+# `<git common dir>/loomwright/hooks-advised/<session_id>` — present ⇒ no check at all; written only
+# when a line is printed, and pruned like the markers (7 days, never this session's). The check runs
+# backgrounded under CONFIG_ADVISORY_TIMEOUT seconds (backlog_nudge_line's 0.1 s ticks + SECONDS wall
+# clock); on the deadline its children (the `claude --version` it waits on) are killed with it and
+# nothing is printed. `--report` writes nothing in the repo (config-integrity.sh's header), so this
+# helper's only writes are the dedupe file and its own temp file. A missing sibling, a timeout or
+# empty output ⇒ no line. DEFINED ABOVE THE CASE (startup_arm_emit calls it).
+CONFIG_ADVISORY_TIMEOUT=3
+config_advisory_line() {
+  [ -d ".supervisor" ] || return 0
+  [ -n "$SR_SID" ] && [ -n "$SR_LIVE" ] || return 0
+  local adv here ci tmo="$CONFIG_ADVISORY_TIMEOUT" lim tmp pid i=0 t0 l
+  adv="${SR_LIVE%/hooks-live}/hooks-advised"
+  [ -e "$adv/$SR_SID" ] && return 0   # config-advisory: already shown this session
+  here="$(cd "$(dirname "$SR_SELF")" 2>/dev/null && pwd || echo .)"
+  ci="$here/config-integrity.sh"
+  [ -r "$ci" ] || return 0
+  lim=$((tmo * 10))
+  tmp="$(mktemp "${TMPDIR:-/tmp}/sr-config.XXXXXX" 2>/dev/null)" || return 0
+  bash "$ci" check --project "$PWD" --session-id "$SR_SID" --report > "$tmp" 2>/dev/null < /dev/null &
+  pid=$!
+  t0=$SECONDS
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$i" -ge "$lim" ] || [ $((SECONDS - t0)) -gt "$tmo" ]; then
+      pkill -P "$pid" 2>/dev/null; kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+      rm -f "$tmp"; return 0   # config-advisory: deadline
+    fi
+    sleep 0.1; i=$((i + 1))
+  done
+  wait "$pid" 2>/dev/null
+  l="$(head -n 1 "$tmp" 2>/dev/null)"
+  rm -f "$tmp"
+  [ -n "$l" ] || return 0
+  mkdir -p "$adv" 2>/dev/null && touch "$adv/$SR_SID" 2>/dev/null
+  find "$adv" -mindepth 1 -maxdepth 1 -type f -mtime +7 ! -name "$SR_SID" -delete 2>/dev/null
+  printf '%s' "$l"
+  return 0
+}
+
 startup_arm_emit() {
-  local curation="" stranded="" orphans="" metahint="" watchers="" procs="" backlog="" followup="" body="" nl rest="" room part
+  local config="" curation="" stranded="" orphans="" metahint="" watchers="" procs="" backlog="" followup="" body="" nl rest="" room part
   nl=$'\n'
+  config="$(config_advisory_line 2>/dev/null)"
   curation="$(curation_nudge_line)"
   stranded="$(stranded_briefs_startup_line)"
   load_meta_hint; metahint="$META_HINT"
@@ -758,14 +835,15 @@ startup_arm_emit() {
   procs="$(proc_attention_line 2>/dev/null)"
   backlog="$(backlog_nudge_line 2>/dev/null)"
   followup="$(followup_nudge_line 2>/dev/null)"
-  for part in "$curation" "$stranded" "$metahint" "$watchers" "$procs" "$backlog" "$followup"; do
+  for part in "$config" "$curation" "$stranded" "$metahint" "$watchers" "$procs" "$backlog" "$followup"; do
     [ -n "$part" ] && rest="${rest:+$rest$nl}$part"
   done
   room=$((STARTUP_MAX_CHARS - ${#rest}))
   [ -n "$rest" ] && room=$((room - 1))
   [ "$room" -gt 0 ] || room=0
   orphans="$(orphaned_worktrees_block "$room")"
-  body="$curation"
+  body="$config"
+  [ -n "$curation" ] && body="${body:+$body$nl}$curation"
   [ -n "$stranded" ] && body="${body:+$body$nl}$stranded"
   [ -n "$orphans" ] && body="${body:+$body$nl}$orphans"
   [ -n "$metahint" ] && body="${body:+$body$nl}$metahint"
@@ -1093,6 +1171,10 @@ fi
 # one line from `proc-registry.sh summary --scan`, own line, no heading; nothing to report ⇒ nothing.
 PROCS_SR="$(proc_attention_line 2>/dev/null)"
 [ -n "$PROCS_SR" ] && append "$PROCS_SR"$'\n\n'
+# Section 1.8: the run-start config check (config-integrity.sh `check --report`) — the startup arm's
+# first part on this arm too: one line on a refusing status, once per session; otherwise nothing.
+CONFIG_SR="$(config_advisory_line 2>/dev/null)"
+[ -n "$CONFIG_SR" ] && append "$CONFIG_SR"$'\n\n'
 
 # Section 2: recent failed jobs (last 5 by mtime) ----
 if compgen -G ".supervisor/jobs/failed/*.md" > /dev/null 2>&1; then
