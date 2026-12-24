@@ -189,6 +189,30 @@
         }
       ],
       "note": "outcomes read from the run JSON `permission_denials` (three Write entries) and the files on disk (only ok.txt created); stderr carried no rule warning. The current_list arm above is the 2026-10-13 record and keeps the list probed then."
+    },
+    "absolute_path_edit_rule": {
+      "date": "2026-12-24",
+      "claude_version": "2.1.355",
+      "why": "The routed drain_fix fix worker writes its write-run.sh prompt and --out files OUTSIDE the checkout, in the per-dispatch seat scratch dir (dispatch-pr-review.sh step 6b, LOOMWRIGHT_DRAIN_SEAT_DIR). This arm records which file-rule form admits an absolute directory under dontAsk. Each arm ran the headless CLI with the drain's own flags (`--setting-sources user --strict-mcp-config --permission-mode dontAsk`) from a throwaway git repo, the dir made by `mktemp -d` under TMPDIR and resolved with `pwd -P` (macOS TMPDIR is a symlinked /var, so the rule and the written path both name the physical /private/var path).",
+      "arms": [
+        {
+          "allowed_tools": "Read,Edit(//<seat dir>/**)",
+          "results": [
+            {"command": "Write <seat dir>/prompt.txt", "outcome": "allowed"},
+            {"command": "Write <seat dir>/sub/out.json", "outcome": "allowed", "note": "`**` covers a new subdir"},
+            {"command": "Write <another TMPDIR dir>/outside.txt", "outcome": "denied"},
+            {"command": "Write ./inside.txt (the launch cwd)", "outcome": "denied", "note": "the rule grants only its own dir; Edit(./**) is what grants the checkout"}
+          ]
+        },
+        {
+          "allowed_tools": "Read,Edit(/<seat dir>/**)",
+          "results": [
+            {"command": "Write <seat dir>/prompt.txt", "outcome": "denied", "note": "a single leading `/` is project-relative, not absolute: the rule names <project>/<seat dir>/**"}
+          ]
+        }
+      ],
+      "rendered_rule": "the dispatcher writes `Edit(/${SEAT_DIR}/**)` with SEAT_DIR an absolute path, so the rendered entry is `Edit(//<physical seat dir>/**)` — the first arm's form; test-dispatch-pr-review.sh pins it",
+      "note": "outcomes read from the run JSON `permission_denials` and from the files on disk (prompt.txt and sub/out.json created in arm 1; nothing in arm 2); stderr empty in both arms"
     }
   }
 }

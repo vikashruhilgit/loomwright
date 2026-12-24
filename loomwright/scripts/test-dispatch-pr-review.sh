@@ -122,6 +122,12 @@
 #      come from session-isolation-lib.sh: a dispatcher with no library beside it launches nothing
 #      (ISOLATION_UNRESOLVED on stderr, exit 0, no DRY_RUN_DISPATCH line, no marker); mutation control: that
 #      check disabled prints a DRY_RUN_DISPATCH line with no isolation flags — 56b goes red.
+#  57. routed seats + review-only (DRY_RUN and REAL): a review-only drain's allow list holds no git push/commit/add,
+#      no Edit(./**), no write-run.sh and no seat dir rule (lens-run.sh stays) and its deny list carries
+#      Bash(git push:*); a normal one admits write-run.sh, lens-run.sh and resolve-routing.sh by absolute path; a
+#      routed REAL launch (drain_fix -> a granted stub CLI) carries `Edit(//<seat dir>/**)` for the
+#      LOOMWRIGHT_DRAIN_SEAT_DIR that exists at launch, the trap removes the dir, and the RUN_LOG header holds one
+#      `seat_routing drain_fix provider=<p> source=<s> cwd=<worktree>` line. Mutation controls per Pin mutations row.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 # MARKER-FREE ENV: a run started inside an /automate session inherits LOOMWRIGHT_RUN_ID / LOOMWRIGHT_UNATTENDED,
@@ -2773,6 +2779,149 @@ if M56="$(g55_mutant wrapper "$A56W" '--plugin-dir "$_pdir" --permission-mode')"
   else ok "56 MUTATION CONTROL: the constant dropped from the WRAPPER's real launch ⇒ 56 goes red ($F56)"; fi
   rm -f "$M56"
 else no "56 MUTATION CONTROL (real launch): mutant not built"; fi
+
+echo "== 57. routed seats + review-only: the seat launchers and scratch dir are admitted, a review-only drain holds no write rule and denies Bash(git push:*), the RUN_LOG names the drain_fix seat =="
+# g57_lists <line> — split a DRY_RUN_DISPATCH line or a stub `args=` line into G57_AT / G57_DT
+g57_lists() {
+  G57_AT="$(printf '%s' "$1" | perl -ne 'print $1 if /--allowedTools (.*?) --disallowedTools /')"
+  G57_DT="$(printf '%s' "$1" | perl -ne 'print $1 if /--disallowedTools (.*?) --agent /')"
+}
+# g57_dry <dispatcher> [home] — one DRY_RUN dispatch; G57_AT / G57_DT from its line
+g57_dry() {
+  local wd line
+  wd="$(fresh_repo)"
+  line="$( cd "$wd" && HOME="${2:-$wd/.fakehome}" LOOMWRIGHT_REVIEW_DISPATCH_DRY_RUN=1 bash "$1" "$PR" 2>/dev/null | grep '^DRY_RUN_DISPATCH: ')"
+  rm -rf "$wd"
+  g57_lists "$line"
+}
+# g57_ro_bad <scripts dir> — the write rules a review-only allow/deny pair must not hold (empty = clean); F57
+g57_ro_bad() {
+  F57=""
+  [ -n "$G57_AT" ] || { F57=" unparsed"; return 0; }
+  case "$G57_AT" in *"git push"*) F57="$F57 push" ;; esac
+  case "$G57_AT" in *"git commit"*) F57="$F57 commit" ;; esac
+  case "$G57_AT" in *"git add"*) F57="$F57 add" ;; esac
+  case ",$G57_AT," in *",Edit(./**),"*) F57="$F57 edit-checkout" ;; esac
+  case "$G57_AT" in *"write-run.sh"*) F57="$F57 write-run" ;; esac
+  case "$G57_AT" in *"Edit(//"*) F57="$F57 seat-dir-rule" ;; esac
+  case "$G57_AT" in *"Bash(bash $1/adapters/providers/lens-run.sh *)"*) ;; *) F57="$F57 lens-run-dropped" ;; esac
+  case "$G57_AT" in *"Bash(gh pr comment:*)"*) ;; *) F57="$F57 comment-dropped" ;; esac
+  case ",$G57_DT," in *",Bash(git push:*),"*) ;; *) F57="$F57 push-not-denied" ;; esac
+}
+# g57_rw_bad <scripts dir> — what a normal (non-review-only) pair must hold; F57
+g57_rw_bad() {
+  F57=""
+  [ -n "$G57_AT" ] || { F57=" unparsed"; return 0; }
+  local s
+  for s in adapters/providers/write-run.sh adapters/providers/lens-run.sh resolve-routing.sh; do
+    case "$G57_AT" in *"Bash(bash $1/$s *)"*) ;; *) F57="$F57 not-admitted:$s" ;; esac
+  done
+  case ",$G57_AT," in *",Bash(git push origin HEAD:"*) ;; *) F57="$F57 push-rule-lost" ;; esac
+  case ",$G57_AT," in *",Edit(./**),"*) ;; *) F57="$F57 edit-checkout-lost" ;; esac
+  case "$G57_DT" in *"git push"*) F57="$F57 push-denied" ;; esac
+}
+# g57_real <dispatcher> <home|-> <routed 0|1> — one REAL stubbed dispatch from a plugin root holding <dispatcher>,
+# with TMPDIR a fresh dir. Sets G57_AT/G57_DT (the runner's real args), G57_SEAT (its LOOMWRIGHT_DRAIN_SEAT_DIR or
+# `unset`), G57_SEAT_AT_LAUNCH (1 = the dir existed when the runner started), G57_SEAT_AFTER (1 = still there after
+# teardown), G57_TMP_LEFT (seat dirs left under TMPDIR), G57_HDR (the RUN_LOG), G57_WT, G57_SCRIPTS, G57_TMPP.
+g57_real() {
+  local d="$1" home="$2" routed="$3" r t h fhome
+  r="$(g54_root "$d")"; G57_SCRIPTS="$r/scripts"
+  fresh_git_repo >/dev/null
+  G57_WT="$(expected_wt_path "$FX_REPO")"; h="$(pr_hash)"
+  t="$(mktemp -d "$PROC_REG_TMP/tmp57.XXXXXX")"; G57_TMPP="$(cd "$t" && pwd -P)"
+  fhome="$FX_REPO/.fakehome"; [ "$home" = - ] || fhome="$home"
+  if [ "$routed" = 1 ]; then
+    printf '{"routing":{"seats":{"drain_fix":"grok:grok-4.7"}}}\n' > "$FX_REPO/.supervisor/config.json"
+    local eg="$fhome/.claude/loomwright"   # the user-scope grants the resolver reads (scratch HOME)
+    mkdir -p "$eg"
+    printf '{"schema_version":1,"repos":{"local:repo":{"providers":["grok"],"write_grants":{"drain_fix":["grok"]}}}}\n' > "$eg/egress.json"
+    printf '#!/bin/sh\nexit 0\n' > "$FX_BIN/grok"; chmod +x "$FX_BIN/grok"
+  fi
+  cat > "$FX_BIN/stub-claude" <<CLEOF
+#!/usr/bin/env bash
+if [ "\$1" = "--help" ]; then
+  printf -- '--permission-mode <mode> (choices: "acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")\n'
+  printf -- '--allowedTools, --allowed-tools <tools...>\n'
+  printf -- '--disallowedTools, --disallowed-tools <tools...>\n'
+  exit 0
+fi
+s="\${LOOMWRIGHT_DRAIN_SEAT_DIR:-unset}"; e=0; [ -d "\$s" ] && e=1
+printf 'cwd=%s seat=%s seat_exists=%s args=%s\n' "\$(pwd)" "\$s" "\$e" "\$*" >> "$FX_CLAUDE_LOG"
+printf '## REVIEW_HEAL_RESULT\n- schema_version: 1\n- decision: PASS\n'
+exit 0
+CLEOF
+  chmod +x "$FX_BIN/stub-claude"
+  ( cd "$FX_REPO" && env -u LOOMWRIGHT_HOST_MODE PATH="$FX_BIN:$PATH" HOME="$fhome" TMPDIR="$t" \
+      LOOMWRIGHT_DRAIN_SEAT_DIR=/inherited-never-used LOOMWRIGHT_CLAUDE_BIN="$FX_BIN/stub-claude" \
+      bash "$r/scripts/dispatch-pr-review.sh" "$PR" >/dev/null 2>&1 )
+  wait_for_file_content "$FX_CLAUDE_LOG" "cwd=$G57_WT" 15 >/dev/null 2>&1 || true
+  wait_for_teardown "$FX_REPO" "$G57_WT" "$FX_REPO/.supervisor/review-dispatch/$h.lock" || true
+  local line; line="$(grep -F "cwd=$G57_WT " "$FX_CLAUDE_LOG" 2>/dev/null | head -n 1)"
+  g57_lists "$line"
+  G57_SEAT="$(printf '%s' "$line" | sed -n 's/^cwd=[^ ]* seat=\([^ ]*\) .*/\1/p')"
+  G57_SEAT_AT_LAUNCH="$(printf '%s' "$line" | sed -n 's/.* seat_exists=\([01]\) .*/\1/p')"
+  G57_SEAT_AFTER=0; [ "$G57_SEAT" != unset ] && [ -n "$G57_SEAT" ] && [ -e "$G57_SEAT" ] && G57_SEAT_AFTER=1
+  G57_TMP_LEFT="$(ls -1 "$t" 2>/dev/null | grep -c '^loomwright-drain-seat-' || true)"
+  G57_HDR="$(cat "$FX_REPO"/.supervisor/logs/review-pr-dispatch-*.log 2>/dev/null || true)"
+  rm -rf "$(dirname "$FX_REPO")" "$r" "$t"
+}
+SHORT57="$(pr_hash | cut -c1-12)"
+# 57a/57b — DRY_RUN: review-only (a permissive regime) and normal
+PH57="$(permissive_home)"
+g57_dry "$DISPATCH" "$PH57"; g57_ro_bad "$HERE"
+if [ -z "$F57" ]; then ok "57a: DRY_RUN review-only — no git push/commit/add, no Edit(./**), no write-run.sh, no seat dir rule; lens-run.sh + gh pr comment stay; deny list carries Bash(git push:*)"
+else no "57a: DRY_RUN review-only lists wrong ⇒$F57 (at='$G57_AT' dt='$G57_DT')"; fi
+g57_dry "$DISPATCH"; g57_rw_bad "$HERE"
+case "$G57_AT" in *"Edit(//"*) F57="$F57 seat-dir-rule-in-dry-run" ;; esac
+if [ -z "$F57" ]; then ok "57b: DRY_RUN normal — write-run.sh, lens-run.sh and resolve-routing.sh admitted by absolute path, exact push + Edit(./**) kept, no push deny, no seat dir rule (DRY_RUN makes no dir)"
+else no "57b: DRY_RUN normal lists wrong ⇒$F57 (at='$G57_AT' dt='$G57_DT')"; fi
+# 57c — REAL review-only (permissive HOME, no routing): no write rule, push denied, no seat dir, the inherited
+# LOOMWRIGHT_DRAIN_SEAT_DIR dropped, and the RUN_LOG records the unrouted seat
+g57_real "$DISPATCH" "$PH57" 0; g57_ro_bad "$G57_SCRIPTS"
+[ "$G57_SEAT" = unset ] || F57="$F57 seat-env=$G57_SEAT"
+[ "$G57_TMP_LEFT" = 0 ] || F57="$F57 seat-dir-made"
+[ "$(printf '%s\n' "$G57_HDR" | grep -cxF "seat_routing drain_fix provider=claude source=default cwd=$G57_WT")" = 1 ] || F57="$F57 header-seat-line"
+if [ -z "$F57" ]; then ok "57c: REAL review-only — the runner's lists hold no write rule and deny Bash(git push:*), no seat dir and no LOOMWRIGHT_DRAIN_SEAT_DIR, RUN_LOG: seat_routing drain_fix provider=claude source=default"
+else no "57c: REAL review-only wrong ⇒$F57 (at='$G57_AT' dt='$G57_DT' hdr='$G57_HDR')"; fi
+# 57d — REAL routed (drain_fix -> grok, granted, stub CLI on PATH): the seat launchers and the ONE scratch dir rule
+# for the dir that exists at launch (`Edit(//<physical dir>/**)`, drain-allowlist-probe.json absolute_path_edit_rule),
+# the dir removed at teardown, and exactly one RUN_LOG seat line resolved from the worktree (the run-root link)
+g57_real_routed_bad() {
+  g57_rw_bad "$G57_SCRIPTS"
+  case "$G57_SEAT" in "$G57_TMPP/loomwright-drain-seat-$SHORT57-"?*) ;; *) F57="$F57 seat-env=$G57_SEAT" ;; esac
+  case ",$G57_AT," in *",Edit(/$G57_SEAT/**),"*) ;; *) F57="$F57 seat-rule-missing" ;; esac
+  case "$G57_AT" in *"Edit(//"*) ;; *) F57="$F57 seat-rule-not-absolute" ;; esac
+  [ "$G57_SEAT_AT_LAUNCH" = 1 ] || F57="$F57 seat-dir-absent-at-launch"
+  [ "$G57_SEAT_AFTER" = 0 ] || F57="$F57 seat-dir-left-after-exit"
+  [ "$(printf '%s\n' "$G57_HDR" | grep -c '^seat_routing drain_fix ')" = 1 ] || F57="$F57 seat-line-count"
+  [ "$(printf '%s\n' "$G57_HDR" | grep -cxF "seat_routing drain_fix provider=grok source=config cwd=$G57_WT")" = 1 ] || F57="$F57 header-seat-line"
+}
+g57_real "$DISPATCH" - 1; g57_real_routed_bad
+if [ -z "$F57" ]; then ok "57d: REAL routed — write-run.sh/lens-run.sh admitted, the seat dir rule names the dir that existed at launch ($G57_SEAT), gone after exit; RUN_LOG: seat_routing drain_fix provider=grok source=config cwd=<worktree>"
+else no "57d: REAL routed wrong ⇒$F57 (seat='$G57_SEAT' at='$G57_AT' hdr='$G57_HDR')"; fi
+# mutation controls (Pin mutations, dispatcher rows)
+g57_mut() { # <tag> <anchor> <replacement> <check: dry-ro|dry-rw|real-routed|real-ro> <what>
+  local m
+  if ! m="$(g55_mutant "57$1" "$2" "$3")"; then no "57 MUTATION CONTROL ($5): mutant not built"; return 0; fi
+  case "$4" in
+    dry-ro) g57_dry "$m" "$PH57"; g57_ro_bad "$(dirname "$m")" ;;
+    dry-rw) g57_dry "$m"; g57_rw_bad "$(dirname "$m")" ;;
+    real-ro) g57_real "$m" "$PH57" 0; g57_ro_bad "$G57_SCRIPTS" ;;
+    real-routed) g57_real "$m" - 1; g57_real_routed_bad ;;
+  esac
+  if [ -n "$F57" ]; then ok "57 MUTATION CONTROL: $5 ⇒ red ($F57)"; else no "57 MUTATION CONTROL ($5): stayed green"; fi
+  rm -f "$m"
+}
+g57_mut ro-allow 'drain_review_only && ro=1' ':' dry-ro "the review-only branch of build_allowed_tools deleted"
+g57_mut ro-deny "if drain_review_only; then printf '%s,Bash(git push:*)'" "if false; then printf '%s,Bash(git push:*)'" dry-ro "the review-only branch of build_disallowed_tools deleted"
+g57_mut ro-deny-real "if drain_review_only; then printf '%s,Bash(git push:*)'" "if false; then printf '%s,Bash(git push:*)'" real-ro "the review-only deny branch deleted (REAL launch)"
+g57_mut always-ro 'drain_review_only() { [ "${IS_FORK:-}" = "true" ] || [ "$REGIME_REFUSED" -eq 1 ]; }' 'drain_review_only() { true; }' dry-rw "the review-only predicate flipped to always-true"
+g57_mut write-run 'lens-run.sh adapters/providers/write-run.sh"' 'lens-run.sh"' dry-rw "adapters/providers/write-run.sh deleted from DRAIN_SCRIPTS"
+g57_mut seat-rule '[ -z "${SEAT_DIR:-}" ] || scripts="${scripts},Edit(/${SEAT_DIR}/**)"' ':' real-routed "the seat dir Edit( rule deleted"
+g57_mut seat-rm '  [ -z "$_seat" ] || rm -rf "$_seat" 2>/dev/null || true' '  :' real-routed "the trap's seat dir rm -rf deleted"
+g57_mut seat-line "  printf 'seat_routing drain_fix" "  : 'seat_routing drain_fix" real-routed "the RUN_LOG seat_routing printf deleted"
+rm -rf "$PH57"
 
 echo
 echo "RESULT: $pass passed, $fail failed"

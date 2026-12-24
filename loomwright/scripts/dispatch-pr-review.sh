@@ -140,14 +140,16 @@
 #
 #   PERMISSIONS — pinned, never inherited (red-team-hardening item 01, decisions R1/R2).
 #   Both `claude` invocation sites (the DRY_RUN_DISPATCH diagnostic printf below, and
-#   the real launch inside the WRAPPER heredoc) read the SAME shared constants/function
+#   the real launch inside the WRAPPER heredoc) read the SAME shared constant/functions
 #   — `PERMISSION_MODE` ("dontAsk" — verified against a real `claude --help` run this
 #   session, CLI 2.1.278: "dontAsk - Don't prompt for permissions, deny if not
 #   pre-approved" — the one headless mode that honours an explicit --allowedTools
 #   allowlist without ever auto-approving beyond it, unlike `auto`/`acceptEdits`/
 #   `bypassPermissions`),
-#   `DISALLOWED_TOOLS` (WebFetch, WebSearch, and edits to the worktree's git
-#   pointer, its host-tool settings dir and its MCP config), and `build_allowed_tools()` (Read, Grep, Glob, Task,
+#   `build_disallowed_tools()` (the `DISALLOWED_TOOLS` base: WebFetch, WebSearch, and
+#   edits to the worktree's git pointer, its host-tool settings dir and its MCP config;
+#   a REVIEW-ONLY drain — a fork PR, or `regime=permissive_refused` — adds
+#   `Bash(git push:*)`), and `build_allowed_tools()` (Read, Grep, Glob, Task,
 #   `Edit(./**)` scoped to the drain worktree, `Bash(git fetch|checkout|add|commit:*)`,
 #   — path-scoped file rules are `Edit(<path>)` ONLY: the CLI matches file permission
 #   checks against Edit rules for every file-editing tool (Write included) and ignores
@@ -158,12 +160,21 @@
 #   `git push` — `Bash(gh pr view|diff|comment:*)`, `Bash(jq *)`, one absolute-path
 #   `Bash(bash <scripts>/<name> *)` per drain script (GitHub API reads via the
 #   read-only `drain-gh-read.sh`; NO raw `gh api` entry, which would admit a merge; the claim entries: exactly seven
-#   `<scripts>/pr-claim.sh <sub> *` — assert, scope, holder, session-check, take, renew-if-due, release),
+#   `<scripts>/pr-claim.sh <sub> *` — assert, scope, holder, session-check, take, renew-if-due, release;
+#   the routed seats' launchers `adapters/providers/write-run.sh` and `lens-run.sh` and the
+#   read-only `resolve-routing.sh` are drain scripts like the rest), one absolute-path
+#   `Edit(/<dir>/**)` for the per-dispatch seat scratch dir (step ⑥b:
+#   `LOOMWRIGHT_DRAIN_SEAT_DIR`, where a routed fix worker writes its write-run.sh prompt and
+#   --out files outside the checkout; real launch only, removed by the trap),
 #   plus any test/lint runner double-declared in BOTH
 #   `.supervisor/config.json .drain_allowed_commands[]` (repo scope) AND the user-scope
 #   `~/.claude/loomwright/drain-allowlist.json` for this repo slug — a repo-only entry
 #   is ignored with one log line, decision R2: an opt-in never lives in a file the repo
-#   alone can write). If this `claude` build's `--help` no longer advertises a headless
+#   alone can write). A REVIEW-ONLY drain (the same predicate that exports
+#   `LOOMWRIGHT_PR_IS_FORK=1`, `drain_review_only`) gets no write rule at all: no
+#   `Edit(./**)`, no `git add` / `git commit` / `git push`, no write-run.sh and no seat
+#   scratch dir — its push is denied by the tool list, not only by the driver's step
+#   choice. If this `claude` build's `--help` no longer advertises a headless
 #   allowlist-honouring mode (`--permission-mode` / `dontAsk` / `--allowedTools` /
 #   `--disallowedTools` all present), the dispatcher exits 0 printing
 #   `PERMISSION_REGIME_UNPINNABLE` and does NOT dispatch (decision R1 — refuse, don't
@@ -317,11 +328,12 @@ if [ -z "$PR_URL" ]; then
 fi
 
 # ---- Pinned permission regime (red-team-hardening item 01, decisions R1/R2) --
-# PERMISSION_MODE / DISALLOWED_TOOLS are STATIC constants; ALLOWED_TOOLS is built
-# by ONE shared function (build_allowed_tools) so BOTH invocation sites — the
+# PERMISSION_MODE / DISALLOWED_TOOLS are STATIC constants (DISALLOWED_TOOLS is the
+# deny list's base); the allow and deny lists are built by ONE shared function each
+# (build_allowed_tools, build_disallowed_tools) so BOTH invocation sites — the
 # DRY_RUN_DISPATCH diagnostic printf below and the real launch inside the WRAPPER
-# heredoc further down — read the identical construction. Never two
-# independently-typed strings (see header PERMISSIONS section).
+# heredoc further down — read the identical construction, review-only narrowing
+# included. Never two independently-typed strings (see header PERMISSIONS section).
 PERMISSION_MODE="dontAsk"
 # ISOLATION_FLAGS (header ISOLATION FLAGS): word-split on purpose at both sites; no value holds a space or a glob.
 # The value comes from session-isolation-lib.sh, the one definition every isolated launcher sources; a missing
@@ -376,7 +388,13 @@ drain_allowed_commands_extra() {
 # prose without adding it here fails test-dispatch-pr-review.sh (drift guard).
 # review-heal-next-step.sh is the drain loop's driver (automate-speed/12): the
 # runner calls it, and it runs the other drain scripts itself as subprocesses.
-DRAIN_SCRIPTS="drain-gh-read.sh drain-rounds.sh drain-subfloor-decision.sh fix-floor.sh wait-for-checks.sh ci-run-probe.sh classify-bot-review.sh wrap-external-text.sh rules-gate-verdict.sh release-refold.sh guard-arm.sh notify-desktop.sh send-webhook.sh dispatch-pr-postmortem.sh review-heal-next-step.sh checks-rollup.sh"
+# The routed seats (docs/PROVIDER_ROUTING.md): the runner resolves its reviewer seats
+# with resolve-routing.sh (read-only), a routed reviewer runs lens-run.sh, a routed
+# fix worker runs write-run.sh. The drift guard's `scripts/<name>` grep cannot see a
+# nested `adapters/providers/` path, so test-dispatch-pr-review.sh pins these by name.
+# DRAIN_WRITE_SCRIPTS is the subset a review-only drain drops (build_allowed_tools).
+DRAIN_SCRIPTS="drain-gh-read.sh drain-rounds.sh drain-subfloor-decision.sh fix-floor.sh wait-for-checks.sh ci-run-probe.sh classify-bot-review.sh wrap-external-text.sh rules-gate-verdict.sh release-refold.sh guard-arm.sh notify-desktop.sh send-webhook.sh dispatch-pr-postmortem.sh review-heal-next-step.sh checks-rollup.sh resolve-routing.sh adapters/providers/lens-run.sh adapters/providers/write-run.sh"
+DRAIN_WRITE_SCRIPTS="adapters/providers/write-run.sh"
 DRAIN_SCRIPT_DIR="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 # DRAIN_PLUGIN_ROOT — the plugin copy the runner LOADS, pinned with --plugin-dir at
 # both invocation sites. Every allowlisted script rule names DRAIN_SCRIPT_DIR, while
@@ -412,9 +430,25 @@ DRAIN_PLUGIN_ROOT="$(cd "$DRAIN_SCRIPT_DIR/.." 2>/dev/null && pwd)"
 #     extra refspec (`... main`) and no `--force` can ride along.
 #   - No `*` before a trailing `:*`: the legacy prefix form treats it as a
 #     literal character, so `Bash(gh api repos/*:*)` matched nothing.
+#   - The seat scratch dir (SEAT_DIR, step ⑥b) is one absolute-path rule,
+#     `Edit(/<abs dir>/**)` — a leading `//` is the CLI's absolute-path form (a single
+#     `/` is relative to the project root); probed, drain-allowlist-probe.json
+#     `absolute_path_edit_rule`. Present only when the dir exists (real launch).
+#   - REVIEW-ONLY (drain_review_only): no Edit(./**), no git add/commit/push, no
+#     DRAIN_WRITE_SCRIPTS entry and no seat dir rule; reads, PR comments and the
+#     other plugin scripts stay. build_disallowed_tools adds the push deny.
+# drain_review_only — the ONE review-only predicate: a fork PR (IS_FORK, read at step ④)
+# or a refused permission regime. On the DRY_RUN path IS_FORK is not read yet, so the
+# preview narrows on REGIME_REFUSED alone (the same as its LOOMWRIGHT_PR_IS_FORK=1).
+drain_review_only() { [ "${IS_FORK:-}" = "true" ] || [ "$REGIME_REFUSED" -eq 1 ]; }
+build_disallowed_tools() {
+  if drain_review_only; then printf '%s,Bash(git push:*)' "$DISALLOWED_TOOLS"; else printf '%s' "$DISALLOWED_TOOLS"; fi
+}
 build_allowed_tools() {
-  local href="${1:-HEAD_REF}" s scripts=""
+  local href="${1:-HEAD_REF}" s scripts="" ro=0
+  drain_review_only && ro=1
   for s in $DRAIN_SCRIPTS; do
+    if [ "$ro" -eq 1 ]; then case " $DRAIN_WRITE_SCRIPTS " in *" $s "*) continue ;; esac; fi
     scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/${s} *)"
   done
   scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/automate-helpers.sh escalation-cause *)"
@@ -432,6 +466,12 @@ build_allowed_tools() {
   for s in assert scope holder session-check take renew-if-due release; do
     scripts="${scripts},Bash(bash ${DRAIN_SCRIPT_DIR}/pr-claim.sh ${s} *)"
   done
+  if [ "$ro" -eq 1 ]; then
+    printf 'Read,Grep,Glob,Task,Bash(git fetch:*),Bash(git checkout:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
+      "$scripts" "$(drain_allowed_commands_extra)"
+    return 0
+  fi
+  [ -z "${SEAT_DIR:-}" ] || scripts="${scripts},Edit(/${SEAT_DIR}/**)"
   printf 'Read,Grep,Glob,Task,Edit(./**),Bash(git fetch:*),Bash(git checkout:*),Bash(git add:*),Bash(git commit:*),Bash(git push origin HEAD:%s),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(jq *)%s%s' \
     "$href" "$scripts" "$(drain_allowed_commands_extra)"
 }
@@ -729,9 +769,11 @@ if [ -n "$DRY_RUN" ]; then
   if [ "$REGIME_REFUSED" -eq 1 ]; then
     ENV_PREFIX="${ENV_PREFIX}LOOMWRIGHT_PR_IS_FORK=1 "
   fi
+  # No seat scratch dir here (DRY_RUN creates nothing), so the preview carries no seat dir rule.
   DRY_ALLOWED_TOOLS="$(build_allowed_tools "")"
+  DRY_DISALLOWED_TOOLS="$(build_disallowed_tools)"
   printf 'DRY_RUN_DISPATCH: %snohup %s -p --plugin-dir %s %s --permission-mode %s --allowedTools %s --disallowedTools %s --agent %s --session-id %s %s\n' \
-    "$ENV_PREFIX" "$CLAUDE_BIN" "$DRAIN_PLUGIN_ROOT" "$ISOLATION_FLAGS" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS" "$DISALLOWED_TOOLS" "$RUNNER" "$GUARD_SESSION_ID" "$PR_URL"
+    "$ENV_PREFIX" "$CLAUDE_BIN" "$DRAIN_PLUGIN_ROOT" "$ISOLATION_FLAGS" "$PERMISSION_MODE" "$DRY_ALLOWED_TOOLS" "$DRY_DISALLOWED_TOOLS" "$RUNNER" "$GUARD_SESSION_ID" "$PR_URL"
   printf 'DRY_RUN_GUARD_ARM: %s\n' "$GUARD_SESSION_ID"
   printf 'ts=%s\turl=%s\tregime=%s\n' "$TIMESTAMP" "$PR_URL" "$REGIME_LABEL" > "$MARKER" 2>/dev/null || true
   exit 0
@@ -1014,8 +1056,28 @@ case "$MARKER" in
   /*) MARKER_ABS="$MARKER" ;;
   *)  MARKER_ABS="$MAIN_GITDIR/$MARKER" ;;
 esac
+# The drain's `drain_fix` write seat, resolved the way the drain sees it: from INSIDE the
+# worktree, after the run-root mark above (resolve-routing.sh follows the link to the run
+# root's config). One `seat_routing drain_fix provider=<p> source=<config|route|default>
+# cwd=<dir>` line, the same form the drain driver prints on stderr, so the owner reads the
+# fix commits' author from this log. SOURCE route_flag/flag read `route`; a resolver that
+# answers nothing reads as Claude/default (its own fail-closed direction). Resolved before
+# the header group, so a failed resolve never splits the header.
+SEAT_OUT="$( cd "$WT_PATH" 2>/dev/null && bash "$DRAIN_SCRIPT_DIR/resolve-routing.sh" seat drain_fix 2>/dev/null </dev/null )" || SEAT_OUT=""
+if printf '%s\n' "$SEAT_OUT" | grep -q '^SEAT=drain_fix$'; then
+  SEAT_PROVIDER="$(printf '%s\n' "$SEAT_OUT" | sed -n 's/^PROVIDER=//p' | head -n 1)"
+  case "$(printf '%s\n' "$SEAT_OUT" | sed -n 's/^SOURCE=//p' | head -n 1)" in
+    config) SEAT_SOURCE=config ;;
+    route_flag|flag) SEAT_SOURCE=route ;;
+    *) SEAT_SOURCE=default ;;
+  esac
+else
+  SEAT_PROVIDER=claude; SEAT_SOURCE=default
+  log "resolve-routing.sh seat drain_fix gave no answer in $WT_PATH — RUN_LOG records provider=claude source=default"
+fi
 if ! {
   printf 'DISPATCHED\tts=%s\turl=%s\tuntil_mergeable=%s\trunner=%s\tregime=%s\n' "$TIMESTAMP" "$PR_URL" "$UNTIL_MERGEABLE" "$RUNNER" "$REGIME_LABEL"
+  printf 'seat_routing drain_fix provider=%s source=%s cwd=%s\n' "$SEAT_PROVIDER" "$SEAT_SOURCE" "$WT_PATH"
   printf '# marker: %s\n' "$MARKER"
   printf '# worktree: %s (isolated sibling, detached HEAD @ %s)\n' "$WT_PATH" "$HEAD_SHA"
   printf '# detached `claude -p` buffers stdout until exit — an otherwise-empty body below this\n'
@@ -1134,8 +1196,8 @@ fi
 # A permissive/unreadable ambient permission regime (decision R1, REGIME_REFUSED
 # above) degrades the runner the SAME way — LOOMWRIGHT_PR_IS_FORK=1 — even for a
 # same-repo PR, so the drain never pushes under a regime it could not establish
-# as safe.
-if [ "$IS_FORK" = "true" ] || [ "$REGIME_REFUSED" -eq 1 ]; then
+# as safe. The predicate is drain_review_only — the one the allow/deny lists narrow on.
+if drain_review_only; then
   export LOOMWRIGHT_PR_IS_FORK=1
   if [ "$IS_FORK" = "true" ]; then
     log "fork/cross-repo PR — runner degrades to review-only (no push to origin)"
@@ -1146,6 +1208,32 @@ else
   export LOOMWRIGHT_PR_IS_FORK=0
 fi
 [ -n "$HEAD_REF" ] && export LOOMWRIGHT_PR_HEAD_REF="$HEAD_REF"
+
+# ---- ⑥b the seat scratch dir (header PERMISSIONS; after the marker, before the launch) ----
+# A routed `drain_fix` fix worker writes its write-run.sh prompt and --out files OUTSIDE the
+# checkout (docs/PROVIDER_ROUTING.md §"Write seats": a file inside makes the tree dirty).
+# ONE dir per dispatch, its physical path (`pwd -P`: macOS TMPDIR is a symlinked /var) in
+# LOOMWRIGHT_DRAIN_SEAT_DIR and in one `Edit(/<dir>/**)` allow rule; the wrapper's trap
+# removes it after the worktree and before the lock. A review-only drain gets none (it has
+# no write seat). A failed mktemp, or a path the comma/space-separated tool list cannot
+# carry, is one log line and the launch goes on with no dir, no rule and the variable
+# unset — a routed write seat then fails its launch visibly, never a silent Claude write.
+SEAT_DIR=""
+unset LOOMWRIGHT_DRAIN_SEAT_DIR
+if ! drain_review_only; then
+  _seat_mk="$(mktemp -d "${TMPDIR:-/tmp}/loomwright-drain-seat-${PR_HASH_SHORT}-XXXXXX" 2>/dev/null)" || _seat_mk=""
+  [ -z "$_seat_mk" ] || SEAT_DIR="$(cd "$_seat_mk" 2>/dev/null && pwd -P)" || SEAT_DIR=""
+  case "$SEAT_DIR" in
+    /*) case "$SEAT_DIR" in *[!A-Za-z0-9._/-]*) SEAT_DIR="" ;; esac ;;
+    *) SEAT_DIR="" ;;
+  esac
+  if [ -n "$SEAT_DIR" ]; then
+    export LOOMWRIGHT_DRAIN_SEAT_DIR="$SEAT_DIR"
+  else
+    log "seat scratch dir not created (mktemp -d under ${TMPDIR:-/tmp} failed or its path is not rule-safe) — no LOOMWRIGHT_DRAIN_SEAT_DIR, a routed drain_fix seat will fail its launch"
+    [ -z "$_seat_mk" ] || rm -rf "$_seat_mk" 2>/dev/null || true
+  fi
+fi
 
 # Bounded prune of provably-stale DISPATCHER-OWNED worktree paths only. `git
 # worktree prune` removes administrative entries for worktree dirs that no longer
@@ -1204,8 +1292,8 @@ esac
 # intermediate state (git unlinks it before this shell forks the two rm's), so
 # "worktree gone, lock still present" is a legitimate window of a few forks —
 # sync on the lock (test-worktree-salvage.sh AC-7c/AC-7d pin both facts).
-# $9/${10}/${11} carry the PINNED permission regime — the SAME PERMISSION_MODE /
-# DISALLOWED_TOOLS constants and build_allowed_tools() function the DRY_RUN
+# $9/${10}/${11} carry the PINNED permission regime — the SAME PERMISSION_MODE
+# constant and build_allowed_tools() / build_disallowed_tools() functions the DRY_RUN
 # diagnostic printf above reads (header PERMISSIONS section; "Real-path binding"
 # AC — this is the REAL production invocation, not merely the diagnostic).
 # ALLOWED_TOOLS_REAL is built with the ACTUAL resolved HEAD_REF (known since
@@ -1221,6 +1309,7 @@ esac
 # dispatching session's run id when that session has one and none otherwise (never
 # invented here, never blanked). The DRY_RUN_DISPATCH line does not show the marker.
 ALLOWED_TOOLS_REAL="$(build_allowed_tools "${HEAD_REF:-HEAD_REF}")"
+DISALLOWED_TOOLS_REAL="$(build_disallowed_tools)"
 # Process registry (af/39e): proc-registry.sh, resolved ABSOLUTE like SALVAGE_BIN and
 # handed to the wrapper as its positional ${16}; the wrapper registers ITSELF
 # (`$$`) and then its runner session (owner = the wrapper), both kind drain — the cap is
@@ -1229,9 +1318,11 @@ ALLOWED_TOOLS_REAL="$(build_allowed_tools "${HEAD_REF:-HEAD_REF}")"
 # `--plugin-dir` (the copy whose scripts ALLOWED_TOOLS_REAL admits; step ②c checked it).
 # ${18} (`_iso`) is ISOLATION_FLAGS, the SAME constant the DRY_RUN_DISPATCH line prints, expanded
 # unquoted (`$_iso`) so its words reach claude as separate arguments.
+# ${19} (`_seat`) is SEAT_DIR (step ⑥b, empty when none): the trap removes it after the
+# worktree removal and before the lock, so the order salvage -> worktree -> lock-last holds.
 PROC_REGISTRY_BIN="$(cd "$(dirname "$0")" 2>/dev/null && pwd -P)/proc-registry.sh"
 WRAPPER='
-_mg="$1"; _wt="$2"; _lock="$3"; _bin="$4"; _runner="$5"; _pr="$6"; _log="$7"; _salvage="$8"; _pmode="$9"; _atools="${10}"; _dtools="${11}"; _marker="${12}"; _notify="${13}"; _webhook="${14}"; _sid="${15}"; _reg="${16}"; _pdir="${17}"; _iso="${18}"
+_mg="$1"; _wt="$2"; _lock="$3"; _bin="$4"; _runner="$5"; _pr="$6"; _log="$7"; _salvage="$8"; _pmode="$9"; _atools="${10}"; _dtools="${11}"; _marker="${12}"; _notify="${13}"; _webhook="${14}"; _sid="${15}"; _reg="${16}"; _pdir="${17}"; _iso="${18}"; _seat="${19}"
 trap_cleanup() {
   _rc="$_exit_code"
   cd "$_mg" 2>/dev/null || cd / 2>/dev/null || true
@@ -1240,6 +1331,7 @@ trap_cleanup() {
   [ -n "$_out" ] && printf "salvage (review-drain teardown): %s\n" "$_out" >>"$_log" 2>/dev/null || true
   git -C "$_mg" worktree remove --force "$_wt" >/dev/null 2>&1 || true
   rm -rf "$_wt" 2>/dev/null || true
+  [ -z "$_seat" ] || rm -rf "$_seat" 2>/dev/null || true
   rm -rf "$_lock" 2>/dev/null || true
 
   # ---- DEATH DETECTION (red-team-hardening item 04) --------------------
@@ -1322,7 +1414,7 @@ wait "$_cp"; _exit_code=$?
 while kill -0 "$_cp" 2>/dev/null; do wait "$_cp"; _exit_code=$?; done
 exit "$_exit_code"
 '
-( nohup bash -c "$WRAPPER" _ "$MAIN_GITDIR" "$WT_PATH" "$LOCK_DIR_ABS" "$CLAUDE_BIN" "$RUNNER" "$PR_URL" "$RUN_LOG_ABS" "$SALVAGE_BIN" "$PERMISSION_MODE" "$ALLOWED_TOOLS_REAL" "$DISALLOWED_TOOLS" "$MARKER_ABS" "$NOTIFY_BIN" "$WEBHOOK_BIN" "$GUARD_SESSION_ID" "$PROC_REGISTRY_BIN" "$DRAIN_PLUGIN_ROOT" "$ISOLATION_FLAGS" >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
+( nohup bash -c "$WRAPPER" _ "$MAIN_GITDIR" "$WT_PATH" "$LOCK_DIR_ABS" "$CLAUDE_BIN" "$RUNNER" "$PR_URL" "$RUN_LOG_ABS" "$SALVAGE_BIN" "$PERMISSION_MODE" "$ALLOWED_TOOLS_REAL" "$DISALLOWED_TOOLS_REAL" "$MARKER_ABS" "$NOTIFY_BIN" "$WEBHOOK_BIN" "$GUARD_SESSION_ID" "$PROC_REGISTRY_BIN" "$DRAIN_PLUGIN_ROOT" "$ISOLATION_FLAGS" "$SEAT_DIR" >/dev/null 2>&1 & ) >/dev/null 2>&1 || true
 
 log "dispatched review-pr-runner for $PR_URL (worktree: $WT_PATH, log: $RUN_LOG)"
 exit 0
