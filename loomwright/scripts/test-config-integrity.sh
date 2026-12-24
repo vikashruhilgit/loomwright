@@ -356,6 +356,21 @@ EXTRA_ENV=""
 eq "R1 approve on a multi-document file: exit 1" 1 "$RC"
 has "R1 approve on a multi-document file: names malformed" "$ERR" "is malformed"
 cmp -s "$TMP/approved.multi" "$(APPROVED)" && ok "R1 approve left the multi-document file byte-unchanged" || no "R1 approve rewrote the multi-document file"
+# approve's own re-check: the file reads one valid document, then gains a second between ci_read_approved
+# and the rewrite (a `claude` wrapper appends it during the version read, the one call in between) ⇒
+# nothing built, exit 1, the file left as the race made it — never a multi-document rewrite.
+printf '{"schema_version":1,"cli":{"version":"%s"}}\n' "$FLOOR" > "$(APPROVED)"
+RACE_BIN="$TMP/race-bin"; mkdir -p "$RACE_BIN"
+printf '#!/usr/bin/env bash\nprintf %s >> %s\nexec %s "$@"\n' "'{\"x\":1}\\n'" "'$(APPROVED)'" "'$BIN/claude'" > "$RACE_BIN/claude"
+chmod +x "$RACE_BIN/claude"
+BIN_REAL="$BIN"; BIN="$RACE_BIN"
+EXTRA_ENV="HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty"
+ci "$ABOVE" approve --confirm
+EXTRA_ENV=""; BIN="$BIN_REAL"
+eq "R1 approve, file gained a second document mid-run: exit 1" 1 "$RC"
+has "R1 approve, file gained a second document mid-run: builds nothing" "$ERR" "could not build the approved file"
+eq "R1 approve, file gained a second document mid-run: left as two documents" 2 "$(jq -s length "$(APPROVED)" 2>/dev/null)"
+eq "R1 approve, file gained a second document mid-run: the approved version is unchanged" "$FLOOR" "$(jq -r -s '.[0].cli.version' "$(APPROVED)" 2>/dev/null)"
 : > "$(APPROVED)"
 ci "$FLOOR" check --session-id "$S" --json;              run_unreadable "empty approved file (zero documents)" malformed
 rm -f "$(APPROVED)"

@@ -2513,6 +2513,33 @@ hl_run "$HOOK" "$r" "$(hl_payload startup '../x')" >/dev/null
 hl_run "$HOOK" "$r" "$(hl_payload startup '..')" >/dev/null
 [ ! -e "$r/.git/loomwright" ] && [ ! -e "$r/.git/x" ] && ok "(hl4) no session id, '../x' or '..' ⇒ no marker (bs_valid_sid)" \
   || no "(hl4) bad ids wrote: $(find "$r/.git/loomwright" "$r/.git/x" 2>/dev/null | tr '\n' ' ')"
+# A payload that is not exactly ONE JSON object (SR_SID's slurped one-document read) ⇒ no marker, rc 0:
+# two documents with the id in the first, two with it in the last, and an array wrapping the object.
+# Each its own repo and session id; a valid single-object payload in a fresh repo is the control.
+for hm in md1 md2 arr; do
+  r="$(new_repo)"
+  case "$hm" in
+    md1) p="$(hl_payload startup hl4-md1)"$'\n''{"x":1}' ;;
+    md2) p='{"x":1}'$'\n'"$(hl_payload startup hl4-md2)" ;;
+    arr) p="[$(hl_payload startup hl4-arr)]" ;;
+  esac
+  out="$(hl_run "$HOOK" "$r" "$p")"
+  [ "$(lastrc)" = 0 ] && [ ! -e "$(hl_live "$r")/hl4-$hm" ] && [ ! -e "$r/.git/loomwright" ] \
+    && ok "(hl4) a payload that is not one object ($hm) ⇒ no hooks-live marker, rc 0" \
+    || no "(hl4) $hm: rc=$(lastrc) wrote: $(find "$r/.git/loomwright" 2>/dev/null | tr '\n' ' ')"
+done
+r="$(new_repo)"; hl_run "$HOOK" "$r" "$(hl_payload startup hl4-one)" >/dev/null
+[ "$(lastrc)" = 0 ] && [ -f "$(hl_live "$r")/hl4-one" ] && ok "(hl4) control: a single-object payload still writes its marker" \
+  || no "(hl4) control: rc=$(lastrc) no marker for a single-object payload"
+# mutant: SR_SID read back to the plain per-document jq ⇒ the two-document payload's first id lands.
+awk '/^SR_SID="\$\(printf/{print "SR_SID=\"$(printf '"'"'%s'"'"' \"$INPUT\" | jq -r '"'"'.session_id // empty | strings'"'"' 2>/dev/null || true)\""; next} {print}' \
+  "$HOOK" > "$BM/hl4md.sh"
+if gate_mutant "$HOOK" "$BM/hl4md.sh" "(hl4) SR_SID read per document"; then
+  d="$(hl_dir "$BM/hl4md.sh")"; r="$(new_repo)"
+  hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl4-mdm)"$'\n''{"x":1}' >/dev/null
+  [ -f "$(hl_live "$r")/hl4-mdm" ] && ok "(hl4) mutant: a per-document SR_SID read writes the two-document payload's marker — (hl4) turns red" \
+    || no "(hl4) per-document SR_SID mutant did not discriminate"
+fi
 
 # (hl5) E3: host mode, with and without LOOMWRIGHT_HOST_STATE_DIR ⇒ the same git-dir marker as off mode,
 # the check reads it, and no D1 root is created (lw_gate_state_dir_existing still returns 2).
