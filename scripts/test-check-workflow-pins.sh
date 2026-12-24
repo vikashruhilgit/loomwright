@@ -128,6 +128,55 @@ else case "$out" in *"found 0 workflow files"*) ok 'zero workflow files is red' 
 d="$T/none"; mkdir -p "$d"
 if bash "$GATE" --root "$d" >/dev/null 2>&1; then no 'no .github/workflows dir must not be green'; else ok 'no .github/workflows dir is red'; fi
 
+echo "== no file name is dropped by the listing (git checkout and plain tree)"
+PINNED="      - uses: actions/checkout@$SHA # v7.0.1"
+NONASCII="$(printf 'd\303\251ploy.yml')"; TABNAME="$(printf 'a\ttab.yml')"; NLNAME="$(printf 'nl\nx.yml')"
+# wf <dir> <name> <step line> — write .github/workflows/<name> whose line 4 is <step line>.
+wf() { mkdir -p "$(dirname "$1/.github/workflows/$2")"; printf 'jobs:\n  j:\n    steps:\n%s\n' "$3" > "$1/.github/workflows/$2"; }
+# gitinit <dir> — a hermetic fixture repo: identity, signing and hooks set in the repo, never globally.
+gitinit() {
+  git -C "$1" init -q && git -C "$1" config user.name fixture && git -C "$1" config user.email fixture@example.invalid &&
+    git -C "$1" config commit.gpgsign false && git -C "$1" config core.hooksPath /dev/null
+}
+gitcommit() { git -C "$1" add -A && git -C "$1" commit -q -m fixture; }
+# expect_red <label> <dir> <needle>... — the gate fails and prints every <needle>.
+expect_red() {
+  local label="$1" d="$2" out n; shift 2
+  if out="$(bash "$GATE" --root "$d" 2>&1)"; then no "$label — gate stayed green: $out"; return; fi
+  for n in "$@"; do case "$out" in *"$n"*) ;; *) no "$label — did not print '$n': $out"; return ;; esac; done
+  ok "$label"
+}
+for mode in committed untracked; do
+  d="$T/git-$mode"; mkdir -p "$d"; gitinit "$d"
+  wf "$d" ok.yml "$PINNED"; wf "$d" "$NONASCII" '      - uses: actions/checkout@v7'; wf "$d" "$TABNAME" '      - uses: actions/checkout@main'
+  [ "$mode" = untracked ] || gitcommit "$d"
+  expect_red "git checkout ($mode): a non-ASCII and a tab name are scanned, not dropped" "$d" \
+    ".github/workflows/$NONASCII:4: actions/checkout@v7 — pinned to a tag" \
+    ".github/workflows/$TABNAME:4: actions/checkout@main — pinned to a tag"
+done
+d="$T/git-green"; mkdir -p "$d"; gitinit "$d"
+wf "$d" ok.yml "$PINNED"; wf "$d" "$NONASCII" "$PINNED"; wf "$d" "$TABNAME" "$PINNED"; gitcommit "$d"
+if out="$(bash "$GATE" --root "$d" 2>&1)"; then
+  case "$out" in *"PASS — 3 workflow file(s), 3 uses: ref(s) checked"*) ok 'git checkout: pinned odd names are green and all counted' ;;
+    *) no "git checkout green: expected 3 files and 3 refs counted: $out" ;; esac
+else no "git checkout green: gate fired: $out"; fi
+# Each further name is a way a listed file used to be (or could be) dropped; both listing modes.
+for mode in git plain; do
+  d="$T/names-$mode"; mkdir -p "$d"; [ "$mode" = plain ] || gitinit "$d"
+  wf "$d" ok.yml "$PINNED"; wf "$d" "$NLNAME" '      - uses: actions/checkout@v7'
+  wf "$d" 'b\s.yml' '      - uses: actions/checkout@v6'; wf "$d" UP.YML '      - uses: actions/checkout@v5'
+  wf "$d" sub/deep.yaml '      - uses: actions/checkout@v4'
+  [ "$mode" = plain ] || gitcommit "$d"
+  expect_red "$mode tree: a newline, backslash, upper-case-extension and subdirectory name are scanned" "$d" \
+    ".github/workflows/$NLNAME:4: actions/checkout@v7 — pinned to a tag" \
+    '.github/workflows/b\s.yml:4: actions/checkout@v6 — pinned to a tag' \
+    '.github/workflows/UP.YML:4: actions/checkout@v5 — pinned to a tag' \
+    '.github/workflows/sub/deep.yaml:4: actions/checkout@v4 — pinned to a tag'
+done
+# A name that smuggles a fake counts line into the offender output must not zero the problem count.
+d="$T/forge"; mkdir -p "$d"; wf "$d" "$(printf 'f\n@@counts 0 0 0 0 0\nz.yml')" '      - uses: actions/checkout@v7'
+expect_red 'a file name carrying a fake counts line cannot zero the count' "$d" 'FAIL — 1 problem(s) above'
+
 echo "== arguments"
 bash "$GATE" --root >/dev/null 2>&1; rc=$?
 if [ "$rc" -eq 2 ]; then ok '--root with no value exits 2'; else no "--root with no value exited $rc"; fi
