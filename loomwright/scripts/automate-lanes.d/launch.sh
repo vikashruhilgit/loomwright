@@ -45,8 +45,16 @@ _lanes_admission_machine() {
 # pid reads alive (lanes_proc_alive), so two overlapping lane-launch / lane-answer calls for one lane
 # never both spawn: the second waits, then sees the lane running and is refused. Never held across
 # the session-id wait, and never taken twice by one process.
-LN_LAUNCH_LOCKED=0
-_lanes_launch_lock() { _lt_lock "$LN_TABLE.$LN_LANE.launch" || return 1; LN_LAUNCH_LOCKED=1; }   # LAUNCHLOCK
+# A refusal's reason is left in LN_LOCK_WHY, for the caller to print.
+LN_LAUNCH_LOCKED=0; LN_LOCK_WHY=""
+# lane-remove holds it from before its last refusal checks until the lane is gone, and so does lane-scope-decide defer /
+# drop: a launch that waited for it meanwhile finds no lane, and is refused here instead of starting a session in a deleted directory.
+_lanes_launch_lock() {
+  LN_LOCK_WHY="launch lock busy (another command is working on this lane)"
+  _lt_lock "$LN_TABLE.$LN_LANE.launch" || return 1; LN_LAUNCH_LOCKED=1   # LAUNCHLOCK
+  [ ! -s "$LN_DIR/.supervisor/lane.json" ] || return 0
+  _lanes_launch_unlock; LN_LOCK_WHY="the lane was removed while this call waited for its launch lock"; return 1
+}
 _lanes_launch_unlock() { [ "$LN_LAUNCH_LOCKED" = 1 ] || return 0; _lt_unlock "$LN_TABLE.$LN_LANE.launch"; LN_LAUNCH_LOCKED=0; }
 
 # ---- gate opt-out carry (launch contract 3a) --------------------------------------------------------
@@ -307,7 +315,7 @@ _lanes_spawn() {
   # process registry (af/39e), through _lanes_register; its --expect waits past nohup's exec itself. The _lane-run
   # wrapper is a WRAPPER KIND (proc-registry.sh header): this entry is the wrapper's, the wrapper registers its
   # session itself (LOOMWRIGHT_LANE_RUN_KIND above)
-  _lanes_register --pid "$pid" --kind lane --purpose "_lane-run wrapper of lane $LN_LANE of $LN_PARENT $label" --lane "$LN_DIR" --run-id "$LN_RUN" --expect "_lane-run $LN_DIR " --stop-hint "kill -TERM $pid (the _lane-run wrapper TERMs its headless session)"
+  _lanes_register --pid "$pid" --kind lane --purpose "_lane-run wrapper of lane $LN_LANE of $LN_PARENT $label" --lane "$LN_DIR" --run-id "$LN_RUN" --expect "_lane-run $LN_DIR " --stop-hint "kill -TERM $pid (the _lane-run wrapper TERMs its headless session, then the lane's phase session)"
   _lanes_sampler_ensure
   s="$(_lanes_await_init "$LN_LOG" "$off" "$pid")"
   [ -n "$s" ] && _lt_set "$LN_TABLE" "$LN_LANE" 7 "$s"
@@ -343,14 +351,21 @@ _lanes_run_prog() {
 # _lane-run <lane_dir> <log> <died> <stdin> -- <cmd...> — the nohup wrapper (its argv carries the lane dir).
 # LOOMWRIGHT_LANE_RUN_KIND (lane | phase, set by the launcher, never passed on to the session): the wrapper
 # registers its background session in proc-registry.sh under that kind, owner = this wrapper (WRAPPER KINDS).
+# A TERM (INT, HUP) is passed on to the session. A LANE wrapper that got one then ends the lane's phase sessions too
+# (phase.sh _lanes_phases_end): they are detached, so the driver's end alone left them running and spending. Only
+# after the driver has ended, so it cannot start another; and this wrapper still lives meanwhile, so no relaunch of
+# the lane can start under it. A driver that ends any other way leaves its phase running: a resume picks it up.
+# Limits: a driver that ignores the TERM keeps this wrapper waiting, its phase untouched, and a TERM in the instant the
+# wrapper exits is lost; lane-remove --stop covers both. A phase whose recorded start time no longer reads the same (the
+# machine changed time zone since) is not proven and runs on, with nothing said; lane-remove refuses, naming it.
 lanes_run_wrapper() {
-  local dir="$1" log="$2" died="$3" in="$4" off cp n rc=0 kind="${LOOMWRIGHT_LANE_RUN_KIND:-}"; shift 4; [ "${1:-}" = "--" ] && shift
+  local dir="$1" log="$2" died="$3" in="$4" off cp n rc=0 kind="${LOOMWRIGHT_LANE_RUN_KIND:-}" termed=0; shift 4; [ "${1:-}" = "--" ] && shift
   unset LOOMWRIGHT_LANE_RUN_KIND
   off="$(wc -c < "$log" 2>/dev/null | tr -d ' ')"; off="${off:-0}"
   cd "$dir" || exit 1
   "$@" < "$in" &
   cp=$!
-  trap 'kill -TERM "$cp" 2>/dev/null' TERM INT HUP
+  trap 'termed=1; kill -TERM "$cp" 2>/dev/null' TERM INT HUP
   # the session's own registry entry (_lanes_register), backgrounded so its bounded --expect wait never delays the
   # wait below; a lane's session is tied to the lane dir, a phase's to its checkout
   local -a ra=()
@@ -363,12 +378,14 @@ lanes_run_wrapper() {
   fi
   wait "$cp"; rc=$?
   while kill -0 "$cp" 2>/dev/null; do wait "$cp"; rc=$?; done
+  trap 'termed=1' TERM INT HUP   # the session is gone: its pid may be another process's by now
   # a COUNT, never a pipeline's exit status: under this script's `pipefail`, `tail | grep -q` exits 141 whenever
   # grep's first-match exit SIGPIPEs tail mid-stream (a result line followed by more output than a pipe holds),
   # which read as "no result line" — a false `.died` on a session that finished (wave 7, lane L22). `grep -c`
   # reads to EOF, so tail is never cut off, and the decision reads the number, not the pipe
   n="$(tail -c +"$((off + 1))" "$log" 2>/dev/null | grep -c '"type": *"result"')"
   case "$n" in ''|*[!0-9]*|0) printf 'died_at\t%s\nexit\t%s\n' "$(now_utc)" "$rc" > "$died" ;; esac
+  [ "$kind:$termed" != lane:1 ] || ( _lane_ctx "$dir" && _lanes_phases_end "$LN_DIR" "$LN_RUN" ) >/dev/null 2>&1 </dev/null   # LANE-STOP-ENDS-PHASES
   exit "$rc"
 }
 
@@ -408,7 +425,7 @@ lanes_launch() {
     return 3
   fi
   if ! _lanes_launch_lock; then
-    echo "lane-launch: refused — $LN_LANE — launch lock busy (another launch of this lane is in flight)"
+    echo "lane-launch: refused — $LN_LANE — $LN_LOCK_WHY"
     # nothing locked, queued or spawned; a note says so like every other refused launch (exit 1 kept)
     [ -n "$LN_NOTE_FILE" ] && _lanes_note_undelivered "$LN_LANE" not_launched "the launch did not start (exit 1, first line above)"
     return 1
@@ -556,7 +573,7 @@ _lanes_launch_go() {
       _lanes_spawn "/loomwright:automate --resume $LN_RUN$ch" "$rsid" "(resume $LN_RUN in its last session $rsid)" || return 1
       if [ -n "$LN_SPAWN_SID" ] || kill -0 "$LN_SPAWN_PID" 2>/dev/null; then return 0; fi
       echo "lane-launch: $LN_LANE — session $rsid could not be resumed (exited with no session); falling back to a fresh session"
-      _lanes_launch_lock || { echo "lane-launch: refused — $LN_LANE — launch lock busy (another launch of this lane is in flight)"; return 1; }
+      _lanes_launch_lock || { echo "lane-launch: refused — $LN_LANE — $LN_LOCK_WHY"; return 1; }
       if lanes_proc_alive "$(_lt_get "$LN_TABLE" "$LN_LANE" 5)" "$(_lt_get "$LN_TABLE" "$LN_LANE" 6)" "$LN_DIR"; then
         echo "lane-launch: refused — $LN_LANE — already running (pid $(_lt_get "$LN_TABLE" "$LN_LANE" 5))"; return 1
       fi

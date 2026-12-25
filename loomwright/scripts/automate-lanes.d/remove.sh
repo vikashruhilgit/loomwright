@@ -9,6 +9,38 @@ _lanes_stop_pid() { # <pid> <label> — TERM, then KILL after the grace period
   echo "lane-remove: stopped $2 (pid $p)"
 }
 
+# _lanes_children <pid> — the pids of its direct children, one per line.
+_lanes_children() { ps -A -o pid=,ppid= 2>/dev/null | awk -v p="$1" '$2 == p { print $1 }'; }
+
+# _lanes_stop_wrapper <pid> <proof cmd…> — stop a `_lane-run` wrapper and the session under it: TERM (the wrapper passes
+# it on), then KILL after the grace. The proof is re-run before every signal, so a recycled pid is never signalled. The
+# KILL goes to the SESSION first: a KILLed wrapper passes nothing on, and its session would run on with nothing left
+# that names it. The session is the wrapper's own child, read while the wrapper is proven, and signalled only while it
+# still has the start time read then; the wrapper's helper subshells share its command line and are left out. Limit: a
+# KILLed session cannot end the commands it had in the background; those run on.
+_lanes_stop_wrapper() {
+  local p="$1" g="${LOOMWRIGHT_LANES_STOP_GRACE_S:-60}" i=0 k kids="" ks; shift
+  case "$g" in ''|*[!0-9]*) g=60 ;; esac
+  "$@" || return 0
+  for k in $(_lanes_children "$p"); do
+    case "$(ps -ww -o command= -p "$k" 2>/dev/null)" in ''|*"automate-lanes.sh _lane-run "*) continue ;; esac
+    kids="$kids$k	$(ps -o lstart= -p "$k" 2>/dev/null | _trim_ws)
+"
+  done
+  "$@" || return 0
+  kill -TERM "$p" 2>/dev/null
+  while [ "$i" -lt $((g * 5)) ] && "$@"; do sleep 0.2; i=$((i + 1)); done
+  while IFS="$(printf '\t')" read -r k ks; do
+    [ -n "$k" ] && [ -n "$ks" ] && [ "$(ps -o lstart= -p "$k" 2>/dev/null | _trim_ws)" = "$ks" ] && kill -KILL "$k" 2>/dev/null
+  done <<<"$kids"
+  i=0; while [ "$i" -lt 10 ] && "$@"; do sleep 0.2; i=$((i + 1)); done   # it writes its death marker and exits
+  "$@" || return 0
+  kids="$(_lanes_children "$p")"
+  kill -KILL "$p" 2>/dev/null
+  for k in $kids; do kill -KILL "$k" 2>/dev/null; done
+  return 0
+}
+
 # The salvage readers (lane-status reads a removed lane from the copy lane_remove keeps):
 # _lanes_salvaged_sup <lanes_root> <lane> — the newest copy lane-remove kept of <lane>'s clone (its
 # `salvage/<lane>-removed-<UTC stamp>-<pid>/` dir, the clone's `.supervisor/` saved as `supervisor/`), or nothing.
@@ -62,7 +94,7 @@ _lanes_event() {
 # reword a refusal and update this case (or the test's wait list) in the same change.
 # _lanes_remove_event <refusal reason> — the reason as a fixed token, ONLY for a refusal that means
 # something is stuck (unpushed metadata, a dirty tree, unpushed commits, an unreadable status, a
-# failed salvage). The normal waits — a live process or watcher, an open question, a gone PR — send
+# failed salvage, a process it cannot prove). The normal waits — a live process, phase session or watcher, an open question, a gone PR — send
 # nothing: fleet-closeout re-runs lane-remove on every --resume and they clear by themselves.
 _lanes_remove_event() {
   local c
@@ -75,6 +107,7 @@ _lanes_remove_event() {
     "metadata mode unknown"*|"metadata status unreadable"*|*"unreadable"*) c=status_unreadable ;;
     "salvage "*) c=salvage_failed ;;
     *"still alive after --stop") c=stop_failed ;;
+    "unproven "*) c=unproven_process ;;   # does not clear by itself, unlike a live process
     # --abandon's own record: an owner typed it, but a failed stamp / move / push leaves the lane stuck
     "could not write the ABANDONED stamp"*|"could not move "*) c=abandon_record_failed ;;
     "metadata push failed"*|"evidence-gated trail push failed"*) c=abandon_push_failed ;;
@@ -162,11 +195,48 @@ _lanes_remove_refusals() {
   return 0
 }
 
+# _lanes_remove_lock — in lanes_remove's scope: take the lane's launch lock (kept until the lane is removed or the removal
+# refused: _refuse lets it go) and read under it that nothing of the lane started meanwhile. Without it a resume that
+# waited on the lock while --stop ended a phase started a driver, and the lane was then deleted under it. Always BEFORE
+# the last _lanes_remove_refusals: the lock can be waited for, and its holder (a resume, lane-convert-ready) may have
+# committed work or set a marker meanwhile.
+_lanes_remove_lock() {
+  local p s
+  [ "$LN_LAUNCH_LOCKED" = 1 ] || _lanes_launch_lock || { _refuse "live launch lock — $LN_LOCK_WHY"; return 1; }
+  p="$(_lt_get "$LN_TABLE" "$L" 5)"; s="$(_lt_get "$LN_TABLE" "$L" 6)"
+  ! lanes_proc_alive "$p" "$s" "$LN_DIR" || { _refuse "live lane process (pid $p) started meanwhile; use --stop"; return 1; }
+  ! _lanes_proc_unproven "$p" "$s" "$LN_DIR" || { _refuse "unproven lane process (pid $p) started meanwhile, $LN_UNPROVEN"; return 1; }
+}
+# the end of the refusal for a process of the lane that runs but cannot be proven
+LN_UNPROVEN='still running and not signalled: its recorded start time reads differently here; re-run with the language and time zone the lane was launched in'
+
+# _lanes_remove_phases — in lanes_remove's scope, once the lane's driver has ended: end its phase sessions
+# (_lanes_phases_end) under that lock. `phases` (the ones live before the stop) are reported too: the lane's TERMed
+# wrapper ends them itself.
+_lanes_remove_phases() {
+  local ph pp left
+  _lanes_remove_lock || return 1
+  phases="$( { printf '%s\n' "$phases"; _lanes_phases_end "$LN_DIR" "$LN_RUN"; } | sort -u | grep .)"
+  left="$(_lanes_phases_live "$LN_DIR" "$LN_RUN")"
+  while IFS="$(printf '\t')" read -r ph pp; do
+    [ -z "$ph" ] || grep -qxF -- "$ph	$pp" <<<"$left" || echo "lane-remove: ended phase session $ph (pid $pp)"
+  done <<<"$phases"
+  [ -z "$left" ] && return 0
+  IFS="$(printf '\t')" read -r ph pp <<<"$left"
+  if ( _lanes_phase_at "$(cd "$LN_DIR" && pwd -P)" "$LN_RUN" "$ph" && _lanes_phase_alive ); then
+    _refuse "phase session ($ph, pid $pp) still alive after --stop"; return 1
+  fi
+  _refuse "unproven phase session ($ph, pid $pp), $LN_UNPROVEN"; return 1
+}
+
 # Order: without --stop a live process refuses first (naming it). With --stop, EVERY non-liveness
 # refusal runs BEFORE anything is stopped, so a lane that is unremovable for another reason is refused
 # with its processes untouched (never left stopped-but-refused); only then are the live processes
 # TERMed (KILL after the grace), liveness is re-evaluated, and the non-liveness refusals run once more
-# (the stopped process may have changed the lane in between) before salvage and removal.
+# (the stopped process may have changed the lane in between) before salvage and removal. The lane's phase session
+# (phase.sh, detached from the driver) is a live process of the lane like the driver: it refuses a plain lane-remove,
+# and --stop ends it after the driver. When the driver is ALREADY gone the lane is stopped, only its phase runs on:
+# --stop ends that phase before the refusals, so it ends even when the lane is then kept (unpushed work, say).
 lanes_remove() {
   local dir="" stop=0 abandon=0
   while [ "$#" -gt 0 ]; do
@@ -177,12 +247,13 @@ lanes_remove() {
     esac
   done
   _lane_ctx "$dir" || die "lane-remove: not a lane: ${dir:-<none>}"
-  local L="$LN_LANE" pid st mp mu q state rstate="" rf b u mb ms live_pid="" watchers="" ab_ok=0 exempt="" e kept=""
-  _refuse() { echo "lane-remove: refused — $L — $1"; _lanes_remove_event "$1"; return 1; }
+  local L="$LN_LANE" pid st mp mu q state rstate="" rf b u mb ms live_pid="" watchers="" phases="" ph pp ab_ok=0 exempt="" e kept=""
+  _refuse() { echo "lane-remove: refused — $L — $1"; _lanes_remove_event "$1"; _lanes_launch_unlock; return 1; }
   # >>> live-process check
   pid="$(_lt_get "$LN_TABLE" "$L" 5)"; st="$(_lt_get "$LN_TABLE" "$L" 6)"
   if lanes_proc_alive "$pid" "$st" "$LN_DIR"; then
     if [ "$stop" = 1 ]; then live_pid="$pid"; else _refuse "live claude -p process (pid $pid); use --stop"; return 1; fi
+  elif _lanes_proc_unproven "$pid" "$st" "$LN_DIR"; then _refuse "unproven lane process (pid $pid), $LN_UNPROVEN"; return 1
   fi
   # <<< live-process check
   watchers="$(_lanes_live_watchers "$LN_DIR")"
@@ -190,24 +261,43 @@ lanes_remove() {
     IFS="$(printf '\t')" read -r mp mu <<<"$watchers"   # the first live watcher
     _refuse "live merge watcher (pid $mp, $mu); use --stop"; return 1
   fi
-  [ -z "$live_pid$watchers" ] && ab_ok=1   # the abandon record is written only once nothing runs
+  # >>> live-phase check
+  phases="$(_lanes_phases_live "$LN_DIR" "$LN_RUN")"
+  if [ -n "$phases" ] && [ "$stop" = 0 ]; then
+    IFS="$(printf '\t')" read -r ph pp <<<"$phases"
+    _refuse "live phase session ($ph, pid $pp); use --stop"; return 1
+  fi
+  if [ -n "$phases" ] && [ -z "$live_pid" ]; then _lanes_remove_phases || return 1; fi
+  # <<< live-phase check
+  if [ -z "$live_pid$watchers" ]; then
+    ab_ok=1   # the abandon record is written only once nothing runs
+    _lanes_remove_lock || return 1
+  fi
   _lanes_remove_refusals || return 1   # REFUSE-BEFORE-STOP
   if [ -n "$live_pid$watchers" ]; then
-    [ -n "$live_pid" ] && _lanes_stop_pid "$live_pid" "claude -p"
+    if [ -n "$live_pid" ]; then
+      _lanes_stop_wrapper "$live_pid" lanes_proc_alive "$pid" "$st" "$LN_DIR"
+      lanes_proc_alive "$pid" "$st" "$LN_DIR" || echo "lane-remove: stopped claude -p (pid $live_pid)"
+    fi
     while IFS="$(printf '\t')" read -r mp mu; do
       [ -n "$mp" ] && _lanes_stop_pid "$mp" "merge watcher"
     done <<<"$watchers"
     if [ -n "$live_pid" ] && lanes_proc_alive "$pid" "$st" "$LN_DIR"; then
       _refuse "lane process (pid $pid) still alive after --stop"; return 1
     fi
+    [ -z "$live_pid" ] || _lanes_remove_phases || return 1   # the driver has ended: it can start no other phase
     watchers="$(_lanes_live_watchers "$LN_DIR")"
     if [ -n "$watchers" ]; then
       IFS="$(printf '\t')" read -r mp mu <<<"$watchers"   # the first live watcher
       _refuse "merge watcher (pid $mp, $mu) still alive after --stop"; return 1
     fi
     ab_ok=1
+    _lanes_remove_lock || return 1
     _lanes_remove_refusals || return 1
   fi
+  # >>> removal lock check
+  if [ -n "$(_lanes_phases_live "$LN_DIR" "$LN_RUN")" ]; then _refuse "live phase session started meanwhile; use --stop"; return 1; fi
+  # <<< removal lock check
   local sv; sv="$(_lanes_salvage "$LN_DIR" "$LN_ROOT/salvage" "$L-removed")" || { _refuse "salvage failed"; return 1; }
   # An exempted sidecar (#616) exists nowhere else once the lane is gone: prove the salvage holds it
   # byte-for-byte before removing anything (the salvage copy discards its own errors).
@@ -220,11 +310,12 @@ lanes_remove() {
   # (the whole-run ceiling's only record of a removed lane) — plain and --abandon alike, once per lane.
   local prf="$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md"
   if _lanes_single_parent "$prf"; then _lanes_tokens_record "$prf" "$L" "$LN_DIR" "$LN_RUN" >/dev/null; fi
-  rm -rf "$LN_DIR" || { echo "lane-remove: could not remove $LN_DIR" >&2; return 1; }
+  rm -rf "$LN_DIR" || { echo "lane-remove: could not remove $LN_DIR" >&2; _lanes_launch_unlock; return 1; }
   _lt_set "$LN_TABLE" "$L" 8 "$([ "$abandon" = 1 ] && echo abandoned || echo removed)"
+  _lanes_launch_unlock
   # why it ended (ended.sh): --abandon on a closed PR, else what the lane read when it was removed; none once it landed
   if [ "$abandon" = 1 ]; then _lanes_end_record abandon stopped "$([ "$rstate" = gone ] && echo pr_closed || echo "${rstate:-unknown}")" "" "" "$sv"
-  else e="$(_lanes_end_remove_kind "$rstate" "$([ -n "$live_pid" ] && echo 1 || echo 0)")"
+  else e="$(_lanes_end_remove_kind "$rstate" "$([ -n "$live_pid$phases" ] && echo 1 || echo 0)")"
     [ -z "$e" ] || _lanes_end_record remove "${e%%"$(printf '\t')"*}" "${e#*"$(printf '\t')"}" "" "" "$sv"; fi
   if [ "$abandon" = 1 ]; then
     # A run-file line never carries an absolute path (the branch-mode trail push scrubs home paths and
@@ -234,6 +325,30 @@ lanes_remove() {
   fi
   _lanes_event lane-remove pass removed
   echo "lane-remove: removed $L ($LN_DIR); salvage $sv$kept"
+}
+
+# _lanes_sg_remove <defer|drop> — lane-scope-decide's removal of a held lane, in its scope (`_sgr` prints the refusal):
+# under the launch lock, like lane-remove, so no launch starts in a clone being deleted; then _lanes_sg_defer (scope.sh).
+_lanes_sg_remove() {
+  local rc=0
+  _lanes_launch_lock || { _sgr "$LN_LOCK_WHY; nothing written"; return 1; }
+  if _lanes_sg_refusals; then _lanes_sg_defer "$1" || rc=$?; else rc=1; fi
+  _lanes_launch_unlock; return "$rc"
+}
+_lanes_sg_refusals() {
+  pid="$(_lt_get "$LN_TABLE" "$LN_LANE" 5)"; st="$(_lt_get "$LN_TABLE" "$LN_LANE" 6)"
+  if lanes_proc_alive "$pid" "$st" "$LN_DIR"; then _sgr "a lane process runs (pid $pid) — nothing written"; return 1; fi
+  if _lanes_proc_unproven "$pid" "$st" "$LN_DIR"; then _sgr "unproven lane process (pid $pid), $LN_UNPROVEN — nothing written"; return 1; fi
+  m="$(_lanes_runfile_fields "$rf" | cut -f2)"; [ "$m" = "$pause" ] || { _sgr "no longer held (pause_reason ${m:--}) — nothing written"; return 1; }
+  m="$(_lanes_pending_question "$LN_INBOX")" && { _sgr "awaiting_input — unanswered question $m; nothing written"; return 1; }
+  m="$(_lanes_live_watchers "$LN_DIR")"; [ -z "$m" ] || { _sgr "live merge watcher (pid ${m%%"$tab"*}); nothing written"; return 1; }
+  m="$(_lanes_phases_live "$LN_DIR" "$LN_RUN")"; [ -z "$m" ] || { _sgr "live phase session (${m%%"$tab"*}) — nothing written"; return 1; }
+  [ -z "$(git -C "$LN_DIR" status --porcelain 2>/dev/null)" ] || { _lanes_remove_event "dirty working tree"; _sgr "dirty working tree — nothing written"; return 1; }
+  for br in $(git -C "$LN_DIR" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null); do
+    m="$(git -C "$LN_DIR" rev-list --count "$br" --not --remotes=origin 2>/dev/null)" || m=""
+    case "$m" in 0) ;; *) _lanes_remove_event "branch $br: ${m:-an unreadable count of} commit(s) not on origin"; _sgr "branch $br: ${m:-an unreadable count of} commit(s) not on origin — nothing written"; return 1 ;; esac
+  done
+  return 0
 }
 
 # ==================================================================================================
@@ -461,7 +576,7 @@ lanes_convert_ready() {
   local L="$LN_LANE" rf pid st status pause pr item mb out rc list phase co cv gw cs="" did fdid nofin=""
   rf="$LN_DIR/.supervisor/automate/$LN_RUN.md"
   _cr_refuse() { _lanes_launch_unlock; echo "lane-convert-ready: refused — $L — $1"; return 1; }
-  _lanes_launch_lock || { echo "lane-convert-ready: refused — $L — launch lock busy (a launch or resume of this lane is in flight)"; return 1; }
+  _lanes_launch_lock || { echo "lane-convert-ready: refused — $L — $LN_LOCK_WHY"; return 1; }
   pid="$(_lt_get "$LN_TABLE" "$L" 5)"; st="$(_lt_get "$LN_TABLE" "$L" 6)"
   if lanes_proc_alive "$pid" "$st" "$LN_DIR"; then _cr_refuse "live lane process (pid $pid); convert only after it exits"; return 1; fi
   [ -f "$rf" ] || { _cr_refuse "no run file $LN_RUN.md"; return 1; }
