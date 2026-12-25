@@ -74,7 +74,7 @@ _lanes_phase_ctx() {
 # equals the recorded start, and its command line is this script's `_lane-run <checkout> <phase stream.log>`
 # (the log path tells one phase from another and from the checkout's own lane process).
 _lanes_phase_alive() {
-  local pid="" st="" cur cmd
+  local pid="" st="" cur
   [ -f "$PH_DIR/pid" ] || return 1
   IFS="$(printf '\t')" read -r pid st < "$PH_DIR/pid"
   case "$pid" in ''|*[!0-9]*) return 1 ;; esac
@@ -82,10 +82,69 @@ _lanes_phase_alive() {
   cur="$(ps -o lstart= -p "$pid" 2>/dev/null | _trim_ws)"
   [ -n "$cur" ] || return 1
   [ "$cur" = "$(printf '%s' "$st" | _trim_ws)" ] || return 1
-  cmd="$(ps -ww -o command= -p "$pid" 2>/dev/null)"
-  case "$cmd" in *"automate-lanes.sh _lane-run $PH_CO $PH_LOG "*) return 0 ;; esac
+  _lanes_phase_cmd "$pid"
+}
+# _lanes_phase_cmd <pid> — 0 when that process runs this phase's wrapper command line (checkout + stream log).
+_lanes_phase_cmd() {
+  case "${1:-}" in ''|*[!0-9]*) return 1 ;; esac
+  case "$(ps -ww -o command= -p "$1" 2>/dev/null)" in *"automate-lanes.sh _lane-run $PH_CO $PH_LOG "*) return 0 ;; esac
   return 1
 }
+
+# ---- ending a stopped lane's phase sessions (lane-remove --stop, and the lane's TERMed _lane-run wrapper) ----
+# _lanes_phase_at <checkout> <run_id> <phase> — sets PH_CO PH_DIR PH_LOG (what _lanes_phase_alive reads); 1 = no phase dir.
+_lanes_phase_at() {
+  PH_CO="$1"; PH_DIR="$1/.supervisor/automate/$2.phase/$3"; PH_LOG="$PH_DIR/stream.log"; [ -d "$PH_DIR" ]
+}
+# _lanes_phase_is <pid file line> — _lanes_phase_alive for exactly that recorded process: a phase launched since then
+# has another line, so a signal meant for the old one never follows the file to the new one.
+_lanes_phase_is() { [ "$(sed -n 1p "$PH_DIR/pid" 2>/dev/null)" = "$1" ] && _lanes_phase_alive; }
+
+# _lanes_phases_live <lane_dir> <run_id> — `<phase>\t<pid>` per live phase session of the lane's run. With no `ps` a
+# recorded phase reads live (_lanes_phase_alive), and so does one whose command line matches while its start time does
+# not (`ps` prints that time in the caller's language and time zone): the caller is a gate that deletes the clone, so it
+# refuses on either. Signalling needs the full proof (_lanes_phases_end).
+_lanes_phases_live() (
+  local co ph pid
+  co="$(cd "${1:-}" 2>/dev/null && pwd -P)" || return 0
+  case "${2:-}" in ''|.*|*[!A-Za-z0-9_.-]*) return 0 ;; esac
+  for ph in launch-pad supervisor drain; do
+    _lanes_phase_at "$co" "$2" "$ph" || continue
+    pid="$(sed -n 1p "$PH_DIR/pid" 2>/dev/null | cut -f1)"
+    if _lanes_phase_alive || _lanes_phase_cmd "$pid"; then printf '%s\t%s\n' "$ph" "$pid"; fi
+  done
+  return 0
+)
+
+# _lanes_phases_end <lane_dir> <run_id> — end every phase session of the lane's run that passes the proof (the recorded
+# pid, its start time, its command line: never a name pattern), and print `<phase>\t<pid>` for each one signalled.
+# ONLY once the lane's driver has ended: a live driver would start the phase again. Each phase is read twice, the second
+# time under its launch lock, so a phase-launch that already holds it has recorded its process by then. Nothing is
+# deleted: the phase dir, its log and the clone stay, and the lane can be continued. Exit 1 while one still reads live
+# (it survived, or it could not be proven, and then it was not signalled).
+# Limits: a phase-launch that outlives the driver and has not taken that lock yet starts its phase afterwards; and a
+# phase whose wrapper alone was KILLed leaves a session that only its proc-registry.sh entry names. The same holds for
+# the lane's own wrapper: KILLed alone, its driver reads ended while the session runs on, and lane-remove removes the lane.
+_lanes_phases_end() (
+  local co ph lk rec n
+  co="$(cd "${1:-}" 2>/dev/null && pwd -P)" || return 0
+  case "${2:-}" in ''|.*|*[!A-Za-z0-9_.-]*) return 0 ;; esac
+  if command -v ps >/dev/null 2>&1; then
+    for ph in launch-pad supervisor drain; do
+      _lanes_phase_at "$co" "$2" "$ph" || continue
+      lk=0
+      for n in 1 2; do
+        [ "$n" = 1 ] || { _lt_lock "$PH_DIR/launch" && lk=1; }
+        rec="$(sed -n 1p "$PH_DIR/pid" 2>/dev/null)"
+        _lanes_phase_is "$rec" || continue
+        _lanes_stop_wrapper "${rec%%"$(printf '\t')"*}" _lanes_phase_is "$rec"
+        printf '%s\t%s\n' "$ph" "${rec%%"$(printf '\t')"*}"
+      done
+      [ "$lk" = 0 ] || _lt_unlock "$PH_DIR/launch"
+    done
+  fi
+  [ -z "$(_lanes_phases_live "$co" "$2")" ]
+)
 
 # ---- live reading for lane-status (status-read.sh _lanes_lane_json): a running lane's phase session and PR ----
 # _lanes_pick_ts <runfile> — the time of the run file's last dated `picked` `## Progress` line, or nothing.
@@ -102,15 +161,12 @@ _lanes_pick_ts() {
 # file (empty when not cached yet). Prints nothing when no phase session runs or nothing can be read — and with
 # no `ps`, which _lanes_phase_alive's gate callers read as alive: an observer never names an unverified phase.
 _lanes_live_phase() (
-  local co d ph sid
+  local co ph sid
   command -v ps >/dev/null 2>&1 || return 0
   co="$(cd "${1:-}" 2>/dev/null && pwd -P)" || return 0
-  d="$co/.supervisor/automate"; [ -d "$d" ] || return 0
   case "${2:-}" in ''|.*|*[!A-Za-z0-9_.-]*) return 0 ;; esac
-  PH_CO="$co"
   for ph in drain supervisor launch-pad; do
-    PH_DIR="$d/$2.phase/$ph"; PH_LOG="$PH_DIR/stream.log"
-    if _lanes_phase_alive 2>/dev/null; then
+    if _lanes_phase_at "$co" "$2" "$ph" && _lanes_phase_alive 2>/dev/null; then
       sid="$(sed -n 1p "$PH_DIR/session" 2>/dev/null | tr -cd 'A-Za-z0-9_-')"
       printf '%s\t%s' "$ph" "$sid"; return 0
     fi
