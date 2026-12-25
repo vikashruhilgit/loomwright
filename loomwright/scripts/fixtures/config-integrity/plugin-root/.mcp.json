@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "fixdb": {
+      "command": "uvx",
+      "args": ["--from", "fixture-db-mcp==1.0.1", "fixture-db-mcp"],
+      "env": {
+        "DB_HOST": "${DB_HOST}",
+        "DB_PASS": "${DB_PASS}"
+      }
+    }
+  }
+}

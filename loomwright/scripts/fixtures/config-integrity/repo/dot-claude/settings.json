@@ -1,0 +1,5 @@
+{
+  "extraKnownMarketplaces": {
+    "projmkt": {"source": {"source": "github", "repo": "example/projmkt"}}
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "enabledPlugins": {
+    "fixplug@fixmkt": true,
+    "other@fixmkt": true,
+    "disabled@fixmkt": false,
+    "notinstalled@fixmkt": true
+  },
+  "extraKnownMarketplaces": {
+    "fixmkt": {"source": {"source": "github", "repo": "example/fixmkt"}}
+  }
+}

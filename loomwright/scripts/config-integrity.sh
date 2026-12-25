@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# config-integrity.sh — THE run-start config check (part 08a: the `cli` and `hooks_loaded` legs) and
+# config-integrity.sh — THE run-start config check (part 08a: the `cli` and `hooks_loaded` legs; part
+# 08b: the opt-in legs of §LEGS, their code in config-integrity.d/) and
 # the owner-terminal `approve` of the one user-scope approved-state file. This header is the single
 # authority for the surface table, the item kinds, the statuses and the park reasons below; docs and
 # the two drivers point here and never restate them. Schema contract:
@@ -21,7 +22,7 @@
 #   + kill — macOS has no `timeout`) and nothing else of the CLI, and never runs a hook it judges.
 #   --project <root>  the repo root to judge (default: the cwd's run root, run-root.sh `lw_run_root`)
 #   --report          the SessionStart advisory form: appends NOTHING and writes nothing anywhere (its
-#                     only file is its own temp file under TMPDIR, removed before it exits), so it can
+#                     only files are its own temp files under TMPDIR, each removed before it exits), so it can
 #                     never create `.supervisor/`. Without --json it prints exactly one line on a
 #                     refusing status (the `message`) and nothing on `match` / `absent`.
 #   Every other call (a gate call) appends one `config_integrity_check` line to
@@ -29,26 +30,37 @@
 #   fail-SAFE and separate from the fail-CLOSED decision; it never creates `.supervisor/`.
 #   jq missing ⇒ `unreadable`, printed without jq, exit 1.
 #
-# approve — prints what would be approved (`new` / `changed` / `unchanged` / `removed` items) and
+# approve — prints what would be approved (`new` / `changed` / `unchanged` / `removed` / `kept` items) and
 #   writes nothing. With --confirm it writes the approved file — ONLY from the owner's own terminal:
 #   `config_write_needs_owner_terminal` (one stderr line, exit 1, the file byte-unchanged) when
 #   the host's session variable is set (CI_SESSION_ENV below — every Claude Code tool env carries it)
 #   or stdin is not a TTY, so a run can never approve
-#   itself. Refuses (exit 1, nothing written) when the CLI version is unreadable or the approved file
-#   is malformed (move it aside first). TTY seam for self-tests only: CONFIG_INTEGRITY_TTY_SEAM=tty|notty,
+#   itself. Refuses (exit 1, nothing written, a dry run too) when the CLI version is unreadable, a
+#   leg's source is unreadable (it never records a partial picture), or the approved file is
+#   malformed (move it aside first). It replaces each leg's section under this repo's key whole (other
+#   keys kept), so a project-scoped item no longer loaded is `removed`; it MERGES each global section, so
+#   a global item this project does not load is `kept` (another project may load it; delete its key by
+#   hand to drop it), except a recorded own root, which is `removed`. TTY seam for self-tests only: CONFIG_INTEGRITY_TTY_SEAM=tty|notty,
 #   honoured ONLY when HERMETIC_TEST_ENV=1 (hermetic-test-env.sh); it never bypasses the session-variable test.
 #   Honest limit: a process that unsets that variable and allocates a pty can pass this check; it is a
 #   guard against a run approving itself by accident or by a plain command, not against a hostile host.
 #
 # THE APPROVED FILE — `~/.claude/loomwright/approved-config.json`, mode 0600 (`umask 077` + temp +
-#   rename), `schema_version: 1`. Global sections (part 08a: `cli`) plus `repos.<repo-key>` sections for
-#   project-scoped items (none in 08a; kept verbatim). The repo key is resolve-egress-config.sh's
+#   rename), `schema_version: 1`. Global sections (`cli`, plus one object per leg of CI_LEGS below,
+#   `<section>.<item name>` = the recorded item) and `repos.<repo-key>.<section>` objects for
+#   project-scoped items. The repo key is resolve-egress-config.sh's
 #   REPO_SLUG, so a lane clone (origin = the primary's URL) shares its primary's key. Keys this part
-#   does not know are kept verbatim by `approve`. A repo-relative file can only REQUEST, never grant:
+#   does not know are kept verbatim by `approve`. A leg's section that is not an object of objects
+#   reads `malformed`. A file with no section for a leg (written before that leg existed) approves
+#   nothing of its kind: every loaded item of it reads `unlisted` until one re-`approve`. A
+#   repo-relative file can only REQUEST, never grant:
 #   any `*.json` at depth <= 2 under `<root>/.supervisor/` or `<root>/.agent/` with a key path naming an
 #   approval (a key containing `approv`, any case), and any file named `approved-config.json` under
-#   them (depth <= 4), prints a `REPO_REQUESTED_APPROVAL=<relpath>[#<keypath>]` line (names only, never
-#   a value) and never changes a status — the egress.json rule.
+#   them (depth <= 4), prints a `REPO_REQUESTED_APPROVAL=<relpath>[#<keypath>]` line, and a key that
+#   "allows" an MCP server or a hook (its last key containing `allow`, its path naming `mcp`, `hook` or
+#   `server`, any case) a `REPO_REQUESTED_ALLOW=<relpath>#<keypath>` line — names only, never a value,
+#   at most 5 lines per file — and never changes a status — the egress.json rule. No leg reads a
+#   repo-relative file for an approval.
 #
 # SURFACE TABLE (host × kind × source × key; the Claude Code doc each row rests on, and its read date):
 #   | host        | kind         | source                                   | key                         | doc (read)                                              |
@@ -58,6 +70,52 @@
 #   | claude-code | cli          | the approved file (above)                | `.cli.version` (opt-in pin) | — (Loomwright's own file)                               |
 #   | claude-code | hooks_loaded | env of the checking process              | CI_BARE_ENV (below)         | `claude --help`, `--bare`: sets that variable to 1 and skips plugin hooks (2026-12-24) |
 #   | claude-code | hooks_loaded | `<git common dir>/loomwright/hooks-live/` | `<session_id>` marker file  | https://code.claude.com/docs/en/hooks §SessionStart (2026-12-24); written by session-resume.sh |
+#   | claude-code | plugin       | `~/.claude/plugins/installed_plugins.json` | `.version` 2, `.plugins["<name>@<mkt>"][]` `scope` `projectPath` `installPath` `version` | https://code.claude.com/docs/en/plugins/loading §Check which stage a plugin reached (2026-12-25) |
+#   | claude-code | plugin       | each settings scope (see `source` rows)  | `enabledPlugins` — merged key by key, the highest source naming an id wins | https://code.claude.com/docs/en/plugins/loading §Find where a plugin is enabled; https://code.claude.com/docs/en/settings-reference §enabledPlugins (2026-12-25) |
+#   | claude-code | plugin       | the effective plugin root (CI_HERE/..)   | every file + symlink under it (`content_hash`); `.claude-plugin/plugin.json` `.name` `.version` | https://code.claude.com/docs/en/plugins-reference §Environment variables `${CLAUDE_PLUGIN_ROOT}`, §manifest (2026-12-25) |
+#   | claude-code | marketplace  | `~/.claude/plugins/known_marketplaces.json` | `<name>` `source` `installLocation` (+ `<installLocation>/.claude-plugin/marketplace.json`) | https://code.claude.com/docs/en/plugins/loading §Check which stage a plugin reached (2026-12-25) |
+#   | claude-code | marketplace  | each settings scope (see `source` rows)  | `extraKnownMarketplaces`    | https://code.claude.com/docs/en/settings-reference §extraKnownMarketplaces (2026-12-25) |
+#   | claude-code | source       | `~/.claude/settings.json` (claude_user_settings), `<root>/.claude/settings.json` (claude_project_settings), `<root>/.claude/settings.local.json` (claude_local_settings) | precedence user < project < local | https://code.claude.com/docs/en/settings §Settings precedence (2026-12-25) |
+#   | claude-code | source       | managed `managed-settings.json` then `managed-settings.d/*.json` (C order) in `/Library/Application Support/ClaudeCode/` (macOS) or `/etc/claude-code/` (claude_managed_settings) | highest precedence | https://code.claude.com/docs/en/managed-settings §Split a file-based policy across teams (2026-12-25) |
+#   | claude-code | mcp_server   | `~/.claude.json` (claude_user_mcp)        | top-level `mcpServers` (user scope) | https://code.claude.com/docs/en/mcp §User scope, §Scope hierarchy and precedence (2026-12-25) |
+#   | claude-code | mcp_server   | `~/.claude.json` (claude_local_mcp)       | `projects[<root>].mcpServers` (local scope; the root as given, then its physical path) | https://code.claude.com/docs/en/mcp §Local scope (2026-12-25) |
+#   | claude-code | mcp_server   | `<root>/.mcp.json` (project_mcp_json)     | `mcpServers` (project scope) | https://code.claude.com/docs/en/mcp §Project scope (2026-12-25) |
+#   | claude-code | mcp_server   | each managed settings file (claude_managed_settings) | `managedMcpServers` (ranks above every scope) | https://code.claude.com/docs/en/managed-mcp §Provide servers through managed settings (2026-12-25) |
+#   | claude-code | mcp_server   | each loaded plugin root (plugin_mcp)      | `.mcp.json` `mcpServers`, then `.claude-plugin/plugin.json` `mcpServers` (an inline map, or `./…json` files) | https://code.claude.com/docs/en/mcp §Plugin-provided MCP servers; https://code.claude.com/docs/en/plugins-reference §mcpServers (2026-12-25) |
+#   | claude-code | hook         | each settings scope (see `source` rows)   | `hooks.<event>[].{matcher, hooks[]}` (`type`, `command` / `args`, or the handler's own fields) | https://code.claude.com/docs/en/hooks §Hook locations, §Hook handler fields, §Exec form and shell form (2026-12-25) |
+#   | claude-code | hook         | the file a command hook names             | its bytes (`script.sha256`; a symlink resolved, then hashed) | https://code.claude.com/docs/en/hooks §Reference scripts by path (2026-12-25) |
+#   | codex       | host         | `~/.codex/`, `codex` on PATH              | presence only (`hosts.codex`; nothing parsed, codex never run) | — (Loomwright's own rule: Codex is not covered) |
+#   Named by the docs and NOT applied (each makes the judged set a superset, so it can only add
+#   refusals): a `managed-mcp.json` (exclusive control), `allowedMcpServers` / `deniedMcpServers` /
+#   `disabledMcpServers`, `.mcp.json` approvals (`enabledMcpjsonServers`), `disableAllHooks`.
+#
+# OUT OF REACH (the out of reach list: what a session can load that this check cannot read, named so
+#   nobody assumes it is judged): the desktop app's plugin store (`~/Library/Application Support/Claude/`) and the
+#   `--plugin-dir` the app passes; other `--plugin-dir` arguments on a session's command line (a check
+#   inside a session cannot see them); MCP servers added at runtime that are in no config file
+#   (`--mcp-config`, an SDK host's in-process servers, the claude.ai connectors); a plugin's `.mcpb` /
+#   `.dxt` bundle or bundle URL (a bundle file under the root is covered by its content hash); hooks in
+#   skill or subagent frontmatter (covered only through their plugin's content hash, or not at all
+#   outside a plugin); `~/.claude.json` under a `CLAUDE_CONFIG_DIR`; and Codex (`hosts.codex`
+#   below — its plugins, marketplaces, MCP servers and hooks are not read).
+#
+# LEGS (the opt-in legs after `cli` / `hooks_loaded`: each judges ONLY when the approved file is
+#   `present`, else its `legs.<leg>.status` is `not_checked` and it reads nothing). CI_LEGS lists each as
+#   `<leg>:<item kind>`; `<leg>` is both the `legs.<leg>` key and the approved-file section. Its code is
+#   `ci_leg_<leg>_collect <root>` in a config-integrity.d/ part (CI_PARTS, listed by name, never
+#   globbed; a part that is missing or fails to load reads `unreadable` {tool, config-integrity.d/<part>.sh,
+#   missing} for every leg). A collector reads config files only and sets CI_LEG_ITEMS (comma-joined
+#   `{name, scope: global|repo, record, cmp, hash_key[, out][, refuse]}` objects: `record` is what
+#   `approve` writes, `cmp` the record keys compared, `hash_key` the record key (or key path) shown as
+#   `approved_hash` / `actual_hash` on `changed` when no differing `cmp` key holds a hash (else the
+#   FIRST differing one is shown: a hex value, a `{sha256}` object, or a `[{path, sha256}]` list's first
+#   differing entry, so a change to one hashed file shows that file's two hashes — `ci_leg_diff`), `out`
+#   extra item keys (each a hash or a token),
+#   `refuse` a token that keeps `approve` from recording it — check then adds one advisory line) and CI_LEG_BAD
+#   (`<kind>\t<name>\t<why>` lines, each an `unreadable` item). The compare (`ci_leg_diff`) is shared:
+#   loaded but not approved ⇒ `unlisted`, approved with a different `cmp` value ⇒ `changed`, approved
+#   but no longer loaded ⇒ `missing` — a `drift` item only for an item recorded `own: true` (Loomwright's
+#   own plugin root), else one advisory line and no refusal.
 #
 # ITEM KINDS (`items[]` = `{kind, name, why}` — names and reason tokens only, never content):
 #   cli           name `version` (why `below_min` | `changed` | `not_found` | `timeout` | `exit_nonzero`
@@ -66,7 +124,35 @@
 #                 `session_id` (why `missing` | `malformed`) | `git_common_dir` (why `unresolvable`)
 #   approved_file name `approved-config.json` (why `malformed` | `unreadable`) | `HOME` (why `unset`)
 #   project       name `root` (why `missing`)
-#   tool          name `jq` (why `missing` | `failed` — present but could not build the result)
+#   tool          name `jq` (why `missing` | `failed` — present but could not build the result) |
+#                 `config-integrity.d/<part>.sh` | `ci_leg_<leg>_collect` (why `missing`) |
+#                 `mktemp` | `sha256` (why `failed`)
+#   plugin        name `<name>@<marketplace>` (an installed_plugins.json id) or `<manifest name>@plugin-dir`
+#                 (Loomwright's own root outside the store) | `own_root` (why `unlisted` | `changed` |
+#                 `missing` | `unreadable`); `changed` adds `approved_hash` / `actual_hash` (content_hash)
+#   marketplace   name `<marketplace name>` (why `unlisted` | `changed` | `unreadable`); `changed` adds
+#                 `approved_hash` / `actual_hash` (manifest_sha256)
+#   mcp_server    name `<server>` (user / local / project / managed: one per name, the highest scope's
+#                 definition) or `plugin:<plugin id>:<server>` (why `unlisted` | `changed` | `unreadable`
+#                 — a hashed file present but unreadable); every drift item adds `source`; `changed`
+#                 adds `approved_hash` / `actual_hash` (the first differing of command_file_sha256,
+#                 script_file_sha256 and a `files` entry, else identity_sha256). approve token
+#                 `mcp_entry_unpinned` (mcp.sh `unpinned`, the pinned-launcher rule): never recorded, so
+#                 it stays `unlisted`. Honest limit: the rule reads the command and its argv only, so a
+#                 runner behind a shell wrapper (`sh -c "npx …"`) or a runner it does not name is not
+#                 judged (its identity and command file are still compared)
+#   hook          name `<event>:<script basename | handler type>:<12 hex>` (why `unlisted` | `changed` |
+#                 `unreadable`; the basename is the command word's, or an interpreter's script operand's
+#                 — never an option's value: hooks.sh `nameword`); every drift item adds `source` and
+#                 `command_sha256`; `changed` adds `approved_hash` / `actual_hash` (the first differing of
+#                 command_sha256, script.sha256 and a `files` entry, else script.sha256). Never the
+#                 command text
+#   source        name a settings source token (claude_user_settings | claude_project_settings |
+#                 claude_local_settings | claude_managed_settings) | `installed_plugins.json` |
+#                 `known_marketplaces.json` | `.mcp.json` | `claude.json` | `<plugin id>:<file>` (a
+#                 plugin's MCP file) | `mcp_servers` / `hooks` (a leg's own read failed) (why
+#                 `unreadable` | `malformed`)
+#   A name read from user config is a printable token or `<unprintable-name>` (sources.sh `tok`).
 #   Items are listed worst status first, so `items[0]` names the cause of `status`.
 #
 # STATUSES (precedence, the worst wins): unreadable > cli_below_min > hooks_not_loaded > drift > absent > match
@@ -78,11 +164,17 @@
 #   hooks_not_loaded  the bare-mode variable is set (a `--bare` session), or no hooks-live marker for the
 #                     session after one 1 s re-read. NOT opt-in
 #   drift             the approved file pins a `cli.version` that differs from the running one (opt-in:
-#                     only when the approved file holds a `cli` item); the only way past it is `approve`
+#                     only when the approved file holds a `cli` item), or a leg item is `unlisted` /
+#                     `changed` / an own-root `missing` (opt-in: the approved file is `present`); the
+#                     only way past it is `approve`
 #   absent            no approved file: proceeds with one advisory line naming `config-integrity.sh approve`
 #   match             everything read and matched
 #   Leg statuses: `legs.cli.status` ok | below_min | drift | unreadable | not_checked;
-#                 `legs.hooks_loaded.status` ok | not_loaded | unreadable | not_checked.
+#                 `legs.hooks_loaded.status` ok | not_loaded | unreadable | not_checked;
+#                 `legs.plugins.status`, `legs.marketplaces.status`, `legs.mcp_servers.status`,
+#                 `legs.hooks.status` (every CI_LEGS leg) ok | drift | unreadable | not_checked.
+#   hosts: `{}`, or `{codex: "not_covered"}` when the approved file is present and `~/.codex/` exists or
+#                 `codex` is on PATH (hooks.sh `ci_hosts_detect`; one advisory line, never a refusal).
 #
 # PARK REASONS (the call sites; no override flag, config key or env var skips the check in v1):
 #   Supervisor INIT (supervisor-next-step.sh `sn_init`, after the .supervisor/ bootstrap, before the
@@ -116,6 +208,21 @@ CI_USER_REL=.claude/loomwright     # the user-scope Loomwright dir under HOME
 # shellcheck source=guard-backstop.sh
 . "$CI_HERE/guard-backstop.sh" 2>/dev/null || true
 
+# The legs (§LEGS) and the config-integrity.d/ parts that define them, each listed by name (never
+# globbed: a stray file there is never sourced). sources.sh first: the leg parts use its readers; the
+# mcp_servers leg reads the plugin leg's loaded roots, so `plugins` runs before it.
+CI_PARTS="sources plugins mcp hooks"
+CI_LEGS="plugins:plugin marketplaces:marketplace mcp_servers:mcp_server hooks:hook"
+CI_PARTS_MISSING=""
+for _ci_part in $CI_PARTS; do
+  # shellcheck source=/dev/null
+  if [ -f "$CI_HERE/config-integrity.d/$_ci_part.sh" ] && [ -r "$CI_HERE/config-integrity.d/$_ci_part.sh" ] \
+     && [ -s "$CI_HERE/config-integrity.d/$_ci_part.sh" ] && . "$CI_HERE/config-integrity.d/$_ci_part.sh" 2>/dev/null; then :
+  else CI_PARTS_MISSING="$CI_PARTS_MISSING $_ci_part"; fi
+done
+unset _ci_part
+CI_HOSTS="{}"   # `hosts` of the result: a leg that detects a host it does not cover sets it
+
 ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm]\n' >&2; return 2; }
 
 # ci_sid_ok <id> — guard-backstop.sh's bs_valid_sid (the shape guard-arm.sh applies before an id is
@@ -147,9 +254,10 @@ ci_sev() {
   esac
 }
 
-# Items: one `<sev>\t<status>\t<kind>\t<name>\t<why>` line each (tokens only — never content).
+# Items: one `<sev>\t<status>\t<kind>\t<name>\t<why>[\t<extra>]` line each (tokens only — never
+# content). <extra> is an optional compact JSON object of additive item keys (hashes only).
 CI_ITEMS=""
-ci_item() { CI_ITEMS="${CI_ITEMS}$(ci_sev "$1")${CI_TAB}$1${CI_TAB}$2${CI_TAB}$3${CI_TAB}$4
+ci_item() { CI_ITEMS="${CI_ITEMS}$(ci_sev "$1")${CI_TAB}$1${CI_TAB}$2${CI_TAB}$3${CI_TAB}$4${5:+$CI_TAB$5}
 "; }
 
 # ci_read_cli — sets CI_CLI_ACTUAL (N.N.N) and returns 0, or sets CI_CLI_WHY and returns 1. One
@@ -192,24 +300,31 @@ ci_read_floor() {
   printf '%s' "$f"
 }
 
-# ci_read_approved — sets CI_APPROVED (absent | present | malformed | unreadable | unset) and
-# CI_APPROVED_CLI (the pinned version, empty when the file holds no `cli` item).
-CI_APPROVED=""; CI_APPROVED_CLI=""; CI_APPROVED_FILE=""
+# ci_read_approved — sets CI_APPROVED (absent | present | malformed | unreadable | unset),
+# CI_APPROVED_CLI (the pinned version, empty when the file holds no `cli` item) and CI_APPROVED_DOC
+# (the one document, compact; `{}` unless present). Every CI_LEGS section, global and under each
+# `repos.<key>`, must be an object of objects.
+CI_APPROVED=""; CI_APPROVED_CLI=""; CI_APPROVED_FILE=""; CI_APPROVED_DOC="{}"
 ci_read_approved() {
-  local v
+  local v secs="" l
+  CI_APPROVED_DOC="{}"
+  for l in $CI_LEGS; do secs="${secs:+$secs,}\"${l%%:*}\""; done
   [ -n "${HOME:-}" ] || { CI_APPROVED=unset; return 0; }
   CI_APPROVED_FILE="$HOME/$CI_USER_REL/approved-config.json"
   if [ ! -e "$CI_APPROVED_FILE" ] && [ ! -L "$CI_APPROVED_FILE" ]; then CI_APPROVED=absent; return 0; fi
   [ -f "$CI_APPROVED_FILE" ] && [ -r "$CI_APPROVED_FILE" ] || { CI_APPROVED=unreadable; return 0; }
   # Slurped (-s) and held to exactly ONE object document (the shape automate-next-step.sh's
   # ns_config_integrity reads): zero or several documents read malformed, never present.
-  v="$(jq -r -s 'if length == 1 and (.[0] | type) == "object" then .[0] else null end
+  v="$(jq -r -s --argjson secs "[$secs]" '
+    def secok($o): [$secs[] as $s | ($o | has($s) | not) or (($o[$s] | type) == "object" and ([$o[$s][] | type == "object"] | all))] | all;
+    if length == 1 and (.[0] | type) == "object" then .[0] else null end
     | if type == "object" and .schema_version == 1
       and ((has("cli") | not) or ((.cli | type) == "object" and ((.cli.version | type) == "string")))
-      and ((has("repos") | not) or ((.repos | type) == "object"))
-    then "ok\t" + (.cli.version // "") else empty end' "$CI_APPROVED_FILE" 2>/dev/null)" || v=""
+      and ((has("repos") | not) or ((.repos | type) == "object" and ([.repos[] | type == "object" and secok(.)] | all)))
+      and secok(.)
+    then "ok\t" + (.cli.version // "") + "\t" + tojson else empty end' "$CI_APPROVED_FILE" 2>/dev/null)" || v=""
   case "$v" in
-    "ok$CI_TAB"*) CI_APPROVED_CLI="${v#ok$CI_TAB}" ;;
+    "ok$CI_TAB"*) v="${v#ok$CI_TAB}"; CI_APPROVED_CLI="${v%%"$CI_TAB"*}"; CI_APPROVED_DOC="${v#*"$CI_TAB"}" ;;
     *) CI_APPROVED=malformed; return 0 ;;
   esac
   if [ -n "$CI_APPROVED_CLI" ] && ! ci_semver_ok "$CI_APPROVED_CLI"; then CI_APPROVED=malformed; CI_APPROVED_CLI=""; return 0; fi
@@ -231,10 +346,14 @@ ci_repo_requested() {
           printf 'REPO_REQUESTED_APPROVAL=%s\n' "$rel"; continue
         fi
         [ "${#depth}" -le 2 ] || continue
-        jq -r '[paths | map(tostring) | join(".")] | map(select(test("approv"; "i"))) | .[0:5][]' "$f" 2>/dev/null \
-          | while IFS= read -r k; do
+        jq -r '[paths | map(tostring)]
+          | map(. as $p | join(".") as $j
+                | if ($j | test("approv"; "i")) then "APPROVAL\t" + $j
+                  elif ($p[-1] | test("allow"; "i")) and ($j | test("mcp|hook|server"; "i")) then "ALLOW\t" + $j
+                  else empty end) | .[0:5][]' "$f" 2>/dev/null \
+          | while IFS="$CI_TAB" read -r fam k; do
             [[ "$k" =~ ^[A-Za-z0-9._-]{1,80}$ ]] || k="<unprintable-key>"
-            printf 'REPO_REQUESTED_APPROVAL=%s#%s\n' "$rel" "$k"
+            printf 'REPO_REQUESTED_%s=%s#%s\n' "$fam" "$rel" "$k"
           done
       done
   done
@@ -256,11 +375,159 @@ ci_project_root() { # <given or empty> — prints the root to judge, or nothing 
 
 ci_plural() { [ "$1" = 1 ] && printf '1 item' || printf '%s items' "$1"; }
 
+# ---------------------------------------------------------------------------------------------- legs
+# ci_legs_collect <root> — runs every CI_LEGS collector (§LEGS). Sets CI_LEG_ALL (`<leg>\t<kind>\t<items
+# JSON array>` per leg) and CI_LEGS_BAD (`<leg>\t<kind>\t<name>\t<why>` per unreadable finding; a part
+# that did not load makes every leg unreadable).
+CI_LEG_ALL=""; CI_LEGS_BAD=""; CI_LEG_ITEMS=""; CI_LEG_BAD=""
+ci_legs_collect() {
+  local root="$1" l leg kind p k n w
+  CI_LEG_ALL=""; CI_LEGS_BAD=""
+  for l in $CI_LEGS; do
+    leg="${l%%:*}"; kind="${l#*:}"
+    CI_LEG_ITEMS=""; CI_LEG_BAD=""
+    if [ -n "$CI_PARTS_MISSING" ]; then
+      for p in $CI_PARTS_MISSING; do CI_LEG_BAD="${CI_LEG_BAD}tool${CI_TAB}config-integrity.d/$p.sh${CI_TAB}missing
+"; done
+    elif ! declare -F "ci_leg_${leg}_collect" >/dev/null 2>&1; then
+      CI_LEG_BAD="tool${CI_TAB}ci_leg_${leg}_collect${CI_TAB}missing
+"
+    else
+      "ci_leg_${leg}_collect" "$root"
+    fi
+    while IFS="$CI_TAB" read -r k n w; do
+      [ -n "$k" ] && CI_LEGS_BAD="${CI_LEGS_BAD}${leg}${CI_TAB}${k}${CI_TAB}${n}${CI_TAB}${w}
+"
+    done <<CI_EOF
+$CI_LEG_BAD
+CI_EOF
+    CI_LEG_ALL="${CI_LEG_ALL}${leg}${CI_TAB}${kind}${CI_TAB}[${CI_LEG_ITEMS}]
+"
+  done
+}
+
+# ci_leg_items_of <leg> — the items JSON array of a leg collected EARLIER in this ci_legs_collect run
+# (CI_LEGS order), `[]` when it has not run. A later leg reads an earlier one's loaded set this way.
+ci_leg_items_of() {
+  local leg kind items
+  while IFS="$CI_TAB" read -r leg kind items; do
+    [ "$leg" = "$1" ] && { printf '%s' "$items"; return 0; }
+  done <<CI_EOF
+$CI_LEG_ALL
+CI_EOF
+  printf '[]'
+}
+
+# ci_leg_diff <check|plan> <leg> <kind> <items JSON array> <repo key> — the one compare against
+# CI_APPROVED_DOC (`<leg>` globally, then `repos.<key>.<leg>`; a repo-scoped item looks in its repo
+# section first). check prints `drift\t<kind>\t<name>\t<why>\t<extra JSON>` item lines and
+# `ADV\t<line>` advisory lines; plan prints `new | changed | unchanged | removed | kept | refused
+# <kind>:<name>` (`kept`: a global item this project does not load, which approve keeps — see ci_approve).
+# Names leave through `tok`; `changed` carries two hashes (hex only, else null): those of the first
+# differing `cmp` key that holds one (`chash`: a hex value, a `{sha256}` object, or a list's first
+# differing `{sha256}` entry), else the two `hash_key` values (a record key or a key path array). An
+# item's optional `out` object adds item keys to every drift line of it, each value a hex hash or a
+# `tok` token (never content). An unlisted or
+# changed item that carries `refuse` adds one advisory line: approve will not record it as it stands.
+ci_leg_diff() {
+  jq -r -n --arg mode "$1" --arg leg "$2" --arg kind "$3" --argjson items "$4" --arg key "$5" \
+    --argjson doc "$CI_APPROVED_DOC" "$(ci_jq_defs)"'
+    def hx: if type == "string" and test("^[0-9a-f]{64}$") then . else null end;
+    def hk($o; $k): $o | getpath([$k] | flatten) | hx;
+    def hv: if type == "object" then (.sha256 | hx) else hx end;
+    def hpair($x; $y): if ($x | type) == "array" or ($y | type) == "array"
+      then (($x // []) as $p | ($y // []) as $q
+            | first(range(0; [($p | length), ($q | length)] | max) as $j | select($p[$j] != $q[$j])
+                    | {approved_hash: ($p[$j] | hv), actual_hash: ($q[$j] | hv)}))
+      else {approved_hash: ($x | hv), actual_hash: ($y | hv)} end;
+    def chash: . as $c
+      | first($c.i.cmp[] as $k | select($c.a[$k] != $c.i.record[$k]) | hpair($c.a[$k]; $c.i.record[$k])
+              | select(.approved_hash != null or .actual_hash != null))
+        // (if $c.i.hash_key != null then {approved_hash: hk($c.a; $c.i.hash_key), actual_hash: hk($c.i.record; $c.i.hash_key)}
+            else {} end);
+    def outk: (.out // {}) | with_entries(.value |= (hx // tok));
+    ($doc[$leg] // {}) as $ag | (if $key == "" then {} else ($doc.repos[$key][$leg] // {}) end) as $ar
+    | [$items[] | . as $i
+        | (if $i.scope == "repo" then ($ar[$i.name] // $ag[$i.name]) else ($ag[$i.name] // $ar[$i.name]) end) as $a
+        | if $a == null then {st: "unlisted", i: $i}
+          elif ([$i.cmp[] as $k | $a[$k] == $i.record[$k]] | all) then {st: "same", i: $i}
+          else {st: "changed", i: $i, a: $a} end] as $d
+    | [($ag + $ar) | to_entries[] | .key as $n | select($items | any(.name == $n) | not) | {n: .key, a: .value}] as $g
+    | if $mode == "check" then
+        ($d[] | select(.st != "same")
+          | ["drift", $kind, (.i.name | tok), .st,
+             ((if .st == "changed" then chash else {} end) + (.i | outk) | tojson)] | join("\t")),
+        ($d[] | select(.st != "same" and .i.refuse != null)
+          | "ADV\t\($kind):\(.i.name | tok) cannot be approved as configured (\(.i.refuse | tok)): approve does not record it, so it stays \(.st)"),
+        ($g[] | if .a.own == true then (["drift", $kind, (.n | tok), "missing", "{}"] | join("\t"))
+                else "ADV\tapproved \($kind):\(.n | tok) is no longer loaded (missing): recorded, not refused" end)
+      else
+        ($d[] | if .i.refuse != null then "refused \($kind):\(.i.name | tok) \(.i.refuse | tok)"
+                elif .st == "unlisted" then "new \($kind):\(.i.name | tok)"
+                elif .st == "changed" then "changed \($kind):\(.i.name | tok)"
+                else "unchanged \($kind):\(.i.name | tok)" end),
+        ($g[] | .n as $n | if ($ar | has($n)) or .a.own == true then "removed \($kind):\(.n | tok)"
+                else "kept \($kind):\(.n | tok) (global; not loaded here, another project may load it)" end)
+      end' 2>/dev/null
+}
+
+# ci_legs_check <root> — the legs' share of `check`: `not_checked` unless the approved file is present,
+# else every leg's `unreadable` items (once per kind:name), its `drift` items and its advisory lines.
+# Sets CI_LEGS_JSON (the `legs.<leg>` members), CI_LEGS_TEXT (one text line per leg), CI_LEGS_ADV.
+CI_LEGS_JSON=""; CI_LEGS_TEXT=""; CI_LEGS_ADV=""
+ci_legs_check() {
+  local root="$1" key="" l leg kind items st diff seen="|" bl k n w a b c d e
+  CI_LEGS_JSON=""; CI_LEGS_TEXT=""; CI_LEGS_ADV=""
+  if [ "$CI_APPROVED" != present ]; then
+    for l in $CI_LEGS; do
+      CI_LEGS_JSON="${CI_LEGS_JSON:+$CI_LEGS_JSON,}\"${l%%:*}\":{\"status\":\"not_checked\"}"
+      CI_LEGS_TEXT="${CI_LEGS_TEXT}${l%%:*}: status=not_checked
+"
+    done
+    return 0
+  fi
+  key="$(ci_repo_key "$root")"
+  ci_legs_collect "$root"
+  while IFS="$CI_TAB" read -r bl k n w; do
+    [ -n "$k" ] || continue
+    case "$seen" in *"|$k:$n|"*) continue ;; esac
+    seen="$seen$k:$n|"
+    ci_item unreadable "$k" "$n" "$w"
+  done <<CI_EOF
+$CI_LEGS_BAD
+CI_EOF
+  while IFS="$CI_TAB" read -r leg kind items; do
+    [ -n "$leg" ] || continue
+    st=ok
+    printf '%s' "$CI_LEGS_BAD" | cut -f1 | grep -qxF -- "$leg" && st=unreadable
+    if ! diff="$(ci_leg_diff check "$leg" "$kind" "$items" "$key")"; then
+      diff=""; st=unreadable; ci_item unreadable tool jq failed
+    fi
+    while IFS="$CI_TAB" read -r a b c d e; do
+      case "$a" in
+        drift) [ "$e" = "{}" ] && e=""; ci_item drift "$b" "$c" "$d" "$e"; [ "$st" = ok ] && st=drift ;;
+        ADV) CI_LEGS_ADV="${CI_LEGS_ADV}$b
+" ;;
+      esac
+    done <<CI_EOF
+$diff
+CI_EOF
+    CI_LEGS_JSON="${CI_LEGS_JSON:+$CI_LEGS_JSON,}\"$leg\":{\"status\":\"$st\"}"
+    CI_LEGS_TEXT="${CI_LEGS_TEXT}$leg: status=$st
+"
+  done <<CI_EOF
+$CI_LEG_ALL
+CI_EOF
+  # Hosts this check does not cover (hooks.sh): `hosts` + one advisory line, never a refusal.
+  declare -F ci_hosts_detect >/dev/null 2>&1 && ci_hosts_detect
+  return 0
+}
+
 # --------------------------------------------------------------------------------------------- check
 ci_check() {
   local project="" sid="" sid_given=0 json=0 report=0 root="" floor="" cli_status=ok hooks_status=ok
   local d="" status="" sorted="" advisory="" message="" first_kind="" first_name="" first_why="" n_drift=0
-  local rr="" out="" bare=""
+  local rr="" out="" bare="" reread_pid=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --project) [ $# -ge 2 ] || { ci_usage; return 2; }; project="$2"; shift 2 ;;
@@ -289,7 +556,7 @@ ci_check() {
       ci_item cli_below_min cli version below_min; cli_status=below_min
     fi
     if [ "$CI_APPROVED" = present ] && [ -n "$CI_APPROVED_CLI" ] && [ "$CI_APPROVED_CLI" != "$CI_CLI_ACTUAL" ]; then
-      ci_item drift cli version changed; n_drift=$((n_drift + 1))
+      ci_item drift cli version changed
       [ "$cli_status" = ok ] && cli_status=drift
     fi
   else
@@ -315,14 +582,23 @@ ci_check() {
     ci_item hooks_not_loaded hooks_loaded "$CI_BARE_ENV" bare_session
     [ "$hooks_status" = ok ] && hooks_status=not_loaded
   elif [ "$hooks_status" = ok ]; then
-    if [ ! -f "$d/$sid" ]; then
-      sleep 1
-      if [ ! -f "$d/$sid" ]; then ci_item hooks_not_loaded hooks_loaded marker missing; hooks_status=not_loaded; fi
-    fi
+    # No marker yet: the ONE 1 s re-read. Its second is a background `sleep 1` that the opt-in legs run
+    # inside (it is waited for below, so the re-read still comes at least 1 s after this first read);
+    # the item it may add is the only hooks_not_loaded one, so appending it after the legs' items
+    # leaves the severity-sorted order unchanged.
+    [ -f "$d/$sid" ] || { sleep 1 & reread_pid=$!; }
+  fi
+
+  # ---- the opt-in legs (§LEGS) ----
+  ci_legs_check "$root"
+  if [ -n "$reread_pid" ]; then
+    wait "$reread_pid" 2>/dev/null
+    if [ ! -f "$d/$sid" ]; then ci_item hooks_not_loaded hooks_loaded marker missing; hooks_status=not_loaded; fi
   fi
 
   # ---- decision ----
   sorted="$(printf '%s' "$CI_ITEMS" | env LC_ALL=C sort -s -t "$CI_TAB" -k1,1nr)"
+  n_drift="$(printf '%s\n' "$sorted" | cut -f2 | grep -cx drift)" || n_drift=0
   status="$(printf '%s\n' "$sorted" | sed -n '1p' | cut -f2)"
   if [ -z "$status" ]; then
     if [ "$CI_APPROVED" = absent ]; then status=absent; else status=match; fi
@@ -338,20 +614,24 @@ ci_check() {
   esac
   [ -n "$message" ] && advisory="$message
 "
+  advisory="${advisory}${CI_LEGS_ADV}"
   [ "$CI_APPROVED" = absent ] && advisory="${advisory}no approved config yet: run \`bash $CI_SELF approve\` in your own terminal to pin this setup (the CLI floor and the hooks check apply either way)
 "
   [ -n "$root" ] && rr="$(ci_repo_requested "$root")"
 
   out="$(jq -n -c --arg status "$status" --arg floor "$floor" --arg actual "$CI_CLI_ACTUAL" \
     --arg cli_status "$cli_status" --arg hooks_status "$hooks_status" --arg items "$sorted" \
-    --arg advisory "$advisory" --arg rr "$rr" --arg approved "$CI_APPROVED" --arg message "$message" '
+    --arg advisory "$advisory" --arg rr "$rr" --arg approved "$CI_APPROVED" --arg message "$message" \
+    --argjson legx "{$CI_LEGS_JSON}" --argjson hosts "$CI_HOSTS" '
     def lines($s): $s | split("\n") | map(select(length > 0));
     {schema_version: 1, status: $status,
-     legs: {cli: {floor: (if $floor == "" then null else $floor end),
-                  actual: (if $actual == "" then null else $actual end),
-                  status: $cli_status},
-            hooks_loaded: {status: $hooks_status}},
-     items: (lines($items) | map(split("\t") | {kind: .[2], name: .[3], why: .[4]})),
+     legs: ({cli: {floor: (if $floor == "" then null else $floor end),
+                   actual: (if $actual == "" then null else $actual end),
+                   status: $cli_status},
+             hooks_loaded: {status: $hooks_status}} + $legx),
+     hosts: $hosts,
+     items: (lines($items) | map(split("\t") | {kind: .[2], name: .[3], why: .[4]}
+                                 + (if (.[5] // "") == "" then {} else (.[5] | fromjson) end))),
      advisory: lines($advisory),
      repo_requested: lines($rr),
      approved_file: $approved,
@@ -371,6 +651,8 @@ ci_check() {
     printf 'CONFIG_INTEGRITY_CHECK v1 status=%s\n' "$status"
     printf 'cli: floor=%s actual=%s status=%s\n' "${floor:--}" "${CI_CLI_ACTUAL:--}" "$cli_status"
     printf 'hooks_loaded: status=%s\n' "$hooks_status"
+    printf '%s' "$CI_LEGS_TEXT"
+    [ "$CI_HOSTS" = "{}" ] || printf 'hosts: %s\n' "$CI_HOSTS"
     printf '%s\n' "$sorted" | while IFS="$CI_TAB" read -r _s _st k n w; do
       [ -n "$k" ] && printf 'item: %s:%s %s\n' "$k" "$n" "$w"
     done
@@ -387,7 +669,7 @@ ci_log_append() {
   local root="$1" sid="$2" line
   [ -n "$root" ] && [ -d "$root/.supervisor/logs" ] && ci_sid_ok "$sid" || return 0
   line="$(printf '%s' "$3" | jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)" '
-    {event: "config_integrity_check", ts: $ts, schema_version, status, legs, items,
+    {event: "config_integrity_check", ts: $ts, schema_version, status, legs, hosts, items,
      approved_file, counts: {items: (.items | length), repo_requested: (.repo_requested | length)}}' 2>/dev/null)" || return 0
   [ -n "$line" ] && printf '%s\n' "$line" >> "$root/.supervisor/logs/$sid.jsonl" 2>/dev/null
   return 0
@@ -396,10 +678,11 @@ ci_log_append() {
 # ci_check_no_jq <root> <sid> <json> <report> [why] — the fail-CLOSED form when jq is missing (why
 # `missing`, the default) or failed to build the result (why `failed`): `unreadable`, printf only.
 ci_check_no_jq() {
-  local root="$1" sid="$2" why="${5:-missing}" msg
+  local root="$1" sid="$2" why="${5:-missing}" msg legx="" l
   msg="the run-start config check could not read tool:jq ($why): unattended runs will refuse to start until it reads"
+  for l in $CI_LEGS; do legx="$legx,\"${l%%:*}\":{\"status\":\"not_checked\"}"; done
   if [ "$3" = 1 ]; then
-    printf '{"schema_version":1,"status":"unreadable","legs":{"cli":{"floor":null,"actual":null,"status":"not_checked"},"hooks_loaded":{"status":"not_checked"}},"items":[{"kind":"tool","name":"jq","why":"%s"}],"advisory":["%s"],"repo_requested":[],"approved_file":"not_checked","message":"%s"}\n' "$why" "$msg" "$msg"
+    printf '{"schema_version":1,"status":"unreadable","legs":{"cli":{"floor":null,"actual":null,"status":"not_checked"},"hooks_loaded":{"status":"not_checked"}%s},"hosts":{},"items":[{"kind":"tool","name":"jq","why":"%s"}],"advisory":["%s"],"repo_requested":[],"approved_file":"not_checked","message":"%s"}\n' "$legx" "$why" "$msg" "$msg"
   elif [ "$4" = 1 ]; then
     printf '%s\n' "$msg"
   else
@@ -433,6 +716,7 @@ ci_repo_key() { # <root> — resolve-egress-config.sh's REPO_SLUG (only that key
 
 ci_approve() {
   local project="" confirm=0 root="" key="" rr="" plan="" json="" dir="" tmp="" ts=""
+  local secs="" sec leg kind items lplan l _l k n w
   while [ $# -gt 0 ]; do
     case "$1" in
       --project) [ $# -ge 2 ] || { ci_usage; return 2; }; project="$2"; shift 2 ;;
@@ -459,16 +743,46 @@ ci_approve() {
   elif [ "$CI_APPROVED_CLI" != "$CI_CLI_ACTUAL" ]; then plan="changed cli:version $CI_APPROVED_CLI -> $CI_CLI_ACTUAL"
   else plan="unchanged cli:version $CI_CLI_ACTUAL"; fi
   key="$(ci_repo_key "$root")"
+  # The legs: an unreadable source refuses the whole approve (exit 1, nothing written), so it never
+  # records a partial picture.
+  ci_legs_collect "$root"
+  if [ -n "$CI_LEGS_BAD" ]; then
+    printf '%s' "$CI_LEGS_BAD" | while IFS="$CI_TAB" read -r _l k n w; do
+      [ -n "$k" ] && printf 'config-integrity: approve: %s:%s is %s\n' "$k" "$n" "$w"
+    done | env LC_ALL=C sort -u >&2
+    printf 'config-integrity: approve: a source is unreadable; nothing to approve, nothing written\n' >&2
+    return 1
+  fi
+  secs=""
+  while IFS="$CI_TAB" read -r leg kind items; do
+    [ -n "$leg" ] || continue
+    lplan="$(ci_leg_diff plan "$leg" "$kind" "$items" "$key")" || { printf 'config-integrity: approve: could not compare the %s leg; nothing written\n' "$leg" >&2; return 1; }
+    [ -n "$lplan" ] && plan="$plan
+$lplan"
+    sec="$(jq -c -n --argjson items "$items" '
+      def recs($s): [$items[] | select(.scope == $s and .refuse == null) | {(.name): .record}] | add // {};
+      {g: recs("global"), r: recs("repo")}' 2>/dev/null)" || sec=""
+    [ -n "$sec" ] || { printf 'config-integrity: approve: could not build the %s section; nothing written\n' "$leg" >&2; return 1; }
+    if [ -z "$key" ] && [ "$(printf '%s' "$sec" | jq -r '.r | length')" != 0 ]; then
+      printf 'config-integrity: approve: project-scoped %s items need a repo key and none resolved for %s; nothing written\n' "$leg" "${root:-the project}" >&2
+      return 1
+    fi
+    secs="${secs:+$secs,}\"$leg\":$sec"
+  done <<CI_EOF
+$CI_LEG_ALL
+CI_EOF
   printf 'approve: file %s\n' "$CI_APPROVED_FILE"
-  printf 'approve: repo key %s (no project-scoped items in this part)\n' "${key:-none}"
-  printf 'approve: %s\n' "$plan"
+  printf 'approve: repo key %s\n' "${key:-none}"
+  printf '%s\n' "$plan" | while IFS= read -r l; do printf 'approve: %s\n' "$l"; done
   [ -n "$root" ] && rr="$(ci_repo_requested "$root")"
   [ -n "$rr" ] && printf '%s\n' "$rr"
   if [ "$confirm" = 0 ]; then
     printf 'approve: dry run — nothing written; re-run `bash %s approve --confirm` in your own terminal to write it\n' "$CI_SELF"
     return 0
   fi
-  case "$plan" in unchanged*) printf 'approve: nothing changed; nothing written\n'; return 0 ;; esac
+  if ! grep -qE '^(new|changed|removed) ' <<<"$plan"; then
+    printf 'approve: nothing changed; nothing written\n'; return 0
+  fi
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
   if [ "$CI_APPROVED" = present ]; then
     # -s + one-document check again: a file that gained a second document since ci_read_approved
@@ -477,6 +791,15 @@ ci_approve() {
   else
     json="$(jq -n --arg v "$CI_CLI_ACTUAL" --arg ts "$ts" '{schema_version: 1, approved_at: $ts, cli: {version: $v}, repos: {}}' 2>/dev/null)" || json=""
   fi
+  # This repo key's section of each leg is replaced whole (other keys kept). A global section is MERGED:
+  # this project's global items are written over it and every other global item is kept, since another
+  # project may load it (a plugin this project's settings disable) — except a recorded own root
+  # (`own: true`), which is dropped when not loaded here, as its `missing` would refuse every run here.
+  [ -n "$json" ] && json="$(printf '%s' "$json" | jq --argjson secs "{$secs}" --arg key "$key" '
+    reduce ($secs | to_entries[]) as $e (.;
+      .[$e.key] = (((.[$e.key] // {}) | with_entries(select((.value | type) != "object" or .value.own != true))) + $e.value.g)
+      | if $key == "" or ($e.value.r == {} and .repos[$key] == null) then .
+        else .repos[$key] = ((.repos[$key] // {}) + {($e.key): $e.value.r}) end)' 2>/dev/null)" || json=""
   [ -n "$json" ] || { printf 'config-integrity: approve: could not build the approved file; nothing written\n' >&2; return 1; }
   dir="${CI_APPROVED_FILE%/*}"
   tmp="$dir/.approved-config.json.tmp.$$"

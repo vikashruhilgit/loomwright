@@ -2597,7 +2597,8 @@ ns_ceiling() {
 # ANSWER, fail CLOSED: one JSON object whose status is `match` / `absent` AND a zero exit proceeds; a refusing
 # status parks with it; anything else — no answer, not one object, an unknown status, a passing status with a
 # non-zero exit — parks `unreadable`. Only kinds and names reach the line and the park (each token reduced to
-# [A-Za-z0-9_.-]); the fix per status is the owner's, so the park is never auto-resumed
+# [A-Za-z0-9_.@:-] — `@` and `:` kept, since plugin, MCP server and hook names carry them); the fix per status
+# is the owner's, so the park is never auto-resumed
 ns_config_integrity() {
   local out rc st k n fix
   if [ "${HERMETIC_TEST_ENV:-}" = 1 ] && [ -n "${NEXT_STEP_CONFIG_CHECK_CMD:-}" ]; then
@@ -2617,7 +2618,7 @@ ns_config_integrity() {
     "") st=unreadable; k=check; if [ -z "$out" ]; then n=empty_answer; else n=unrecognised_answer; fi ;;
     *) st=unreadable; k=check; n=unknown_status ;;
   esac
-  k="$(printf '%s' "${k:-check}" | tr -cd 'A-Za-z0-9_.-' | cut -c1-64)"; n="$(printf '%s' "${n:-no_item}" | tr -cd 'A-Za-z0-9_.-' | cut -c1-64)"
+  k="$(printf '%s' "${k:-check}" | tr -cd 'A-Za-z0-9_.@:-' | cut -c1-64)"; n="$(printf '%s' "${n:-no_item}" | tr -cd 'A-Za-z0-9_.@:-' | cut -c1-64)"
   case "$st" in
     cli_below_min) fix="update Claude Code to the floor in docs/cli-floor.json or newer" ;;
     hooks_not_loaded) fix="start this session with the Loomwright plugin loaded and without --bare" ;;

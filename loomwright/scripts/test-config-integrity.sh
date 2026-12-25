@@ -34,6 +34,19 @@
 #   R7  hooks.json gains no leaf calling config-integrity.sh
 #   plus: status precedence, usage errors (exit 2), the log never creates .supervisor/, --help
 #
+# The part-08b legs (config-integrity.d/) are covered by the parts in test-config-integrity.d/, sourced
+# by this file in TCI_PARTS order and sharing its helpers and counters (not separate suites). Each
+# part's header lists the acceptance ids of the 08b brief it covers:
+#   01-plugins-marketplaces  the plugin / marketplace legs, the approve sections, the content hash and
+#                            its schema-doc fixture tree, the leg framework (H1-H3/H5/H6 plugin halves,
+#                            E2, R1 plugin / marketplace / settings sources, R2 (a) (b) (f), D1 hash basis)
+#   02-mcp                   the mcp_server leg and the pinned-launcher rule (H1/H4 MCP halves, E1, E3, E6,
+#                            R1 .mcp.json / ~/.claude.json / plugin MCP sources)
+#   03-hooks-codex           the settings hook leg and hosts.codex (H1/H2/H6 hook halves, E4, E5, R1
+#                            settings hooks)
+#   04-errors-mutations      R2: each of the six mutations applied to a copy of the parts, and the case
+#                            that fails on it
+#
 # THE SEVEN MUTATIONS of R6 and the suite that pins each:
 #   (a)  an unreadable version treated as `ok`           — this suite (R1 garbage / fail / hang / no claude)
 #   (b)  the floor leg skipped when the file is `absent` — this suite (E1)
@@ -81,6 +94,10 @@ ABOVE="$F1.$F2.$((F3 + 1))"
 # ---- the stub claude, in a bin of its own ----
 BIN="$TMP/bin"; mkdir -p "$BIN"
 cp "$HERE/fixtures/config-integrity/bin/claude" "$BIN/claude" && chmod +x "$BIN/claude"
+# The stub codex sits beside it on every call's PATH and logs to the same argv log, so a check that
+# ran codex shows in every "only --version" assertion. Detection never sees it unless a case sets
+# CONFIG_INTEGRITY_CODEX_PATH_SEAM (config-integrity.d/hooks.sh): the host's own codex stays invisible.
+cp "$HERE/fixtures/config-integrity/bin/codex" "$BIN/codex" && chmod +x "$BIN/codex"
 ARGV="$TMP/argv.log"
 # The host's names, each written once: the scrub every call starts with, and the two set-forms.
 SCRUB_ENV="-u CLAUDECODE -u CLAUDE_CODE_SIMPLE"
@@ -489,6 +506,18 @@ ci "$FLOOR" check --project;               eq "--project with no value: exit 2" 
 ci "$FLOOR" --help;                        eq "--help exit 0" 0 "$RC"
 has "--help prints the header" "$OUT" "CONFIG_INTEGRITY_CHECK"
 ( . "$CI"; declare -F ci_check >/dev/null ) && ok "sourcing defines the functions and runs nothing" || no "sourcing failed"
+
+# ---- the part-08b legs: test-config-integrity.d/<part>.sh, listed by name (never globbed) ----
+TCI_D="$HERE/test-config-integrity.d"
+TCI_PARTS="01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations"
+for _tci_p in $TCI_PARTS; do
+  if [ -f "$TCI_D/$_tci_p.sh" ] && [ -r "$TCI_D/$_tci_p.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$TCI_D/$_tci_p.sh"
+  else
+    no "missing test part: test-config-integrity.d/$_tci_p.sh"
+  fi
+done
 
 echo ""
 echo "test-config-integrity: $PASS passed, $FAIL failed"

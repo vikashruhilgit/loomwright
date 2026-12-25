@@ -90,7 +90,9 @@
 #       these cases point it back at the real script with the stub `claude` of fixtures/config-integrity/
 #       first on PATH, or at an answer file. H6: unattended, the CLI below the floor ⇒ the init park
 #       config_integrity_cli_below_min, the brief still in pending/, no arm / branch / worktree / spawn, claude
-#       run with --version only. E2: attended, hooks_not_loaded (no marker) or drift ⇒ one stderr warning + the
+#       run with --version only. H7 (08b): unattended, the app-upgrade fixture (an approved HOME, then a vendor
+#       plugin + a SessionStart hook) ⇒ the park config_integrity_drift, the log naming both unlisted, never
+#       the hook's `--x`. E2: attended, hooks_not_loaded (no marker) or drift ⇒ one stderr warning + the
 #       config_integrity_<status> record, then acquire; attended cli_below_min / unreadable park. R1: garbage
 #       from claude, an empty / unrecognised / non-JSON answer ⇒ config_integrity_unreadable. R6(c): exit 1
 #       with a match answer parks. Every refusing status parks --non-interactive, --subagent and a phase
@@ -1743,6 +1745,39 @@ ci_h6() { # <driver>
 }
 if ci_h6 "$DRIVER"; then ok "CI H6: unattended INIT, CLI $CI_BELOW < floor ⇒ the failed park config_integrity_cli_below_min, brief in pending/, no arm / branch / worktree / spawn; claude ran --version only"
 else no "CI H6: $(ci_why)"; fi
+# H7 (part 08b) — the app-upgrade case: fixtures/config-integrity/app-upgrade.sh's HOME approved by the real
+# owner-terminal `approve --confirm` (the TTY seam), a control check reading match, then a vendor plugin and a
+# SessionStart hook added ⇒ unattended INIT parks config_integrity_drift before the step-6 move, and the check's
+# session-log line names the plugin and the hook `unlisted` — the hook by basename and hash, never its `--x`.
+# The host's session and bare-mode variables are read by NAME from config-integrity.sh's constants.
+CI_SESSION_VAR="$(sed -n 's/^CI_SESSION_ENV=\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$HERE/config-integrity.sh" | head -n 1)"
+CI_BARE_VAR="$(sed -n 's/^CI_BARE_ENV=\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$HERE/config-integrity.sh" | head -n 1)"
+ci_upgrade() { # (eval'ed by ci_drive) the approved fixture HOME, then the upgrade; prints the seam lines only
+  local sf="$CASE_DIR/ci-approve.env" up="$HERE/fixtures/config-integrity/app-upgrade.sh"
+  CI_UP_WHY=""
+  printf '%s\n' "PATH=$HERE/fixtures/config-integrity/bin:$CASE_BIN:$PATH" "CI_STUB_ARGV_LOG=$CASE_DIR/claude.argv" \
+    "CI_STUB_VERSION_LINE=$CI_FLOOR" "$CI_SESSION_VAR=" "$CI_BARE_VAR=" HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty > "$sf"
+  if ! bash "$up" home "$CASE_HOME" "$CASE_DIR/ci-up" >/dev/null 2>&1; then CI_UP_WHY="fixture home"
+  elif ! in_case "$sf" bash "$HERE/config-integrity.sh" approve --project "$CASE_ROOT" --confirm >/dev/null 2>&1; then CI_UP_WHY="approve --confirm"
+  elif [ "$(in_case "$sf" bash "$HERE/config-integrity.sh" check --project "$CASE_ROOT" --session-id "$CASE_SID" --json 2>/dev/null | jq -r '.status' 2>/dev/null)" != match ]; then
+    CI_UP_WHY="the control check after approve is not match"
+  elif ! bash "$up" upgrade "$CASE_HOME" "$CASE_DIR/ci-up" >/dev/null 2>&1; then CI_UP_WHY="the upgrade"; fi
+  printf '%s\n' "$CI_REAL" "CI_STUB_VERSION_LINE=$CI_FLOOR" "$CI_BARE_VAR="
+}
+ci_h7() { # <driver>
+  local lg
+  ci_drive "$1" yes 'ci_upgrade' --non-interactive || return 1
+  [ -z "$CI_UP_WHY" ] || { NC_OUT="fixture: $CI_UP_WHY"; return 1; }
+  lg="$CASE_ROOT/.supervisor/logs/$CASE_SID.jsonl"
+  ci_parked config_integrity_drift \
+    && grep -F '"config_integrity_check"' "$lg" | tail -n 1 | jq -e '.event == "config_integrity_check" and .status == "drift"
+         and any(.items[]; .kind == "plugin" and .name == "vendor@fixmkt" and .why == "unlisted")
+         and any(.items[]; .kind == "hook" and .why == "unlisted" and (.name | test("^SessionStart:agent-hook:[0-9a-f]{12}$")))' >/dev/null 2>&1 \
+    && ! grep -qF -- '--x' "$lg" && ! grep -qF -- '--x' <<<"$NC_OUT" && ! grep -qF -- '--x' "$CASE_DIR/nc.err" \
+    && [ -z "$(grep -vx -- '--version' "$CASE_DIR/claude.argv")" ]
+}
+if ci_h7 "$DRIVER"; then ok "CI H7: unattended INIT on the app-upgrade fixture (an approved HOME, then a vendor plugin + a SessionStart hook) ⇒ the park config_integrity_drift, brief in pending/; the log names plugin vendor@fixmkt and hook SessionStart:agent-hook:<hash> unlisted, never --x; claude ran --version only"
+else no "CI H7: $(ci_why) | log: $(grep -F '"config_integrity_check"' "$CASE_ROOT/.supervisor/logs/$CASE_SID.jsonl" 2>/dev/null | tail -n 1 | head -c 400)"; fi
 # E2 — attended, the real check, the CLI at the floor, no hooks-live marker ⇒ one stderr warning + the record, then acquire
 ci_e2_warn() { # <driver>
   ci_drive "$1" no "printf '%s\n' \"\$CI_REAL\" \"CI_STUB_VERSION_LINE=$CI_FLOOR\"" || return 1
