@@ -1,6 +1,7 @@
 # Unattended runs refuse to start when plugins, marketplaces, MCP servers or settings hooks differ from the owner's approved config (run-start config check, part 2 of 3)
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1323
 
 **As the** owner (Vikash), whose CLI plugin store and settings can gain plugins, marketplaces, MCP servers and hooks without me knowing (example threat: an app upgrade that installs its own plugin and a `SessionStart` hook),
 **I want** the run-start config check from 08a to compare what a Claude Code session of this project will load with what I approved: the enabled plugins and their content, the known marketplaces, every configured MCP server, and every hook defined in settings files,
@@ -146,3 +147,9 @@ changelog.d/config-check-plugins-marketplaces-mcp-hooks.md
 - P's separate `plugin-pins.json` and G1's `mcp-allowlist.json` become sections of the one approved-state file. P's `claude plugin list --json` enumeration is replaced by file reads.
 - G1's `plugin-pin.sh write` refusal (Part E) is not needed, since one `approve` applies the pinned-launcher rule itself.
 - The lane-launch and pre-gate call sites from P and G1 are dropped. Lanes are covered by their own PICK and INIT.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-25T19:45:57Z
+- **Brief:** .supervisor/jobs/done/2026-12-25-config-check-plugins-marketplaces-mcp-hooks.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1323
