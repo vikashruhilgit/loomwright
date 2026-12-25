@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# run-self-tests: early
 # test-no-pipefail-grep-q.sh — gate: no self-test may pipe INTO `grep -q` while `pipefail` is on.
 #
 # Why: `grep -q` exits on its first match. If the producer is still writing, it gets EPIPE (or

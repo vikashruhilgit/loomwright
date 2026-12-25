@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# run-self-tests: early
 # test-check-plain-language.sh — self-test for scripts/check-plain-language.sh.
 #
 # Fully offline, deterministic, macOS bash 3.2 safe. Every case builds its own throwaway git

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# run-self-tests: early
 # test-no-junk-tracked-files.sh — no flag-shaped or option-shaped path may be git-tracked.
 #
 # WHY THIS EXISTS (measured, three times):
