@@ -1248,7 +1248,8 @@ rg_out="$(cd "$RG" && bash scripts/ci-local.sh --affected --list 2>&1)"; rg_rc=$
 rg_miss=""
 for g in scripts/check-plain-language.sh scripts/test-check-plain-language.sh loomwright/scripts/test-no-pipefail-grep-q.sh \
          loomwright/scripts/test-no-fixed-sleep-race.sh loomwright/scripts/test-no-junk-tracked-files.sh \
-         loomwright/scripts/test-no-self-matching-wait.sh loomwright/scripts/test-park-plain.sh loomwright/scripts/test-hook-payload-contract.sh; do
+         loomwright/scripts/test-no-self-matching-wait.sh loomwright/scripts/test-park-plain.sh loomwright/scripts/test-hook-payload-contract.sh \
+         loomwright/scripts/test-committed-twin-scrub.sh; do
   grep -qxF "early: $g" <<<"$rg_out" || rg_miss="$rg_miss $g"
 done
 if [ "$rg_rc" -eq 0 ] && grep -qxF "  loomwright/scripts/rg-new.sh" <<<"$rg_out" && [ -z "$rg_miss" ]; then

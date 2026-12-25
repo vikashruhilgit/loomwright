@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# run-self-tests: early
 # test-committed-twin-scrub.sh — the committed Twin stores carry ONLY loomwright content, and the
 # gitignore negation that makes them committable re-includes exactly the intended paths.
 #
