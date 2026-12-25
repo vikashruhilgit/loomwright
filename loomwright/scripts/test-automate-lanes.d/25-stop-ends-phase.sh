@@ -179,7 +179,16 @@ pe_hold "$PETAB.L15.launch" 4 "_lt_set '$PETAB' L15 5 $PEP"
 out="$(run lane-remove "$PEL")"; wait "$PEH" 2>/dev/null
 has "PE11f a driver recorded while lane-remove waited for the lock refuses it" "$out" "refused — L15 — live lane process (pid $PEP) started meanwhile; use --stop"
 check "PE11g … driver and lane are kept" "$(pe_live "$PEP"):$([ -d "$PEL" ] && echo kept)" "alive:kept"
+# PE11h: … also one whose recorded start time reads differently
+PEST="$(pe_col L15 6)"
+awk -F'\t' -v OFS='\t' '$1 == "L15" { $5 = "-"; $6 = "Fri 25 Dec 01:02:03 2026" } { print }' "$PETAB" > "$PETAB.t" && mv "$PETAB.t" "$PETAB"
+pe_hold "$PETAB.L15.launch" 4 "_lt_set '$PETAB' L15 5 $PEP"
+out="$(run lane-remove "$PEL")"; wait "$PEH" 2>/dev/null
+has "PE11h an unproven driver recorded while lane-remove waited for the lock refuses it" "$out" "refused — L15 — unproven lane process (pid $PEP) started meanwhile, still running and not signalled"
+check "PE11i … driver and lane are kept" "$(pe_live "$PEP"):$([ -d "$PEL" ] && echo kept)" "alive:kept"
+awk -F'\t' -v OFS='\t' -v s="$PEST" '$1 == "L15" { $6 = s } { print }' "$PETAB" > "$PETAB.t" && mv "$PETAB.t" "$PETAB"
 run lane-remove "$PEL" --stop >/dev/null
+check "PE11j proven again, --stop ends it" "$(pe_live "$PEP"):$([ -d "$PEL" ] && echo kept || echo removed)" "dead:removed"
 
 # PE12: a running driver whose recorded start time reads differently is not proven: not signalled, lane not deleted
 pe_lane 12 supervisor; PEST="$(pe_col L12 6)"

@@ -205,7 +205,7 @@ _lanes_remove_lock() {
   [ "$LN_LAUNCH_LOCKED" = 1 ] || _lanes_launch_lock || { _refuse "live launch lock — $LN_LOCK_WHY"; return 1; }
   p="$(_lt_get "$LN_TABLE" "$L" 5)"; s="$(_lt_get "$LN_TABLE" "$L" 6)"
   ! lanes_proc_alive "$p" "$s" "$LN_DIR" || { _refuse "live lane process (pid $p) started meanwhile; use --stop"; return 1; }
-  ! _lanes_proc_unproven "$p" "$s" "$LN_DIR" || { _refuse "unproven lane process (pid $p), $LN_UNPROVEN"; return 1; }
+  ! _lanes_proc_unproven "$p" "$s" "$LN_DIR" || { _refuse "unproven lane process (pid $p) started meanwhile, $LN_UNPROVEN"; return 1; }
 }
 # the end of the refusal for a process of the lane that runs but cannot be proven
 LN_UNPROVEN='still running and not signalled: its recorded start time reads differently here; re-run with the language and time zone the lane was launched in'
