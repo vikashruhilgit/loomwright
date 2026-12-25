@@ -401,6 +401,8 @@ Always emit a CODE_REVIEW_RESULT block (machine-readable, schema v3) — this is
 
 The reviewer MUST emit a valid `CODE_REVIEW_RESULT` v3 block even when the environment prevents a normal review — e.g. `git`, `bash`, or Beads detection fails; the diff cannot be read; LSP is unavailable; permissions error like `EPERM` on `~/.claude/session-env`; MCP server missing. An empty or partial block is never acceptable.
 
+**An unreadable diff includes an empty one:** a diff command that exits non-zero, or one that returns empty while the same scope's changed-file list (`git diff --name-only` on the same range, or the PR's file list) is non-empty, is an unreadable diff — `NEEDS_HUMAN` under the rules below, never `PASS` as "no changes"; the `file: environment` issue's `description` and the `summary` both say the diff could not be read. The validator rejects a `file: environment` issue under any other decision (v3 rule q).
+
 Rules for blocked runs:
 
 1. **Read at least two files first.** Before emitting the block, read (a) `CLAUDE.md` (or the closest project-level CLAUDE.md you can access) and (b) the requested review target (or its directory). This guarantees `files_checked[]` is non-empty and the block is schema-valid.

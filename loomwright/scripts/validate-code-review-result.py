@@ -64,7 +64,12 @@ prompt gave a verbatim reason string, it is reused verbatim.
       block with a different reason. CROSS-FIELD: an ok verdict with a zero
       consumer count blocks (zero hits are never ok), and a broken entry with
       an empty issues array blocks (a broken consumer is a finding). No verdict
-      is ever read against `decision`. v2 blocks carry no such field.
+      is ever read against `decision`. v2 blocks carry no such field;
+      (q) CROSS-FIELD environment-blocked review — an issue whose `file` is the
+      `environment` sentinel, in any letter case (the review could not run: an
+      unreadable diff, a git/bash failure) is allowed only under decision=NEEDS_HUMAN, with or
+      without a needs_human key. A review the environment stopped is not a
+      review, so it is never a PASS and never a FAIL a fix worker could act on.
 
 (B) is enforced as present AND non-empty — an empty summary carries nothing a
 caller can act on, and every sibling validator reads "present" that way.
@@ -334,6 +339,7 @@ def _check_v3(fields, decision):
                     "and severity BLOCKING or HIGH (v3 rule k)")
 
     _check_needs_human(issues, decision)
+    _check_environment_blocked(issues, decision)
     _check_house_rule_verdicts(fields)
     _check_cannot_determine(fields)
     _check_contract_impact(fields)
@@ -355,6 +361,20 @@ def _check_needs_human(issues, decision):
             emit(False, "issue[%d] has needs_human: true but decision=%s; only a "
                         "NEEDS_HUMAN review marks the issue a human must rule on "
                         "(v3 rule o)" % (index, decision))
+
+
+def _check_environment_blocked(issues, decision):
+    """(q) An issue with the `file: environment` sentinel means the review could
+    not run; only decision=NEEDS_HUMAN may carry it, so a review that could not
+    read the diff never reads as a clean PASS."""
+    if decision == "NEEDS_HUMAN":
+        return
+    for index, issue in enumerate(issues):
+        if as_text(issue.get("file")).strip().lower() == "environment":
+            emit(False, "issue[%d] has file: environment (the environment stopped the "
+                        "review, e.g. the diff could not be read) but decision=%s; a "
+                        "review that did not run is not reviewed, return NEEDS_HUMAN "
+                        "(v3 rule q)" % (index, decision))
 
 
 def _bare_reason(text):
