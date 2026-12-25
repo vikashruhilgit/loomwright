@@ -309,7 +309,15 @@ w close-stranded-run.sh '.supervisor/run.lock/meta'
 # then `rm -f "$brief"` from .supervisor/jobs/in-progress/); read-rules.sh appends `>> "$LOG"`
 # (.supervisor/logs/memory.log); read-system-contract.sh appends `>> "$LOG"` (.supervisor/logs/twin.log);
 # the observability warning pipes into notify-desktop.sh (its three files). Its own
-# ~/.claude/loomwright/observability marker is under ~/, out of scope.
+# ~/.claude/loomwright/observability marker is under ~/, out of scope. Its FIRST write, on every source,
+# is the hooks-live marker `touch "$SR_LIVE/$SR_SID"` (SR_LIVE = run-root.sh lw_hooks_live_dir: the
+# repo's git COMMON dir, i.e. the main checkout's `.git/`, shared by every linked worktree) plus the
+# advisory's once-per-session `touch "$adv/$SR_SID"` (config_advisory_line, adv = its hooks-advised
+# sibling); both prune their own dir (`find … -mtime +7 … -delete`). They sit in git's own dir, in no
+# worktree's file set, and are written in host mode too. `config-integrity.sh check --report` (the
+# advisory's call) writes nothing in the repo.
+w session-resume.sh '.git/loomwright/hooks-live/<session>'
+w session-resume.sh '.git/loomwright/hooks-advised/<session>'
 w session-resume.sh '.supervisor/.curation-nudge-shown'
 w session-resume.sh '.supervisor/.stranded-nudge-shown'
 w session-resume.sh '.supervisor/.rules-nudge-shown'

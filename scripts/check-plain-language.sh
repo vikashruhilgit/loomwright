@@ -136,7 +136,9 @@ repo_root="$(cd "$script_dir/.." && pwd)"
 # non-comment line (the self-test holds the two in sync).
 SESSION_START_CALLS='automate-helpers.sh|surface:loomwright/scripts/automate-helpers.d/followup.sh
 automate-merge-watch.sh|out-of-scope:only matched in ps output to recognise a live watcher, never run
+config-integrity.sh|surface:loomwright/scripts/config-integrity.sh
 curation-status.sh|surface:loomwright/scripts/curation-status.sh
+guard-backstop.sh|out-of-scope:already a hooks.json surface (sourced here only for its session-id check, no owner line relayed)
 host-mode.sh|out-of-scope:already a hooks.json surface (sourced library, no owner line relayed)
 meta-sync.sh|out-of-scope:only named in a command hint, never run
 notify-desktop.sh|out-of-scope:already a hooks.json surface (its output is discarded here)

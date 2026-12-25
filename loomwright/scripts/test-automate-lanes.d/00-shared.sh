@@ -36,6 +36,15 @@ chmod +x "$T/pgrep-stub" "$T/ci-stub.sh" "$T/caff-stub"
 export LOOMWRIGHT_LANES_PGREP="$T/pgrep-stub" LOOMWRIGHT_LANES_CI_SLOT="$T/ci-stub.sh"
 export LOOMWRIGHT_LANES_CAFFEINATE="$T/caff-stub" CAFF_LOG="$T/caff.log" LOOMWRIGHT_LANES_BOOT_EPOCH=1000000000
 export LOOMWRIGHT_LANES_UNAME=Darwin LOOMWRIGHT_LANES_COORDINATOR_PID=4242
+# the run-start config check seam (NEXT_STEP_CONFIG_CHECK_CMD, honoured only under HERMETIC_TEST_ENV=1): every
+# part that drives the real automate-next-step.sh through PICK reads `match`, so no part needs a stub `claude`
+# that answers --version or a hooks-live marker — the check's own legs are tested in test-config-integrity.sh
+cat > "$T/config-check-match" <<'EOF'
+#!/usr/bin/env bash
+echo '{"schema_version":1,"status":"match","legs":{"cli":{"floor":null,"actual":null,"status":"ok"},"hooks_loaded":{"status":"ok"}},"items":[],"advisory":[],"repo_requested":[],"approved_file":"present","message":null}'
+EOF
+chmod +x "$T/config-check-match"
+export NEXT_STEP_CONFIG_CHECK_CMD="$T/config-check-match"
 # pmset stub: prints $PMSET_OUT's content (none by default), so the real Mac's power assertions — the
 # Claude desktop app holds one while it works — never leak into keep_awake.
 printf '%s\n' '#!/usr/bin/env bash' '[ "$*" = "-g assertions" ] && [ -s "${PMSET_OUT:-}" ] && cat "$PMSET_OUT"; exit 0' > "$T/pmset-stub"

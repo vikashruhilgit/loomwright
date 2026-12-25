@@ -5,7 +5,7 @@
 # The single reader and writer of a `/automate` run file from the resume entry and PICK to the item's
 # end: resume (`closeout-others`, `resume-glob --finalize`, the AUT-RESUME continue / start new /
 # archive choice and its can't-ask stops, `current-rebuild`), PICK (the run-lock acquire, `pick-guard`,
-# `ceiling-check`, the `meta-push-failed` report, the pending-decisions ask), RECONCILE (the stranded
+# `ceiling-check`, the run-start config check, the `meta-push-failed` report, the pending-decisions ask), RECONCILE (the stranded
 # config-backup restore, the `drain_died` marker, the in-flight item vs `gh`: `closeout` on a merge,
 # settled by `closeout-settle` (a done item's `.closeout-leftover` marker re-settled), the validation re-check, the open-PR park, a skip/abandon
 # `trail-pr`, the `reconcile-status` dry-run lines on a resume), the trail gate and un-stage, the
@@ -182,6 +182,12 @@
 #               id phase-launch cannot carry) ⇒ the `phase_relay_unavailable` park, lock released
 #   ceiling     `ceiling-check` when `--max-tokens` / `## Run Config` `max_tokens` is set: anything but
 #               `OK …` ⇒ the `token_ceiling` park
+#   config-integrity  the run-start config check, `config-integrity.sh check --project <root> --session-id
+#               <sid> --json` (its header is the authority for statuses and items): exit 1, or an answer it
+#               cannot read (empty, not one JSON object, a status outside the check's set, a passing status
+#               with a non-zero exit — all read `unreadable`) ⇒ the `config_integrity_refused` park, `## Current`
+#               `- config_integrity: <status>`, nothing picked, lock released; `--resume` re-runs the check.
+#               No flag, config key or env var skips it (NEXT_STEP_CONFIG_CHECK_CMD below is a test seam)
 #   meta-push   `meta-push-failed`: a non-empty answer is one `meta-push-failed:` line (a report, never a block)
 #   pending     first, interactive or not: each undecided draft of this run (per-finding and summary) is
 #               recorded follow-up automatically (`dismissed-decide <draft> … --auto`, once a draft, never
@@ -349,6 +355,12 @@
 #                                                   always runs the real script (a scratch root without a
 #                                                   lock reads run_lock_clear; legs that need a held lock
 #                                                   take a real one)
+#   NEXT_STEP_CONFIG_CHECK_CMD  check --project <root> --session-id <sid> --json
+#                                                   default: bash config-integrity.sh — honoured ONLY when
+#                                                   HERMETIC_TEST_ENV=1 (hermetic-test-env.sh, which every
+#                                                   self-test sources); unset or in a real run the real check
+#                                                   runs, so no env var can skip it. Its answer is still read
+#                                                   fail CLOSED (step `config-integrity`)
 #   NEXT_STEP_LANES_CMD   lane-req-version|lane-req-drift|lane-req-carry <root>
 #                                                   default: bash automate-lanes.sh — the requirement-drift
 #                                                   reader (automate-lanes.d/drift.sh; lane-req-drift
@@ -1197,7 +1209,7 @@ ns_field_ok() {
 # …`) are that prefix by design, and /lanes files them under the drain step they belong to.
 # scripts/test-automate-next-step.sh R12 extracts every ^-anchored Progress prefix of those readers and
 # fails when one is not covered here. The PICK / RECONCILE / resume lines (automate-speed/08 — the run-lock
-# park and degraded note, the lane-guard, phase-guard and token-ceiling park lines, the meta-push report, the
+# park and degraded note, the lane-guard, phase-guard, token-ceiling and config-integrity park lines, the meta-push report, the
 # reconcile-status dry-run lines, current-rebuild's line, closeout-others' record lines, the drain_died park
 # line, the live merge-watcher note) are reserved too: a forged one would fake a park or a ground-truth record.
 # So are gate-auto.sh's `auto-answered` / `auto-escalated` records: a forged one would fake an auto-answer in
@@ -1258,6 +1270,7 @@ refuse: live_lane
 PARK: token_ceiling
 PARK: ledger_unreadable
 phase-check
+config-integrity:
 meta-push
 reconcile-status:
 current_rebuilt
@@ -2433,10 +2446,47 @@ ns_phase_guard() {
 ns_ceiling() {
   local mt l
   mt="$(ns_max_tokens)"
-  [ -n "$mt" ] || { NEXT=meta-push; return 0; }
+  [ -n "$mt" ] || { NEXT=config-integrity; return 0; }
   l="$(bash "$H" ceiling-check "$RF" "$mt" --root "$ROOT" 2>/dev/null | grep . | tail -n 1)"
-  case "$l" in "OK"*) NEXT=meta-push; return 0 ;; "PARK: "*) ;; *) l="PARK: token_ceiling — ceiling-check answered '${l:-nothing}', fail CLOSED" ;; esac
+  case "$l" in "OK"*) NEXT=config-integrity; return 0 ;; "PARK: "*) ;; *) l="PARK: token_ceiling — ceiling-check answered '${l:-nothing}', fail CLOSED" ;; esac
   ns_run_park ceiling token_ceiling "$(ns_ts) $l" 1 "token ceiling $mt: $l — parked token_ceiling"
+}
+
+# step: config-integrity — the run-start config check (config-integrity.sh `check`; its header owns the statuses,
+# the items and the park reasons), after the token ceiling and before anything is picked. The decision reads the
+# ANSWER, fail CLOSED: one JSON object whose status is `match` / `absent` AND a zero exit proceeds; a refusing
+# status parks with it; anything else — no answer, not one object, an unknown status, a passing status with a
+# non-zero exit — parks `unreadable`. Only kinds and names reach the line and the park (each token reduced to
+# [A-Za-z0-9_.-]); the fix per status is the owner's, so the park is never auto-resumed
+ns_config_integrity() {
+  local out rc st k n fix
+  if [ "${HERMETIC_TEST_ENV:-}" = 1 ] && [ -n "${NEXT_STEP_CONFIG_CHECK_CMD:-}" ]; then
+    # shellcheck disable=SC2086
+    out="$($NEXT_STEP_CONFIG_CHECK_CMD check --project "$ROOT" --session-id "$SID" --json </dev/null 2>/dev/null)"; rc=$?
+  else
+    out="$(bash "$HERE/config-integrity.sh" check --project "$ROOT" --session-id "$SID" --json </dev/null 2>/dev/null)"; rc=$?
+  fi
+  st="$(printf '%s' "$out" | "$JQ" -r -s 'if length == 1 and (.[0] | type) == "object" and (.[0].status | type) == "string"
+    then .[0].status else "" end' 2>/dev/null)" || st=""
+  case "$st" in
+    match|absent) if [ "$rc" = 0 ]; then NEXT=meta-push; return 0; fi
+      st=unreadable; k=check; n="exit_$rc" ;;
+    unreadable|cli_below_min|hooks_not_loaded|drift)
+      k="$(printf '%s' "$out" | "$JQ" -r -s '.[0].items[0].kind // "check" | tostring' 2>/dev/null)"
+      n="$(printf '%s' "$out" | "$JQ" -r -s '.[0].items[0].name // "no_item" | tostring' 2>/dev/null)" ;;
+    "") st=unreadable; k=check; if [ -z "$out" ]; then n=empty_answer; else n=unrecognised_answer; fi ;;
+    *) st=unreadable; k=check; n=unknown_status ;;
+  esac
+  k="$(printf '%s' "${k:-check}" | tr -cd 'A-Za-z0-9_.-' | cut -c1-64)"; n="$(printf '%s' "${n:-no_item}" | tr -cd 'A-Za-z0-9_.-' | cut -c1-64)"
+  case "$st" in
+    cli_below_min) fix="update Claude Code to the floor in docs/cli-floor.json or newer" ;;
+    hooks_not_loaded) fix="start this session with the Loomwright plugin loaded and without --bare" ;;
+    drift) fix="review and run \`bash $HERE/config-integrity.sh approve\` in your own terminal" ;;
+    *) fix="see why with \`bash $HERE/config-integrity.sh check\`" ;;
+  esac
+  ns_run_park config-integrity config_integrity_refused "$(ns_ts) config-integrity: $st (${k:-check}:${n:-no_item})" 1 \
+    "the run-start config check refused this run (config_integrity: $st — ${k:-check}:${n:-no_item}) — parked config_integrity_refused, nothing picked; $fix, then run /automate --resume $RUN_ID" \
+    --config-integrity "$st"
 }
 
 # step: meta-push — a failed branch-mode trail push is reported before picking (§13; a report, never a block)
@@ -6411,6 +6461,7 @@ ns_dispatch() {
     hold-guard) ns_hold_guard ;;
     phase-guard) ns_phase_guard ;;
     ceiling) ns_ceiling ;;
+    config-integrity) ns_config_integrity ;;
     meta-push) ns_meta_push ;;
     pending) ns_pending ;;
     reconcile) ns_reconcile ;;

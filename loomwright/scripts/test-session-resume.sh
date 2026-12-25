@@ -82,6 +82,14 @@
 #       exactly those three ⇒ heading + "… and 1 more" + trailer, one char less ⇒ zero bytes (sb5); the
 #       other notices alone past 8000 (many live watcher markers) ⇒ at most 8000 characters ending
 #       "... [truncated]" and no worktree section (sb6) — each with a gated mutant of the branch it pins.
+#   (hl1)-(hl8) the run-start config check's side (config-integrity.sh, part 08a): the hooks-live marker
+#       on every source as the FIRST write, surviving an early exit (hl1); a linked-worktree session's
+#       marker in the primary's common dir, found by `check --project <primary>` (hl2); a repo with no
+#       .supervisor/ stays without one, git status unchanged, stdout = the base commit's (hl3); a non-repo
+#       dir, `.git/` and bad ids write nothing (hl4); host mode uses the same git-dir path and makes no D1
+#       root (hl5); the 7-day prune keeps fresh markers and the caller's own (hl6); the drift advisory line
+#       once per session on both arms, none when absent / matching / never-ran (hl7); a check past 3 s is
+#       killed with no line (hl8) — each with gated mutants for the brief's pin mutations.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -2312,6 +2320,332 @@ if gate_mutant "$HOOK" "$BM/sb6b.sh" "(sb6) room clamp removed"; then
   grep -qF -- "$ORPHAN_HDR" <<<"$c" && ok "(sb6) mutant: without the clamp the worktree section prints — (sb6) turns red" || no "(sb6) clamp mutant did not discriminate"
 fi
 kill "$SB6PID" 2>/dev/null; wait "$SB6PID" 2>/dev/null
+
+# ============================================================================
+# (hl1)-(hl8) the run-start config check's SessionStart side (part 08a): the hooks-live marker
+# `<git common dir>/loomwright/hooks-live/<session_id>` is the hook's FIRST write on every source, and
+# config_advisory_line relays `config-integrity.sh check --report`'s one line, once per session, in 3 s.
+# Hermetic: a stub `claude` (fixtures/config-integrity/bin/claude) first on PATH, a temp HOME, and a clean
+# `env -i` environment (hl_clean), so whatever the calling session exported — its session and bare-mode
+# variables included — never reaches the hook or the check; every version is derived from docs/cli-floor.json.
+echo "== (hl) hooks-live marker + config-check advisory (config-integrity.sh) =="
+HL_FLOOR="$(jq -r '.min_cli' "$SCRIPT_DIR/../docs/cli-floor.json" 2>/dev/null)"
+IFS=. read -r HL_F1 HL_F2 HL_F3 <<HL_EOF
+$HL_FLOOR
+HL_EOF
+HL_ABOVE="$HL_F1.$HL_F2.$((HL_F3 + 1))"
+HL_BIN="$ROOT/hl-bin"; mkdir -p "$HL_BIN"
+cp "$SCRIPT_DIR/fixtures/config-integrity/bin/claude" "$HL_BIN/claude" && chmod +x "$HL_BIN/claude"
+HL_ARGV="$ROOT/hl-argv.log"; : > "$HL_ARGV"
+HL_LINE="$HL_FLOOR"; HL_MODE=version; HL_HOME="$(mktmp)"
+HL_DRIFT_TXT="config changed since you approved it: 1 item"
+# hl_payload <source> <session id> [cwd] — a SessionStart payload as Claude Code sends it.
+hl_payload() {
+  jq -nc --arg s "$1" --arg id "$2" --arg cwd "${3:-}" \
+    '{hook_event_name: "SessionStart", source: $s, session_id: $id} + (if $cwd == "" then {} else {cwd: $cwd} end)'
+}
+# hl_clean [assignments...] <cmd...> — <cmd> under `env -i`: only PATH (the stub first, then the hermetic
+# PATH), HOME (HL_HOME), TMPDIR, the hermetic knobs and the stub's own variables pass; later assignments win.
+hl_clean() {
+  env -i PATH="$HL_BIN:$PATH" HOME="$HL_HOME" TMPDIR="${TMPDIR:-/tmp}" HERMETIC_TEST_ENV=1 \
+    LOOMWRIGHT_DESKTOP_NOTIFICATIONS=0 LOOMWRIGHT_AUTO_RESUME_ARM=0 LOOMWRIGHT_SCRIPT_EVENTS=0 \
+    GIT_CONFIG_NOSYSTEM=1 CI_STUB_VERSION_LINE="$HL_LINE" CI_STUB_MODE="$HL_MODE" CI_STUB_ARGV_LOG="$HL_ARGV" "$@"
+}
+# hl_run <hook> <dir> <payload> [env assignments...] — the hook's stdout; rc → RCFILE, stderr → ERRFILE.
+hl_run() {
+  local hook="$1" dir="$2" payload="$3" out rc
+  shift 3
+  out="$( cd "$dir" && printf '%s' "$payload" | hl_clean "$@" bash "$hook" 2>"$ERRFILE" )"
+  rc=$?
+  printf '%s' "$rc" > "$RCFILE"
+  printf '%s' "$out"
+}
+hl_live() { printf '%s/loomwright/hooks-live' "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)"; }
+hl_adv() { printf '%s/loomwright/hooks-advised' "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)"; }
+# hl_approve <home> <version> — an approved file pinning <version> (the schema's shape; tests do not need
+# the owner-terminal `approve --confirm`, which test-config-integrity.sh covers). Its dir is the user-scope
+# Loomwright dir obs_warned_marker above already names (two levels up from its marker).
+hl_approve() {
+  local u; u="$(obs_warned_marker "$1")"; u="${u%/*}"; u="${u%/*}"
+  mkdir -p "$u"
+  jq -nc --arg v "$2" '{schema_version: 1, approved_at: "2026-12-24T00:00:00Z", cli: {version: $v}, repos: {}}' \
+    > "$u/approved-config.json"
+}
+# hl_dir <hook> — a scripts dir holding <hook> plus every sibling the marker and the advisory use (and
+# config-integrity.sh's ../docs/cli-floor.json), for mutants.
+hl_dir() {
+  local d; d="$(mktmp)"; mkdir -p "$d/scripts" "$d/docs"
+  cp "$SCRIPT_DIR/run-root.sh" "$SCRIPT_DIR/guard-backstop.sh" "$SCRIPT_DIR/host-mode.sh" \
+    "$SCRIPT_DIR/config-integrity.sh" "$d/scripts/"
+  cp "$SCRIPT_DIR/../docs/cli-floor.json" "$d/docs/"
+  cp "$1" "$d/scripts/session-resume.sh"
+  printf '%s' "$d/scripts"
+}
+case "$HL_FLOOR" in *.*.*) ok "(hl) fixture: the floor reads from docs/cli-floor.json" ;; *) no "(hl) fixture: floor [$HL_FLOOR]" ;; esac
+
+# (hl1) H4: every source writes the marker; exit 0; nothing printed for it.
+for src in startup resume clear compact; do
+  r="$(new_repo)"; out="$(hl_run "$HOOK" "$r" "$(hl_payload "$src" "hl1-$src")")"
+  [ "$(lastrc)" = 0 ] && [ -f "$(hl_live "$r")/hl1-$src" ] && [ -z "$out" ] \
+    && ok "(hl1) source=$src ⇒ <git common dir>/loomwright/hooks-live/<sid> exists, rc 0, nothing printed" \
+    || no "(hl1) source=$src: rc=$(lastrc) out=[$out] dir=[$(ls -A "$(hl_live "$r")" 2>/dev/null | tr '\n' ' ')]"
+done
+r="$(new_repo)"; hl_run "$HOOK" "$r" "$(hl_payload bogus hl1-bogus)" >/dev/null
+[ -f "$(hl_live "$r")/hl1-bogus" ] && ok "(hl1) an unknown source (the case's '*) exit 0' arm) still wrote the marker first" \
+  || no "(hl1) unknown source: no marker"
+# (hl1) R6(d): a later step that ends the hook early cannot cost the marker — host mode on with host-mode.sh
+# absent makes the host-mode block `exit 0` straight away.
+d="$(hl_dir "$HOOK")"; rm -f "$d/host-mode.sh"
+r="$(new_repo)"; make_plugin_active "$r"
+out="$(hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl1-early)" LOOMWRIGHT_HOST_MODE=1)"
+[ "$(lastrc)" = 0 ] && [ -z "$out" ] && [ -f "$(hl_live "$r")/hl1-early" ] \
+  && ok "(hl1) the host-mode block exits early (helper absent) ⇒ the marker already exists, rc 0" \
+  || no "(hl1) early exit: rc=$(lastrc) out=[$out] marker=$([ -f "$(hl_live "$r")/hl1-early" ] && echo yes || echo no)"
+# (hl1) mutant R6(d): the marker block moved below the host-mode block (just above the case) ⇒ the early
+# exit above leaves no marker.
+awk '/^# ---- Hooks-live marker/{inb=1} inb{blk=blk $0 "\n"; if ($0 == "fi") inb=0; next}
+     /^case "\$SOURCE" in$/{printf "%s", blk} {print}' "$HOOK" > "$BM/hl1.sh"
+if gate_mutant "$HOOK" "$BM/hl1.sh" "(hl1) marker written after the host-mode block"; then
+  d="$(hl_dir "$BM/hl1.sh")"; rm -f "$d/host-mode.sh"; r="$(new_repo)"; make_plugin_active "$r"
+  hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl1-mut)" LOOMWRIGHT_HOST_MODE=1 >/dev/null
+  [ ! -e "$(hl_live "$r")/hl1-mut" ] && ok "(hl1) mutant: a marker written after the host-mode block is lost on its early exit — (hl1) turns red" \
+    || no "(hl1) mutant did not discriminate"
+fi
+# (hl1) mutant H4: the marker written only inside the resume|clear|compact arm ⇒ startup writes none.
+awk '/^# ---- Hooks-live marker/{inb=1} inb{blk=blk $0 "\n"; if ($0 == "fi") inb=0; next}
+     /^  resume\|clear\|compact\) ;;$/{print "  resume|clear|compact)"; printf "%s", blk; print "  ;;"; next} {print}' "$HOOK" > "$BM/hl1b.sh"
+if gate_mutant "$HOOK" "$BM/hl1b.sh" "(hl1) marker only on resume/clear/compact"; then
+  r="$(new_repo)"
+  r2="$(new_repo)"; d="$(hl_dir "$BM/hl1b.sh")"
+  hl_run "$d/session-resume.sh" "$r" "$(hl_payload resume hl1b-r2)" >/dev/null
+  hl_run "$d/session-resume.sh" "$r2" "$(hl_payload startup hl1b-s)" >/dev/null
+  [ -f "$(hl_live "$r")/hl1b-r2" ] && [ ! -e "$(hl_live "$r2")/hl1b-s" ] \
+    && ok "(hl1) mutant: a marker written only in the resume arm misses startup — (hl1) turns red" || no "(hl1) startup-arm mutant did not discriminate"
+fi
+
+# (hl2) H4: a session in a linked worktree (payload .cwd) ⇒ the marker is in the PRIMARY's common dir, and
+# `config-integrity.sh check --project <primary>` finds it.
+P="$(new_repo)"; W="$(mktmp)/wt"
+git -C "$P" worktree add -q "$W" -b hl2-wt >/dev/null 2>&1
+if [ -d "$W" ]; then
+  out="$(hl_run "$HOOK" "$P" "$(hl_payload startup hl2-s "$W")")"
+  [ "$(lastrc)" = 0 ] && [ -f "$P/.git/loomwright/hooks-live/hl2-s" ] && [ ! -e "$W/.git/loomwright" ] \
+    && ok "(hl2) a linked-worktree session's marker lands in the primary's common dir (<primary>/.git/loomwright/hooks-live/)" \
+    || no "(hl2) rc=$(lastrc) primary=$(ls -A "$P/.git/loomwright/hooks-live" 2>/dev/null | tr '\n' ' ')"
+  hl="$(cd "$P" && hl_clean CI_STUB_VERSION_LINE="$HL_FLOOR" bash "$SCRIPT_DIR/config-integrity.sh" check --project "$P" --session-id hl2-s --json 2>/dev/null | jq -r '.legs.hooks_loaded.status')"
+  [ "$hl" = ok ] && ok "(hl2) config-integrity.sh check --project <primary> --session-id <sid> reads hooks_loaded ok" \
+    || no "(hl2) check's hooks_loaded leg: [$hl]"
+else no "(hl2) fixture: git worktree add failed"; fi
+
+# (hl3) H5: a repo with no .supervisor/ — two sessions, then worktree-audit.sh record — stays without
+# .supervisor/, its `git status --porcelain --ignored` unchanged, both markers in the git dir; the second
+# run's stdout is byte-identical to the base-commit hook's.
+HL_BASE=e3b8af54a229302bd2880f5a2b7aed77eca71593
+r="$(new_repo)"; st0="$(git -C "$r" status --porcelain --ignored)"
+o1="$(hl_run "$HOOK" "$r" "$(hl_payload startup hl3-a)")"; rc1="$(lastrc)"
+o2="$(hl_run "$HOOK" "$r" "$(hl_payload startup hl3-b)")"; rc2="$(lastrc)"
+( cd "$r" && jq -nc --arg c "$r" '{tool_name: "Bash", tool_input: {command: "ls"}, cwd: $c, session_id: "hl3-b"}' \
+    | bash "$SCRIPT_DIR/worktree-audit.sh" record >/dev/null 2>&1 )
+[ "$rc1" = 0 ] && [ "$rc2" = 0 ] && [ ! -e "$r/.supervisor" ] && ok "(hl3) two sessions + worktree-audit.sh record ⇒ still no .supervisor/, rc 0" \
+  || no "(hl3) rc=$rc1/$rc2 .supervisor=$([ -e "$r/.supervisor" ] && echo present || echo absent)"
+[ "$(git -C "$r" status --porcelain --ignored)" = "$st0" ] && ok "(hl3) git status --porcelain --ignored unchanged" \
+  || no "(hl3) git status changed: [$(git -C "$r" status --porcelain --ignored | tr '\n' ' ')]"
+[ -f "$(hl_live "$r")/hl3-a" ] && [ -f "$(hl_live "$r")/hl3-b" ] && ok "(hl3) each session's marker exists in the git dir" \
+  || no "(hl3) markers: $(ls -A "$(hl_live "$r")" 2>/dev/null | tr '\n' ' ')"
+hl_wt="$(cd "$r" && find . -path ./.git -prune -o -name 'hooks-*' -print)"
+[ -z "$hl_wt" ] && ok "(hl3) R6(d2): no hooks-live/hooks-advised anywhere in the working tree" || no "(hl3) found in the working tree: $hl_wt"
+hlold="$ROOT/hl-baseline"; mkdir -p "$hlold"
+if ! { git -C "$SCRIPT_DIR/../.." cat-file -e "$HL_BASE:loomwright/scripts/session-resume.sh" 2>/dev/null \
+       && git -C "$SCRIPT_DIR/../.." show "$HL_BASE:loomwright/scripts/session-resume.sh" > "$hlold/session-resume.sh" 2>/dev/null \
+       && [ -s "$hlold/session-resume.sh" ]; }; then
+  echo "  SKIP: (hl3) base commit $HL_BASE not in this clone (shallow checkout?) — the byte-identical leg is not run"
+elif grep -q 'lw_hooks_live_dir' "$hlold/session-resume.sh"; then
+  no "(hl3) the pinned base $HL_BASE already writes the marker — wrong pin"
+else
+  copy_hook_full "$hlold"
+  git -C "$SCRIPT_DIR/../.." show "$HL_BASE:loomwright/scripts/session-resume.sh" > "$hlold/session-resume.sh" 2>/dev/null
+  cp "$SCRIPT_DIR/run-root.sh" "$SCRIPT_DIR/host-mode.sh" "$hlold/"
+  rb="$(new_repo)"
+  hl_run "$hlold/session-resume.sh" "$rb" "$(hl_payload startup hl3-a)" >/dev/null
+  ob="$(hl_run "$hlold/session-resume.sh" "$rb" "$(hl_payload startup hl3-b)")"
+  [ "$ob" = "$o2" ] && ok "(hl3) the second run's stdout is byte-identical to the base-commit hook's (${#o2} bytes)" \
+    || no "(hl3) differs from base $HL_BASE: base=[$ob] new=[$o2]"
+fi
+# (hl3) mutant H5: `mkdir -p .supervisor/logs` before the marker write ⇒ the repo gains .supervisor/.
+sed 's|^SR_LIVE=""$|SR_LIVE=""; mkdir -p .supervisor/logs|' "$HOOK" > "$BM/hl3.sh"
+if gate_mutant "$HOOK" "$BM/hl3.sh" "(hl3) .supervisor/ created before the marker"; then
+  d="$(hl_dir "$BM/hl3.sh")"; r="$(new_repo)"; hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl3-m)" >/dev/null
+  [ -d "$r/.supervisor" ] && ok "(hl3) mutant: the .supervisor/ check sees the mkdir — (hl3) turns red" || no "(hl3) mutant did not discriminate"
+fi
+# (hl3) mutant R6(d2): the marker written under .supervisor/guard/hooks-live/ instead of the git dir.
+sed 's|SR_LIVE="$(lw_hooks_live_dir "$PWD")"|SR_LIVE="$PWD/.supervisor/guard/hooks-live"|' "$HOOK" > "$BM/hl3b.sh"
+if gate_mutant "$HOOK" "$BM/hl3b.sh" "(hl3) marker under .supervisor/guard"; then
+  d="$(hl_dir "$BM/hl3b.sh")"; r="$(new_repo)"; hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl3-m2)" >/dev/null
+  [ ! -e "$(hl_live "$r")/hl3-m2" ] && [ -n "$(cd "$r" && find . -path ./.git -prune -o -name 'hooks-*' -print)" ] \
+    && ok "(hl3) mutant: a .supervisor/guard marker is missing from the git dir and shows in the tree — (hl1)/(hl3) turn red" \
+    || no "(hl3) guard-dir mutant did not discriminate"
+fi
+
+# (hl4) H5: not a git work tree ⇒ no marker, no file anywhere, rc 0. Also inside .git/.
+nr="$(mktmp)"
+if git -C "$nr" rev-parse --git-dir >/dev/null 2>&1; then
+  echo "  SKIP: (hl4) the temp root is inside a git repo — the non-repo leg is not run"
+else
+  hb0="$(find "$nr" "$HL_HOME" 2>/dev/null | env LC_ALL=C sort)"
+  out="$(hl_run "$HOOK" "$nr" "$(hl_payload startup hl4-s)")"
+  [ "$(lastrc)" = 0 ] && [ -z "$out" ] && [ "$(find "$nr" "$HL_HOME" 2>/dev/null | env LC_ALL=C sort)" = "$hb0" ] \
+    && ok "(hl4) not a git work tree ⇒ no marker and no file in the dir or HOME, rc 0" || no "(hl4) rc=$(lastrc) out=[$out] dir=$(find "$nr" | tr '\n' ' ')"
+  # mutant H5: a non-repo fallback to $PWD/.loomwright/hooks-live.
+  sed 's|SR_LIVE="$(lw_hooks_live_dir "$PWD")"|SR_LIVE="$(lw_hooks_live_dir "$PWD" \|\| printf %s "$PWD/.loomwright/hooks-live")"|' "$HOOK" > "$BM/hl4.sh"
+  if gate_mutant "$HOOK" "$BM/hl4.sh" "(hl4) non-repo fallback"; then
+    d="$(hl_dir "$BM/hl4.sh")"; nr2="$(mktmp)"; hl_run "$d/session-resume.sh" "$nr2" "$(hl_payload startup hl4-m)" >/dev/null
+    [ -e "$nr2/.loomwright" ] && ok "(hl4) mutant: a non-repo fallback writes the dir — (hl4) turns red" || no "(hl4) mutant did not discriminate"
+  fi
+fi
+r="$(new_repo)"; g0="$(find "$r/.git" | env LC_ALL=C sort)"
+hl_run "$HOOK" "$r/.git" "$(hl_payload startup hl4-g)" >/dev/null
+[ "$(lastrc)" = 0 ] && [ "$(find "$r/.git" | env LC_ALL=C sort)" = "$g0" ] && ok "(hl4) run from inside .git/ ⇒ nothing written, rc 0" \
+  || no "(hl4) inside .git/: rc=$(lastrc)"
+# A missing or path-shaped session id ⇒ no marker, nothing written.
+r="$(new_repo)"
+hl_run "$HOOK" "$r" '{"hook_event_name":"SessionStart","source":"startup"}' >/dev/null
+hl_run "$HOOK" "$r" "$(hl_payload startup '../x')" >/dev/null
+hl_run "$HOOK" "$r" "$(hl_payload startup '..')" >/dev/null
+[ ! -e "$r/.git/loomwright" ] && [ ! -e "$r/.git/x" ] && ok "(hl4) no session id, '../x' or '..' ⇒ no marker (bs_valid_sid)" \
+  || no "(hl4) bad ids wrote: $(find "$r/.git/loomwright" "$r/.git/x" 2>/dev/null | tr '\n' ' ')"
+# A payload that is not exactly ONE JSON object (SR_SID's slurped one-document read) ⇒ no marker, rc 0:
+# two documents with the id in the first, two with it in the last, and an array wrapping the object.
+# Each its own repo and session id; a valid single-object payload in a fresh repo is the control.
+for hm in md1 md2 arr; do
+  r="$(new_repo)"
+  case "$hm" in
+    md1) p="$(hl_payload startup hl4-md1)"$'\n''{"x":1}' ;;
+    md2) p='{"x":1}'$'\n'"$(hl_payload startup hl4-md2)" ;;
+    arr) p="[$(hl_payload startup hl4-arr)]" ;;
+  esac
+  out="$(hl_run "$HOOK" "$r" "$p")"
+  [ "$(lastrc)" = 0 ] && [ ! -e "$(hl_live "$r")/hl4-$hm" ] && [ ! -e "$r/.git/loomwright" ] \
+    && ok "(hl4) a payload that is not one object ($hm) ⇒ no hooks-live marker, rc 0" \
+    || no "(hl4) $hm: rc=$(lastrc) wrote: $(find "$r/.git/loomwright" 2>/dev/null | tr '\n' ' ')"
+done
+r="$(new_repo)"; hl_run "$HOOK" "$r" "$(hl_payload startup hl4-one)" >/dev/null
+[ "$(lastrc)" = 0 ] && [ -f "$(hl_live "$r")/hl4-one" ] && ok "(hl4) control: a single-object payload still writes its marker" \
+  || no "(hl4) control: rc=$(lastrc) no marker for a single-object payload"
+# mutant: SR_SID read back to the plain per-document jq ⇒ the two-document payload's first id lands.
+awk '/^SR_SID="\$\(printf/{print "SR_SID=\"$(printf '"'"'%s'"'"' \"$INPUT\" | jq -r '"'"'.session_id // empty | strings'"'"' 2>/dev/null || true)\""; next} {print}' \
+  "$HOOK" > "$BM/hl4md.sh"
+if gate_mutant "$HOOK" "$BM/hl4md.sh" "(hl4) SR_SID read per document"; then
+  d="$(hl_dir "$BM/hl4md.sh")"; r="$(new_repo)"
+  hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl4-mdm)"$'\n''{"x":1}' >/dev/null
+  [ -f "$(hl_live "$r")/hl4-mdm" ] && ok "(hl4) mutant: a per-document SR_SID read writes the two-document payload's marker — (hl4) turns red" \
+    || no "(hl4) per-document SR_SID mutant did not discriminate"
+fi
+
+# (hl5) E3: host mode, with and without LOOMWRIGHT_HOST_STATE_DIR ⇒ the same git-dir marker as off mode,
+# the check reads it, and no D1 root is created (lw_gate_state_dir_existing still returns 2).
+for hm in sd d1; do
+  r="$(new_repo)"; make_plugin_active "$r"; ht="$(mktmp)"; hs="$(mktmp)"
+  if [ "$hm" = sd ]; then set -- LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$hs" TMPDIR="$ht"
+  else set -- LOOMWRIGHT_HOST_MODE=1 TMPDIR="$ht"; fi
+  hl_run "$HOOK" "$r" "$(hl_payload startup "hl5-$hm")" "$@" >/dev/null
+  [ "$(lastrc)" = 0 ] && [ -f "$(hl_live "$r")/hl5-$hm" ] && ok "(hl5) host mode ($hm) ⇒ the marker is in <git common dir>/loomwright/hooks-live/, rc 0" \
+    || no "(hl5) $hm: rc=$(lastrc) no marker"
+  [ -z "$(find "$ht" "$hs" -name 'hooks-*' 2>/dev/null)" ] && ok "(hl5) host mode ($hm): no marker under TMPDIR or the state dir" \
+    || no "(hl5) $hm: found $(find "$ht" "$hs" -name 'hooks-*' | tr '\n' ' ')"
+  hrc="$(cd "$r" && env "$@" bash -c '. "$1/host-mode.sh" && lw_gate_state_dir_existing "$2" >/dev/null; echo $?' _ "$SCRIPT_DIR" "$r")"
+  if [ "$hm" = d1 ]; then
+    [ "$hrc" = 2 ] && [ -z "$(ls -A "$ht")" ] && ok "(hl5) d1: no per-user gate root created (lw_gate_state_dir_existing returns 2, TMPDIR empty)" \
+      || no "(hl5) d1: rc=$hrc TMPDIR=[$(ls -A "$ht" | tr '\n' ' ')]"
+  fi
+  hl="$(cd "$r" && hl_clean "$@" CI_STUB_VERSION_LINE="$HL_FLOOR" bash "$SCRIPT_DIR/config-integrity.sh" check --project "$r" --session-id "hl5-$hm" --json 2>/dev/null | jq -r '.legs.hooks_loaded.status')"
+  [ "$hl" = ok ] && ok "(hl5) host mode ($hm): the check reads the same marker (hooks_loaded ok)" || no "(hl5) $hm check: [$hl]"
+done
+set --
+# (hl5) mutant E3: the marker resolved through lw_state_dir when host mode is on ⇒ not in the git dir.
+sed 's|SR_LIVE="$(lw_hooks_live_dir "$PWD")"|SR_LIVE="$( { [ "${LOOMWRIGHT_HOST_MODE:-}" = 1 ] \&\& . "$(dirname "$SR_SELF")/host-mode.sh" \&\& lw_state_dir "$PWD"; } \|\| lw_hooks_live_dir "$PWD")"|' "$HOOK" > "$BM/hl5.sh"
+if gate_mutant "$HOOK" "$BM/hl5.sh" "(hl5) marker via lw_state_dir in host mode"; then
+  d="$(hl_dir "$BM/hl5.sh")"; r="$(new_repo)"; hs="$(mktmp)"
+  hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl5-m)" LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR="$hs" >/dev/null
+  [ ! -e "$(hl_live "$r")/hl5-m" ] && ok "(hl5) mutant: a state-dir marker is not in the git dir — (hl5) turns red" || no "(hl5) mutant did not discriminate"
+fi
+
+# (hl6) E3 prune: another session's marker older than 7 days goes; a fresh one and the caller's own stay
+# (the caller's own is kept even when it was old).
+r="$(new_repo)"; L="$(hl_live "$r")"; mkdir -p "$L"
+: > "$L/hl6-old"; : > "$L/hl6-fresh"; : > "$L/hl6-me"; touch -t 202001010000 "$L/hl6-old" "$L/hl6-me"
+hl_run "$HOOK" "$r" "$(hl_payload resume hl6-me)" >/dev/null
+[ ! -e "$L/hl6-old" ] && ok "(hl6) another session's marker older than 7 days is pruned" || no "(hl6) old marker kept"
+[ -f "$L/hl6-fresh" ] && [ -f "$L/hl6-me" ] && [ -z "$(find "$L/hl6-me" -mtime +7)" ] \
+  && ok "(hl6) a fresh marker and the caller's own (re-touched) are kept" || no "(hl6) kept: $(ls -A "$L" | tr '\n' ' ')"
+# Mutants: the 7-day age test dropped (a fresh marker goes), and the whole filter dropped (every marker,
+# the caller's own included, goes).
+for m in "s/-mtime +7 ! -name \"\$SR_SID\" -delete/! -name \"\$SR_SID\" -delete/" "s/-mtime +7 ! -name \"\$SR_SID\" -delete/-delete/"; do
+  sed "/^  find \"\$SR_LIVE\"/$m" "$HOOK" > "$BM/hl6.sh"
+  if gate_mutant "$HOOK" "$BM/hl6.sh" "(hl6) prune mutant"; then
+    r="$(new_repo)"; L="$(hl_live "$r")"; mkdir -p "$L"; : > "$L/hl6-fresh"; : > "$L/hl6-me"; touch -t 202001010000 "$L/hl6-me"
+    d="$(hl_dir "$BM/hl6.sh")"; hl_run "$d/session-resume.sh" "$r" "$(hl_payload resume hl6-me)" >/dev/null
+    { [ ! -e "$L/hl6-fresh" ] || [ ! -e "$L/hl6-me" ]; } && ok "(hl6) mutant ($m) deletes a marker that must stay — (hl6) turns red" \
+      || no "(hl6) mutant ($m) did not discriminate"
+  fi
+done
+
+# (hl7) E4: a drifted approved file ⇒ exactly one advisory line (item count + the approve command), once
+# per session, rc 0, on startup and (Section 1.8) on resume.
+HL_HOME="$(mktmp)"; hl_approve "$HL_HOME" "$HL_FLOOR"; HL_LINE="$HL_ABOVE (Claude Code)"
+r="$(new_repo)"; make_plugin_active "$r"
+c="$(ctx_of "$(hl_run "$HOOK" "$r" "$(hl_payload startup hl7-a)")")"
+n="$(grep -cF -- "$HL_DRIFT_TXT" <<<"$c")"
+[ "$(lastrc)" = 0 ] && [ "$n" = 1 ] && grep -qF 'config-integrity.sh approve' < <(grep -F -- "$HL_DRIFT_TXT" <<<"$c") \
+  && ok "(hl7) drift ⇒ ONE startup line with the item count and the config-integrity.sh approve command, rc 0" \
+  || no "(hl7) startup: rc=$(lastrc) n=$n ctx=[$c]"
+[ -f "$(hl_adv "$r")/hl7-a" ] && ok "(hl7) the once-per-session dedupe hooks-advised/<sid> is in the git dir" || no "(hl7) no dedupe file"
+c="$(ctx_of "$(hl_run "$HOOK" "$r" "$(hl_payload resume hl7-a)")")"
+[ "$(lastrc)" = 0 ] && ! grep -qF -- "$HL_DRIFT_TXT" <<<"$c" && ok "(hl7) the same session's resume ⇒ no second line (once per session)" \
+  || no "(hl7) the line repeated on resume: [$c]"
+c="$(ctx_of "$(hl_run "$HOOK" "$r" "$(hl_payload resume hl7-b)")")"
+[ "$(grep -cF -- "$HL_DRIFT_TXT" <<<"$c")" = 1 ] && ok "(hl7) a new session's resume ⇒ the line once in the summary (Section 1.8)" \
+  || no "(hl7) resume, new session: [$c]"
+! grep -qs config_integrity_check "$r"/.supervisor/logs/hl7-*.jsonl && ok "(hl7) the hook calls --report: no config_integrity_check line in the session logs" \
+  || no "(hl7) a config_integrity_check line was appended by the advisory call"
+# (hl7) no approved file (absent) and a matching one ⇒ no line.
+for hh in absent match; do
+  HL_HOME="$(mktmp)"; [ "$hh" = match ] && hl_approve "$HL_HOME" "$HL_ABOVE"
+  r="$(new_repo)"; make_plugin_active "$r"
+  c="$(ctx_of "$(hl_run "$HOOK" "$r" "$(hl_payload startup "hl7-$hh")")")"
+  [ "$(lastrc)" = 0 ] && ! grep -qF 'config-integrity.sh' <<<"$c" && [ ! -e "$(hl_adv "$r")" ] \
+    && ok "(hl7) approved file $hh ⇒ no advisory line, no dedupe file" || no "(hl7) $hh: ctx=[$c]"
+done
+# (hl7) a repo the plugin never ran in (no .supervisor/) ⇒ no line even when drifted.
+HL_HOME="$(mktmp)"; hl_approve "$HL_HOME" "$HL_FLOOR"
+r="$(new_repo)"; : > "$HL_ARGV"
+out="$(hl_run "$HOOK" "$r" "$(hl_payload startup hl7-n)")"
+[ "$(lastrc)" = 0 ] && [ -z "$out" ] && [ ! -s "$HL_ARGV" ] && [ ! -e "$r/.supervisor" ] \
+  && ok "(hl7) no .supervisor/ ⇒ no line, the check never ran (no claude call), no .supervisor/ made" || no "(hl7) never-ran repo: out=[$out] argv=[$(cat "$HL_ARGV")]"
+# (hl7) mutant: the dedupe check removed ⇒ the same session's resume prints the line again.
+sed '/# config-advisory: already shown this session$/d' "$HOOK" > "$BM/hl7.sh"
+if gate_mutant "$HOOK" "$BM/hl7.sh" "(hl7) once-per-session dedupe removed"; then
+  d="$(hl_dir "$BM/hl7.sh")"; r="$(new_repo)"; make_plugin_active "$r"
+  hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl7-m)" >/dev/null
+  c="$(ctx_of "$(hl_run "$d/session-resume.sh" "$r" "$(hl_payload resume hl7-m)")")"
+  grep -qF -- "$HL_DRIFT_TXT" <<<"$c" && ok "(hl7) mutant: without the dedupe the resume repeats the line — (hl7) turns red" || no "(hl7) dedupe mutant did not discriminate"
+fi
+
+# (hl8) E4: a check slower than 3 s (the stub hangs; the check's own CLI deadline is 5 s) ⇒ no line, rc 0,
+# the hook back well before the check would have answered, and no dedupe file.
+HL_MODE=hang; r="$(new_repo)"; make_plugin_active "$r"; t0=$SECONDS
+c="$(ctx_of "$(hl_run "$HOOK" "$r" "$(hl_payload startup hl8-s)")")"; el=$((SECONDS - t0))
+[ "$(lastrc)" = 0 ] && ! grep -qF 'config-integrity' <<<"$c" && ! grep -qF 'run-start config check' <<<"$c" && [ "$el" -lt 10 ] \
+  && [ ! -e "$(hl_adv "$r")/hl8-s" ] && ok "(hl8) a check past 3 s ⇒ killed, no line, no dedupe file, rc 0 (${el}s)" \
+  || no "(hl8) rc=$(lastrc) elapsed=${el}s ctx=[$c]"
+# (hl8) mutant: no 3 s deadline (the budget raised past the check's own 5 s) ⇒ the check's `unreadable` line prints.
+sed 's/^CONFIG_ADVISORY_TIMEOUT=3$/CONFIG_ADVISORY_TIMEOUT=60/' "$HOOK" > "$BM/hl8.sh"
+if gate_mutant "$HOOK" "$BM/hl8.sh" "(hl8) no 3 s deadline"; then
+  d="$(hl_dir "$BM/hl8.sh")"; r="$(new_repo)"; make_plugin_active "$r"
+  c="$(ctx_of "$(hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl8-m)")")"
+  grep -qF 'run-start config check could not read cli:version (timeout)' <<<"$c" \
+    && ok "(hl8) mutant: with no deadline the hook waits and prints the check's line — (hl8) turns red" || no "(hl8) deadline mutant did not discriminate: [$c]"
+fi
+HL_MODE=version
 
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

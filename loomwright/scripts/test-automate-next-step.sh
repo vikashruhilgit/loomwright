@@ -287,8 +287,8 @@ TAB="$(printf '\t')"
 # usage: test-automate-next-step.sh [--group <g> | --all | --part <part>]
 # --part <part> runs ONE part after the shared setup — what a part file run directly does (it re-enters this
 # runner for itself), so `bash test-automate-next-step.d/<part>.sh` (a pin-mutation run) is a real test run.
-TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 19-tier-route 20-push-retry 20-skip-test-guard 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile 24-died-phase-resume 25-base-repass 26-lane-auto-merge 26-lane-catchup 27-head-moved 28-gate-optout 29-network-redrain"
-TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement,20-skip-test-guard 12=16-pr-claim,17-usage-budget,19-tier-route 13=18-same-session,19-budget-record,24-died-phase-resume 14=20-push-retry,23-automation-profile,25-base-repass,26-lane-auto-merge 15=26-lane-catchup,27-head-moved,28-gate-optout,29-network-redrain"
+TNS_PARTS="01-golden-idem-gates 02-branches 03-run-drain 04-pick-resume 05-fresh-phases 05b-fresh-relaunch 06-running-system 07-doc-mirror 08-coordinator-model 09-mutants-tail 10-mutants-pick-fresh 11-mutants-cm 12-dismissed-batch 13-merge-parked 13b-merge-parked-pins 14-cheap-persist 15-source-requirement 16-config-integrity 16-pr-claim 17-usage-budget 18-same-session 19-budget-record 19-tier-route 20-push-retry 20-skip-test-guard 21-held-lane-requirement-drift 21-load-hold 22-closeout-settle 23-automation-profile 24-died-phase-resume 25-base-repass 26-lane-auto-merge 26-lane-catchup 27-head-moved 28-gate-optout 29-network-redrain"
+TNS_GROUPS="1=01-golden-idem-gates,06-running-system,07-doc-mirror 2=02-branches,22-closeout-settle 3=03-run-drain 4=04-pick-resume,21-load-hold 5=05-fresh-phases 6=05b-fresh-relaunch 7=08-coordinator-model,10-mutants-pick-fresh 8=09-mutants-tail 9=11-mutants-cm,12-dismissed-batch 10=13-merge-parked,14-cheap-persist,21-held-lane-requirement-drift 11=13b-merge-parked-pins,15-source-requirement,20-skip-test-guard 12=16-config-integrity,16-pr-claim,17-usage-budget,19-tier-route 13=18-same-session,19-budget-record,24-died-phase-resume 14=20-push-retry,23-automation-profile,25-base-repass,26-lane-auto-merge 15=26-lane-catchup,27-head-moved,28-gate-optout,29-network-redrain"
 . "$HERE/part-groups-lib.sh"
 if [ "${1:-}" = --part ]; then
   case " $TNS_PARTS " in *" ${2:-} "*) ;; *) echo "  FAIL: --part names no part of TNS_PARTS: '${2:-}'"; exit 1 ;; esac
@@ -366,6 +366,15 @@ case "$1" in lane-req-version) echo 0123456789ab ;; lane-req-drift) echo "same 0
 '
 # the lane catch-up seam's harness default (NEXT_STEP_CATCHUP_CMD): every lane case reads `current`, so a lane's READY
 # park is unchanged; the catch-up legs (26-lane-catchup) set the seam to the real helper or to a fixed verdict
+# the run-start config check seam's harness default (NEXT_STEP_CONFIG_CHECK_CMD, honoured only under HERMETIC_TEST_ENV=1):
+# every case reads `match`, so no part needs a stub `claude` or a hooks-live marker and every golden stays byte-identical;
+# 16-config-integrity points the seam back at the real config-integrity.sh (or at its own stubs)
+CONFIG_CHECK_MATCH_BODY='#!/usr/bin/env bash
+echo "{\"schema_version\":1,\"status\":\"match\",\"legs\":{\"cli\":{\"floor\":null,\"actual\":null,\"status\":\"ok\"},\"hooks_loaded\":{\"status\":\"ok\"}},\"items\":[],\"advisory\":[],\"repo_requested\":[],\"approved_file\":\"present\",\"message\":null}"
+'
+# one copy for the whole run (not per case), so a part that builds its own CASE_BIN still gets it
+TNS_CONFIG_MATCH="$WORK/config-check-match"
+printf '%s' "$CONFIG_CHECK_MATCH_BODY" > "$TNS_CONFIG_MATCH" && chmod +x "$TNS_CONFIG_MATCH" || { echo "FAIL: the config-check match stub is not written"; exit 1; }
 CATCHUP_CURRENT_BODY='#!/usr/bin/env bash
 echo "lane-catchup: current — HEAD contains origin/main (0123456789ab); cheap checks: none (no scripts/ci-local.sh)"
 '
@@ -438,6 +447,7 @@ in_case() {
     export HOME="$CASE_HOME" PATH="$CASE_BIN:$PATH" GOLDEN_GH_TABLE="$CASE_GH" NS_REC_LOG="$CASE_DIR/rec.log"
     eval "export $GIT_ENV"
     export NEXT_STEP_WATCH_CMD="$CASE_BIN/rec watch" NEXT_STEP_NOTIFY_CMD="$CASE_BIN/rec notify" NEXT_STEP_LANES_CMD="$CASE_BIN/req-same" NEXT_STEP_CATCHUP_CMD="$CASE_BIN/catchup-current"
+    export NEXT_STEP_CONFIG_CHECK_CMD="$TNS_CONFIG_MATCH"
     [ -n "${NS_REAL_LOCK:-}" ] || export NEXT_STEP_LOCK_CMD="$CASE_BIN/rec lock"
     export NEXT_STEP_LOCK_RETRY_SECONDS=0
     export RF="$CASE_RF" ROOT="$CASE_ROOT" AD="$CASE_ROOT/.supervisor/automate" RUN_ID="$CASE_RUN" D="$drv" H="$H"
@@ -3420,6 +3430,7 @@ pg_want 13-merge-parked       && tns_part 13-merge-parked       && . "$TNS_D/13-
 pg_want 13b-merge-parked-pins && tns_part 13b-merge-parked-pins && . "$TNS_D/13b-merge-parked-pins.sh"
 pg_want 14-cheap-persist      && tns_part 14-cheap-persist      && . "$TNS_D/14-cheap-persist.sh"
 pg_want 15-source-requirement  && tns_part 15-source-requirement  && . "$TNS_D/15-source-requirement.sh"
+pg_want 16-config-integrity   && tns_part 16-config-integrity   && . "$TNS_D/16-config-integrity.sh"
 pg_want 16-pr-claim           && tns_part 16-pr-claim           && . "$TNS_D/16-pr-claim.sh"
 pg_want 17-usage-budget       && tns_part 17-usage-budget       && . "$TNS_D/17-usage-budget.sh"
 pg_want 18-same-session       && tns_part 18-same-session       && . "$TNS_D/18-same-session.sh"
