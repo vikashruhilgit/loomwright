@@ -45,7 +45,7 @@ rm -rf "$ON_INBOX"; ln_pr https://github.com/o/r/pull/9; ln3=""
 for s in OPEN MERGED -; do
   if [ "$s" = - ]; then rm -f "$SGR/ln-state"; else printf '{"state":"%s"}\n' "$s" > "$SGR/ln-state"; fi
   out="$(ln_note --note-file "$ON_NOTE")"; rc=$?
-  ln3="$ln3$rc,$(on_notes),$(printf '%s\n' "$out" | sed -nE '1s/^lane-note: ([A-Z_]+) — L2 — (note-|[a-z_]+|https:[^ ]*).*/\1,\2/p') "; rm -rf "$ON_INBOX"
+  ln3="$ln3$rc,$(on_notes),$(printf '%s\n' "$out" | sed -nE '1s/^lane-note: ([A-Z_]+) — L2 — ([^ ]+).*/\1,\2/p' | sed 's/,note-.*/,note-/') "; rm -rf "$ON_INBOX"
 done
 check "LN3 PR open ⇒ queued; merged ⇒ ALREADY_MERGED exit 6, nothing queued; unreadable ⇒ exit 5, nothing queued" "$ln3" \
   "0,1,NOTE_QUEUED,note- 6,0,ALREADY_MERGED,https://github.com/o/r/pull/9 5,0,NOTE_UNDELIVERED,merge_state_unreadable "
