@@ -521,6 +521,7 @@ _lanes_sg_defer() {
     else out="$(bash "$HELPERS" current-wave "$prf" --wave null 2>&1 </dev/null)"; fi \
       || { _sgr "current-wave failed ($(printf '%s\n' "$out" | head -1)) — the lane is kept (salvage $sv)"; return 1; }
   fi
+  _lanes_notes_end lane-scope-decide   # notes.sh
   rm -rf "$LN_DIR" || { _sgr "could not remove $LN_DIR"; return 1; }
   _lt_set "$LN_TABLE" "$LN_LANE" 8 abandoned || echo "lane-scope-decide: WARNING — the lane table state could not be set" >&2
   bash "$HELPERS" progress-append "$prf" "lane abandoned: $LN_LANE ($LN_RUN) — deferred to the next wave by $by; salvage kept at <primary>-lanes/$LN_PARENT/salvage/${sv##*/}" >/dev/null 2>&1 </dev/null \

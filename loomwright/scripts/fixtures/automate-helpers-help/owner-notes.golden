@@ -1,0 +1,1 @@
+  owner-note-queue <lane checkout> <prepared note file>  # automate-lanes.sh lane-note's write, under the merge lock: moves ONE checked note into the lane's note inbox, or says the lane's PR has merged (exit 3) and queues nothing; busy lock = exit 4, a state it cannot read = exit 5
