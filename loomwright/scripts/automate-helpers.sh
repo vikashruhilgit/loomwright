@@ -76,6 +76,9 @@
 # file its --out names (its directory created when absent; staged beside it and hard-linked into place, never
 # over an existing file); never git beyond read-only `rev-parse` / `cat-file`, never `gh`. (`tier` and
 # `tier-scope` beside it are read-only.)
+# A ninth carve-out, in THIS process: `owner-note-queue` (automate-helpers.d/owner-notes.sh), called by automate-lanes.sh
+# `lane-note` only, moves ONE prepared note file into a lane's note inbox under the per-base merge lock, after one
+# `gh pr view` read; and a gate MERGE of a lane's PR leaves the PR's URL in that inbox (`merged-pr`).
 # UNCOUNTED by the
 # doc-currency gate (it is a plain script, not an agent/command/skill/hook).
 #
@@ -109,6 +112,7 @@
 #:@ hdr-lanes
 #:  lane-create      <parent_runfile> <item> <n> [--parallel N] [--max-tokens T] [--cheap]  # parallel-automate/05 (--parallel N; an explicit --parallel 1 = single-lane: lane.json single_lane, n 1..99 never reused, --max-tokens a whole-run ceiling; --cheap = lane.json cheap, carried by every lane launch/resume): delegated to automate-lanes.sh — clone at <primary>-lanes/<run_id>/L<n>/ (origin before fetch), carried configs, .supervisor/lane.json, one-line backlog, relay hooks
 #:  lane-launch      <lane_dir> --owner-command '<cmd>' [--resume-run <run_id> [--owner-note-file <path>] | --continue] [--no-cheap]  # parallel-automate/05: delegated to automate-lanes.sh — detached headless launch/resume; no owner command ⇒ `BLOCKED` (exit 3); load/memory admission ⇒ `HELD` (exit 4); an owner note it cannot deliver ⇒ `NOTE_UNDELIVERED` (exit 5)
+#:  lane-note        <lane_dir> --note-file <path> [--id <id>]  # delegated to automate-lanes.sh — leaves the owner's note for a lane that is WORKING, without touching its session; its PR cannot merge through the gate until the lane was handed the note and reported back, or `ALREADY_MERGED` (exit 6) and nothing queued
 #:  relay-hook                                          # parallel-automate/05: delegated to automate-lanes.sh — the lane's PreToolUse/PermissionRequest[AskUserQuestion] hook (stdin: hook JSON) ⇒ inbox question file + defer
 #:  lane-answer      <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>]  # parallel-automate/05: delegated to automate-lanes.sh — validates the answer against the question's own labels, records it, resumes the lane (HELD ⇒ kept coordinator-side as answer_pending, last write wins); `lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>'` delivers a kept answer (the coordinator's poll)
 #:  lane-remove      <lane_dir> [--stop] [--abandon]    # parallel-automate/05: delegated to automate-lanes.sh — guarded removal (fail-CLOSED refusals; salvages first)
@@ -197,7 +201,7 @@ _ah_bundle() {
 }
 # _AH_HELP_SEGMENTS — the --help usage order: an explicit list, never a glob. A family name is that
 # family's `#:  ` block; an hdr-* name is the dispatcher header group its `#:@ <name>` line opens.
-_AH_HELP_SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta plan-waves right-size tier backlog followup hdr-lanes"
+_AH_HELP_SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta plan-waves right-size tier backlog followup owner-notes hdr-lanes"
 # _ah_usage [<dispatcher>] — print the `#:  ` usage lines of _ah_bundle's output as `  <line>`, one
 # segment at a time in _AH_HELP_SEGMENTS order. A line's segment is the family whose
 # `# >>> automate-helpers.d/<name>.sh` markers enclose it, else the dispatcher's open `#:@` group.
@@ -467,7 +471,7 @@ _ge_protection_class() {
 # PER-REPO AUTOMATION PROFILE — read by the gate ITSELF through the sibling
 # `"$(dirname "$0")/automation-profile.sh" get <root> <key> --value` (never PATH; the profile is user
 # scope only, keyed by <root>'s origin slug — a repo-relative file is never read). Three keys reach the
-# gate; none adds a numbered condition (the gate has nine numbered conditions): the PRE-CHECK `merge: never` ⇒
+# gate; none adds a numbered condition (the gate has ten numbered conditions): the PRE-CHECK `merge: never` ⇒
 # `PARK: merge_disabled_by_profile`, right after the gate-owned key refusal and before cond 1 (the slot
 # `ctx_carries_gate_owned_key` sits in); cond 3b's `required_reviews: N` (cond 3, below); and cond 4's
 # `trust_unprotected: true`, which ORs into ctx's `trust_unprotected` and never turns it off.
@@ -674,6 +678,11 @@ _ge_protection_class() {
 #           > 0 ⇒ `PARK: base_not_current (…)`; unreadable / not a count ⇒ `PARK: base_unreadable`. The merge runs
 #           in the same critical section, so two PRs on one base never both merge on it. New reasons:
 #           base_not_current, base_unreadable, merge_lock_busy, merge_lock_unavailable.
+#   cond 10 (a note to a working lane) no open owner note for the lane this PR belongs to: none waiting in its inbox,
+#           none handed to it that it has not reported back on (automate-helpers.d/owner-notes.sh, the authority).
+#           Evaluated after cond 8 and again INSIDE the merge lock, right before the merge; the note's own write takes
+#           that lock, so a note and the merge never both win. No override. Not a lane's PR ⇒ not applicable.
+#           New reasons: owner_note_unread, owner_notes_unreadable (fail CLOSED).
 # _ge_ov_stored_mode <owner/name> — the repo's STORED merge-overlap mode, read without the automate-lanes.sh entry point
 # by the sibling's OWN store reader: it sources automate-lanes.d/overlap.sh (function definitions only) in a subshell and
 # asks `_lanes_ov_policy`, the one reader `merge-overlap-policy get` and merge-overlap use, so the store path and the
@@ -820,7 +829,8 @@ while True:
   if [ "$rc" -ne 0 ]; then exec 9>&-; [ "$rc" -eq 1 ] || rc=2; fi
   return "$rc"
 }
-# _ge_locked_merge <url> <owner> <repo> <base> <live head> — condition 9 and the merge, under the merge lock.
+# _ge_locked_merge <url> <owner> <repo> <base> <live head> — conditions 9 and 10 and the merge, under the merge lock
+# (reads the caller's `root`, for condition 10).
 # Prints exactly one verdict line (MERGE or PARK: …) and always releases the lock before it returns.
 #   Condition 9: the PR head CONTAINS the current base: GitHub compare `<base>...<live head>`'s `behind_by` (the same
 #           reading as merge-guard's `base_moved_since_ready` and `lane-base-check`), read INSIDE the lock, after
@@ -842,11 +852,15 @@ _ge_locked_merge() {
   # Condition 9 is the shared condition function merge-verdict also runs (unlocked there), read here INSIDE the lock.
   _GE_ST=pass; _GE_REASON=""; _GE_NOTES=""
   _gec_cond9_base_current "$owner" "$repo" "$base" "$head"
-  if [ "$_GE_ST" != pass ]; then
-    rm -f "$lf.holder"; exec 9>&-
-    echo "PARK: $_GE_REASON"
-    return 0
-  fi
+  # Condition 10 a second time: a note queued since the first read. owner-note-queue writes under this same lock, so
+  # from here to the end of the merge no note can arrive.
+  if [ "$_GE_ST" = pass ]; then _gec_cond10_owner_notes; fi
+  case "$_GE_ST" in
+    pass|not_applicable) ;;
+    *) rm -f "$lf.holder"; exec 9>&-
+       echo "PARK: $_GE_REASON"
+       return 0 ;;
+  esac
   # ALL conditions hold — the ONLY sanctioned `gh pr merge --squash` in the plugin (§11).
   # `--match-head-commit` binds the merge to `live_head`, the exact SHA conditions 2
   # (ready_sha + statusCheckRollup), 6 (classify-risk.sh), 7 (the rules-gate checkout
@@ -854,6 +868,7 @@ _ge_locked_merge() {
   # TIME, so a push landing between those reads and this call would be merged unchecked.
   # With it GitHub refuses a moved head, which parks below as merge_command_failed.
   if "$GH" pr merge --squash --match-head-commit "$head" "$url" >/dev/null 2>&1; then
+    _on_merged "$url" "$root"   # before the lock goes: owner-note-queue reads it (automate-helpers.d/owner-notes.sh)
     rm -f "$lf.holder"; exec 9>&-; echo "MERGE"; return 0
   fi
   rm -f "$lf.holder"; exec 9>&-
@@ -871,8 +886,9 @@ _ge_locked_merge() {
 # The pre-checks (ctx_refusal, profile_merge) are ids too, and a numbered condition with a drain-backed part
 # and a live part is split (cond2_ready_sha / cond2_base, cond5_checks / cond5_rubric), so a verdict with no
 # ctx still reports the live part. cond9_base_current runs inside the merge lock under gate-eval
-# (_ge_locked_merge) and unlocked, a point-in-time read, under merge-verdict.
-_GE_CONDITION_IDS="ctx_refusal profile_merge cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_crosscheck cond2_ready_sha cond2_base cond3_review_decision cond3_threads cond3b_required_reviews cond4_protection cond5_checks cond5_rubric cond6_risk cond7_rules cond8_merge_overlap cond9_base_current"
+# (_ge_locked_merge) and unlocked, a point-in-time read, under merge-verdict. cond10_owner_notes sits before it in the
+# list because gate-eval reads it before the lock too (then once more inside it), so a verdict names the same reason.
+_GE_CONDITION_IDS="ctx_refusal profile_merge cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_crosscheck cond2_ready_sha cond2_base cond3_review_decision cond3_threads cond3b_required_reviews cond4_protection cond5_checks cond5_rubric cond6_risk cond7_rules cond8_merge_overlap cond10_owner_notes cond9_base_current"
 # The ids that read the owned drain's ctx (docs/result-schemas/trusted-merge-verdict.md: not_run with no --ctx).
 _GE_DRAIN_IDS="cond1_drain cond1b_termination cond1c_ci_untrusted cond1_drain_crosscheck cond2_ready_sha cond5_rubric"
 # The replay class of every id — the ONE table (`merge-verdict --replay`; docs/result-schemas/trusted-merge-verdict.md
@@ -901,6 +917,7 @@ cond5_rubric live_state owned_drain_state
 cond6_risk sha_fixed -
 cond7_rules live_state machine_local_rules_stamp
 cond8_merge_overlap live_state live_wave_state
+cond10_owner_notes live_state live_lane_notes
 cond9_base_current live_state base_read_today
 "
 # The live_state ids a replay still runs, read-only, to show today's read apart (`observed_now`); every other
@@ -1886,6 +1903,10 @@ merge_verdict() {
 _ah_source merge-verdict
 # <<< automate-helpers.d/merge-verdict.sh
 
+# >>> automate-helpers.d/owner-notes.sh
+_ah_source owner-notes
+# <<< automate-helpers.d/owner-notes.sh
+
 # >>> automate-helpers.d/learning.sh
 _ah_source learning
 # <<< automate-helpers.d/learning.sh
@@ -1946,6 +1967,7 @@ main() {
     park-ask-gate)   park_ask_gate "$@" ;;
     gate-eval)       gate_eval "$@" ;;
     merge-verdict)   merge_verdict "$@" ;;
+    owner-note-queue) owner_note_queue "$@" ;;
     learning-emit)   learning_emit "$@" ;;
     brief-repair)    brief_repair "$@" ;;
     reconcile-status) reconcile_status "$@" ;;
@@ -1979,7 +2001,7 @@ main() {
     dismissed-recheck) exec bash "$(dirname "$0")/automate-dismissed.sh" "$cmd" "$@" ;;
     # Lane lifecycle for `/automate --parallel N` only (N = 1 = single-lane mode) — the sibling
     # automate-lanes.sh, the third carve-out named in the header.
-    lane-create|lane-launch|relay-hook|lane-answer|lane-remove) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
+    lane-create|lane-launch|lane-note|relay-hook|lane-answer|lane-remove) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
     lane-convert-ready) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
     lane-info|lane-park|init-check|pick-guard|branch-check) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;
     lane-status|lane-feed|lane-readiness|lane-drain-check|validation-gate|validation-runnable|lane-park-notify|lane-wait|phase-check|phase-launch|phase-wait|phase-answer) exec bash "$(dirname "$0")/automate-lanes.sh" "$cmd" "$@" ;;

@@ -160,7 +160,7 @@ lanes_init_check() {
   fi
   # THE MERGE SETTING (one per project: the automation profile's `merge`; `--auto-merge` is the run-wide override).
   # A lane that parks on its OWN PR (single-lane mode, or per-PR mode — the profile's `wave: off`) merges through
-  # the trusted gate (§10, conditions 1–9: condition 9 is base-current, read and merged under the per-base merge
+  # the trusted gate (§10, conditions 1–10: condition 9 is base-current, read and merged under the per-base merge
   # lock) when the setting is on; lane-create records it per lane (`auto_merge: true`). Refusals for --auto-merge:
   #   the profile's `merge: never` ⇒ `merge_disabled_by_profile` (the same refusal a sequential PICK gives);
   #   N > 1 under wave mode (the profile's `wave` not `off`) ⇒ `auto_merge_with_wave` — lane PRs go into ONE wave
