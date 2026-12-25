@@ -1934,6 +1934,8 @@
       "source": "hooks.SessionStart[0].hooks[0]",
       "type": "command",
       "writes": [
+        ".git/loomwright/hooks-advised/<session>",
+        ".git/loomwright/hooks-live/<session>",
         ".supervisor/.curation-nudge-shown",
         ".supervisor/.rules-nudge-shown",
         ".supervisor/.stranded-nudge-shown",
@@ -2502,6 +2504,10 @@
     {
       "name": "CODE_REVIEW_RESULT",
       "schema_version": 3
+    },
+    {
+      "name": "CONFIG_INTEGRITY_CHECK",
+      "schema_version": 1
     },
     {
       "name": "CONTEXT_DIGEST",

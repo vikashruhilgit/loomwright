@@ -31,7 +31,13 @@
 #   `script:supervisor-next-step.sh <step>`):
 #   init            Phase 0: the base through resolve-base-branch.sh (`--flag` the --base-branch flag,
 #                   `--brief` the job; unresolved / invalid ⇒ its status token, the run does not start),
-#                   the `.supervisor/` bootstrap, the job move `pending/` → `in-progress/`, the
+#                   the `.supervisor/` bootstrap, the run-start config check (sn_config_check —
+#                   config-integrity.sh check, whose header owns the statuses; before the move, so a park
+#                   leaves the brief in `pending/`: unattended + a refusing status ⇒ the `failed` park
+#                   `config_integrity_<status>` (unreadable | cli_below_min | hooks_not_loaded | drift),
+#                   nothing armed or acquired; attended ⇒ unreadable / cli_below_min park the same way,
+#                   hooks_not_loaded / drift print one stderr warning, add a `config_integrity_<status>`
+#                   Decisions Log record to the init ops and go on), the job move `pending/` → `in-progress/`, the
 #                   run's config (a flag, else the brief's `## Configuration` `Mode:` / `Workers:`,
 #                   else the default), the test-integrity guard arm, and ONE
 #                   Context-Keeper spawn carrying `initialize`, the two
@@ -129,8 +135,16 @@
 #   SUPERVISOR_NEXT_STEP_GUARD_CMD   default `bash guard-arm.sh arm supervisor` (Phase 0 step 7, and the
 #                                    Phase 3 marker check's re-arm). A seam that exits 0 without writing
 #                                    the marker still parks at that check: the marker read decides
+#   SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD  default `bash config-integrity.sh` (INIT's run-start config
+#                                    check; `check --project <root> --session-id <sid> --json` is appended).
+#                                    A TEST-INJECTION point, not an override: honoured ONLY when
+#                                    HERMETIC_TEST_ENV=1 (hermetic-test-env.sh), else the real script runs;
+#                                    its answer is parsed fail-CLOSED either way (empty / unrecognised /
+#                                    an exit code that disagrees with the status ⇒ unreadable)
 # No config key and no env var turns the unattended guard gate off — only the --skip-test-guard flag,
 # persisted in the sidecar's `flags` for its own run. LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS is never read.
+# Nothing at all skips the run-start config check: no flag, config key or env var (the seam above is
+# honoured only inside a hermetic self-test).
 #   `gh` — LOOMWRIGHT_GH_BIN overrides it, as in every helper (step 6.5's `pr view --json baseRefName`)
 #   SUPERVISOR_NEXT_STEP_RETRY_SECONDS  step 6.5's wait before its one retry (default 5; 0 in tests)
 # Point 5 and the marker run the real check-children-settled.sh and guard-finalize-publish.sh
@@ -393,7 +407,7 @@ sn_job_fail() {
 
 # init — Phase 0 (skills/supervisor-config/SKILL.md steps 4–7 and the 5a preamble's flag records)
 sn_init() {
-  local jp b t title ops gc gd gr ni_src mode maxw cost bm bw base gi gp gx
+  local jp b t title ops gc gd gr ni_src mode maxw cost bm bw base gi gp gx cw
   jp="$JOB_ARG"
   case "$jp" in
     /*) t="$(cd "$(dirname "$jp")" 2>/dev/null && pwd -P)"; [ -z "$t" ] || jp="$t/${jp##*/}" ;;
@@ -438,6 +452,22 @@ sn_init() {
     { [ ! -s "$gx" ] || [ -z "$(tail -c 1 "$gx")" ] || printf '\n' >> "$gx"; } \
       && printf '%s\n' '.supervisor/' >> "$gx" || { sn_fail "cannot append .supervisor/ to $gx"; return 1; }
   fi
+  # step 4b: the run-start config check (config-integrity.sh) — after the bootstrap, before the move, so a
+  # park leaves the brief where it is. Unattended: every refusing status parks. Attended: unreadable /
+  # cli_below_min park too; hooks_not_loaded / drift warn once on stderr and are recorded (cw) below
+  sn_config_check
+  cw=""
+  case "$SN_CI_STATUS" in
+    match|absent) ;;
+    hooks_not_loaded|drift)
+      if sn_unattended; then sn_config_park "$jp" "this run is unattended ($(sn_unattended_src))"; return 0; fi
+      sn_err "warning: config_integrity_$SN_CI_STATUS ($SN_CI_ITEM) — $SN_CI_MSG; this run is attended, so it proceeds (recorded in the Decisions Log); an unattended run refuses to start here"
+      cw="$(sn_op_decision INIT "config_integrity_$SN_CI_STATUS" "config-integrity.sh check: $SN_CI_STATUS ($SN_CI_ITEM); attended, so INIT warned and proceeded — an unattended run parks here")" ;;
+    *)
+      if sn_unattended; then sn_config_park "$jp" "this run is unattended ($(sn_unattended_src))"
+      else sn_config_park "$jp" "it stops an attended run too (only hooks_not_loaded / drift warn and proceed when attended)"; fi
+      return 0 ;;
+  esac
   # step 6: pending/ → in-progress/ (a brief outside pending/ — the old flat layout — stays where it is)
   case "$jp" in
     .supervisor/jobs/pending/*)
@@ -481,6 +511,7 @@ sn_init() {
     set -- "$@" "$(sn_op_set max_tokens "$("$JQ" -cn --argjson n "$(fl max_tokens)" --arg t "$(sn_ts)" '{limit: $n, set_at: $t}')")"
   fi
   set -- "$@" "$(sn_op_decision INIT "$gd" "$gr")"
+  [ -z "$cw" ] || set -- "$@" "$cw"
   ops="$(sn_ops "$@")"
   if [ "$gc" -ne 0 ] && [ "$(fl skip_test_guard)" != true ] && sn_unattended; then
     # unattended and unguarded: fail CLOSED after the record — nothing acquired, no worker. Decided on the
@@ -520,6 +551,45 @@ sn_unattended_src() {
   if [ "$(fl subagent)" = true ]; then printf -- '--subagent'
   elif [ "$(fl non_interactive)" = true ]; then printf -- '--non-interactive'
   else printf 'an /automate phase session (LOOMWRIGHT_PHASE_DIR)'; fi
+}
+# sn_config_check — INIT's run-start config check: ONE `config-integrity.sh check --project <root>
+# --session-id <sid> --json` call (its header owns the statuses and the decision; this only reads the
+# answer) into SN_CI_STATUS (match | absent | unreadable | cli_below_min | hooks_not_loaded | drift),
+# SN_CI_ITEM (`<kind>:<name> <why>` of items[0], the cause) and SN_CI_MSG (its message). Fail-CLOSED read:
+# the status must be one known token AND agree with the exit code (0 ⇔ match / absent, 1 ⇔ a refusing
+# status) — empty output, anything unrecognised or a disagreeing exit code reads `unreadable`. The
+# SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD seam replaces only the command, and only when HERMETIC_TEST_ENV=1
+sn_config_check() {
+  local out rc s
+  if [ "${HERMETIC_TEST_ENV:-}" = 1 ] && [ -n "${SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD:-}" ]; then
+    # shellcheck disable=SC2086
+    out="$($SUPERVISOR_NEXT_STEP_CONFIG_CHECK_CMD check --project "$ROOT" --session-id "$SID" --json </dev/null 2>/dev/null)"; rc=$?
+  else
+    out="$(bash "$HERE/config-integrity.sh" check --project "$ROOT" --session-id "$SID" --json </dev/null 2>/dev/null)"; rc=$?
+  fi
+  # slurped and held to exactly ONE object document: zero or several documents read unreadable
+  s="$(printf '%s' "$out" | "$JQ" -r -s 'if length == 1 and (.[0] | type) == "object" then (.[0].status // empty | strings) else empty end' 2>/dev/null)"
+  SN_CI_STATUS=unreadable; SN_CI_ITEM=""; SN_CI_MSG=""
+  case "$rc:$s" in
+    0:match|0:absent|1:unreadable|1:cli_below_min|1:hooks_not_loaded|1:drift)
+      SN_CI_STATUS="$s"
+      SN_CI_ITEM="$(printf '%s' "$out" | "$JQ" -r -s '(.[0].items // [])[0] // empty | "\(.kind // "?"):\(.name // "?") \(.why // "?")" | .[0:300]' 2>/dev/null | head -n 1)"
+      SN_CI_MSG="$(printf '%s' "$out" | "$JQ" -r -s '.[0].message // empty | strings | .[0:600]' 2>/dev/null | head -n 1)" ;;
+    *)
+      case "$s" in
+        ''|*[!a-z_]*) SN_CI_ITEM="config-integrity.sh:answer $([ -n "$out" ] && echo unrecognised || echo empty) (exit $rc)" ;;
+        *) SN_CI_ITEM="config-integrity.sh:answer status $s with exit $rc" ;;
+      esac ;;
+  esac
+  SN_CI_ITEM="${SN_CI_ITEM:-config-integrity.sh:answer no item}"
+  SN_CI_MSG="${SN_CI_MSG:-the run-start config check could not be read}"
+}
+# sn_config_park <brief path> <why it stops> — the `failed` park config_integrity_<status> at init: before
+# the guard arm and the job move, so nothing is armed or acquired and the brief stays where it is
+sn_config_park() {
+  st_set job "$1"
+  sn_park init failed "config_integrity_$SN_CI_STATUS" \
+    "The run-start config check (config-integrity.sh check) says $SN_CI_STATUS ($SN_CI_ITEM) and $2, so it stops before any guard arm, branch, worktree or worker: $SN_CI_MSG. Fix the cause and re-run; nothing was acquired and the job brief stays at $1."
 }
 # sn_guard_check <step> <spawn> — Phase 3's pre-spawn marker check (execute, execute-resume): for an
 # unattended run without --skip-test-guard, re-run the arm, then read the marker the way the hand-over

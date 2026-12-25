@@ -46,6 +46,13 @@
 #   that no longer exists (prunable), a bare entry and a dangling-link entry print nothing — none can
 #   hold a live run. Not a repo => return 1; the list command failing inside a repo => return 4
 #   ("cannot tell" — a fail-CLOSED caller must treat it as such).
+# lw_hooks_live_dir [dir] — THE hooks-live marker dir for <dir>'s repo (default: the cwd): prints
+#   `<abs git common dir>/loomwright/hooks-live` (`git -C <dir> rev-parse --path-format=absolute
+#   --git-common-dir`), returns 0. Outside a git work tree (no repo, a bare repo, inside `.git/`) it
+#   prints nothing and returns 1. Every linked worktree of a repo shares one common dir, so a session
+#   in a worker worktree and a driver in the primary resolve the same dir; a lane clone has its own.
+#   The dir is outside every worktree and `.supervisor/`, so no presence gate reads it. It creates
+#   nothing — the writer (session-resume.sh) makes the dir; the reader (config-integrity.sh) only reads.
 #
 # Executed form:
 #   run-root.sh resolve [dir]          lw_run_root, newline-terminated; exit = its return code
@@ -179,6 +186,15 @@ $_r
 $_list
 LW_RUN_ROOTS_EOF
   return 0
+}
+
+lw_hooks_live_dir() {
+  local _d="${1:-.}" _o="" _in="" _cd=""
+  _o="$(git -C "$_d" rev-parse --is-inside-work-tree --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
+  _in="${_o%%$'\n'*}"; _cd="${_o#*$'\n'}"
+  [ "$_in" = true ] && [ -n "$_cd" ] && [ "$_cd" != "$_o" ] || return 1
+  case "$_cd" in /*) ;; *) return 1 ;; esac
+  printf '%s/loomwright/hooks-live' "$_cd"
 }
 
 _lw_run_root_refuse() { printf 'run-root: mark refused: %s\n' "$1" >&2; return 2; }
