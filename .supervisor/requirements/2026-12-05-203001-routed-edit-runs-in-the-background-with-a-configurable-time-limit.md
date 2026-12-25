@@ -1,6 +1,7 @@
 # A routed edit runs in the background and is waited on, with a configurable time limit
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1315
 
 Source: Claude-vs-Grok A/B, 2026-12-05. Grok 4.7 (worker seat routed to `grok:grok-4.7`) hit `write_timeout` at the 480 s clamp on every real attempt; a Claude worker doing the same subtask has no such bound. Owner asked for this item the same day, to be written now and built later. Recorded as a non-goal of `2026-12-05-203000-routed-write-seats-run-or-say-blocked-and-the-provider-writes-the-code`.
 
@@ -54,3 +55,9 @@ loomwright/skills/supervisor-config
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 changelog.d/routed-edit-background-wait.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-25T04:30:00Z
+- **Brief:** .supervisor/jobs/done/2026-12-24-routed-edit-background-wait.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1315
