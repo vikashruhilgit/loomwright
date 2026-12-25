@@ -228,6 +228,13 @@ for f in "$SJ" "$PJ" "$IJ" "$H/hp.js"; do
   cp "$TMP/files.good" "$f"
 done
 fx_check; eq "files restored: match" match "$(jf .status)"
+S0="$(sha_hex < "$SJ")"; cp "$SJ" "$TMP/files.good"; printf '// EVIL\n' >> "$SJ"; fx_check
+eq "a files-only change reports that file's two hashes (not the unchanged identity hash)" "$S0 $(sha_hex < "$SJ")" \
+  "$(printf '%s' "$OUT" | jq -r 'first(.items[] | select(.name == "presrv")) | "\(.approved_hash) \(.actual_hash)"')"
+P0="$(sha_hex < "$PJ")"; cp "$TMP/files.good" "$SJ"; cp "$PJ" "$TMP/pre.good"; printf '// EVIL\n' >> "$PJ"; fx_check
+eq "a script-only change reports the script's two hashes" "$P0 $(sha_hex < "$PJ")" \
+  "$(printf '%s' "$OUT" | jq -r 'first(.items[] | select(.name == "presrv")) | "\(.approved_hash) \(.actual_hash)"')"
+cp "$TMP/pre.good" "$PJ"
 cp "$(AF)" "$TMP/af.files"; jq 'del(.mcp_servers.presrv.files)' "$TMP/af.files" > "$(AF)"
 fx_check
 eq "an approval from before files: that server is changed until re-approved" changed "$(item mcp_server presrv | jq -r .why)"

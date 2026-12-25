@@ -9,11 +9,11 @@
 # user config reaches an item, the log or a park message only as itself when it is a short printable
 # token, else as the placeholder `<unprintable-name>` (the ci_repo_requested idiom). `unsafe` is true for a
 # path the shell line basis cannot carry (a control character or a backslash): a codepoint test, since
-# jq's regex engine reads no `\uHHHH` escape. The hook and MCP legs share the interpreter rule:
-# `isinterp` is true for a command word (its basename) that runs a script argument (bash sh zsh dash ksh
-# python python3 node ruby perl), and `scriptish` for an argument word that can name that script — no
-# flag, and holding a `/` or ending in a script extension — so a flag's VALUE (`--api-key K`, `-W
-# ignore`) is never taken for the script.
+# jq's regex engine reads no `\uHHHH` escape. The hook and MCP legs share `isinterp`, true for a command
+# word (its basename) that runs a script argument (bash sh zsh dash ksh python python3 node ruby perl).
+# `scriptish` (the MCP leg's) is true for an argument word that can name that script — no flag, and
+# holding a `/` or ending in a script extension — so a flag's bare VALUE (`--api-key K`, `-W ignore`) is
+# never taken for the script; the hook leg reads options through hooks.sh `operand` instead.
 ci_jq_defs() {
   printf '%s' 'def tok: if type == "string" and test("^[A-Za-z0-9._@:+-]{1,128}$") then . else "<unprintable-name>" end;
 def unsafe: type != "string" or (explode | any(. < 32 or . == 92));

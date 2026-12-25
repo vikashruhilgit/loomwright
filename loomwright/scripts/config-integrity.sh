@@ -30,15 +30,17 @@
 #   fail-SAFE and separate from the fail-CLOSED decision; it never creates `.supervisor/`.
 #   jq missing ⇒ `unreadable`, printed without jq, exit 1.
 #
-# approve — prints what would be approved (`new` / `changed` / `unchanged` / `removed` items) and
+# approve — prints what would be approved (`new` / `changed` / `unchanged` / `removed` / `kept` items) and
 #   writes nothing. With --confirm it writes the approved file — ONLY from the owner's own terminal:
 #   `config_write_needs_owner_terminal` (one stderr line, exit 1, the file byte-unchanged) when
 #   the host's session variable is set (CI_SESSION_ENV below — every Claude Code tool env carries it)
 #   or stdin is not a TTY, so a run can never approve
 #   itself. Refuses (exit 1, nothing written, a dry run too) when the CLI version is unreadable, a
 #   leg's source is unreadable (it never records a partial picture), or the approved file is
-#   malformed (move it aside first). It replaces each leg's section whole (globally and under this
-#   repo's key; other keys kept), so an item no longer loaded is `removed`. TTY seam for self-tests only: CONFIG_INTEGRITY_TTY_SEAM=tty|notty,
+#   malformed (move it aside first). It replaces each leg's section under this repo's key whole (other
+#   keys kept), so a project-scoped item no longer loaded is `removed`; it MERGES each global section, so
+#   a global item this project does not load is `kept` (another project may load it; delete its key by
+#   hand to drop it), except a recorded own root, which is `removed`. TTY seam for self-tests only: CONFIG_INTEGRITY_TTY_SEAM=tty|notty,
 #   honoured ONLY when HERMETIC_TEST_ENV=1 (hermetic-test-env.sh); it never bypasses the session-variable test.
 #   Honest limit: a process that unsets that variable and allocates a pty can pass this check; it is a
 #   guard against a run approving itself by accident or by a plain command, not against a hostile host.
@@ -105,7 +107,10 @@
 #   missing} for every leg). A collector reads config files only and sets CI_LEG_ITEMS (comma-joined
 #   `{name, scope: global|repo, record, cmp, hash_key[, out][, refuse]}` objects: `record` is what
 #   `approve` writes, `cmp` the record keys compared, `hash_key` the record key (or key path) shown as
-#   `approved_hash` / `actual_hash` on `changed`, `out` extra item keys (each a hash or a token),
+#   `approved_hash` / `actual_hash` on `changed` when no differing `cmp` key holds a hash (else the
+#   FIRST differing one is shown: a hex value, a `{sha256}` object, or a `[{path, sha256}]` list's first
+#   differing entry, so a change to one hashed file shows that file's two hashes — `ci_leg_diff`), `out`
+#   extra item keys (each a hash or a token),
 #   `refuse` a token that keeps `approve` from recording it — check then adds one advisory line) and CI_LEG_BAD
 #   (`<kind>\t<name>\t<why>` lines, each an `unreadable` item). The compare (`ci_leg_diff`) is shared:
 #   loaded but not approved ⇒ `unlisted`, approved with a different `cmp` value ⇒ `changed`, approved
@@ -130,16 +135,18 @@
 #   mcp_server    name `<server>` (user / local / project / managed: one per name, the highest scope's
 #                 definition) or `plugin:<plugin id>:<server>` (why `unlisted` | `changed` | `unreadable`
 #                 — a hashed file present but unreadable); every drift item adds `source`; `changed`
-#                 adds `approved_hash` / `actual_hash` (identity_sha256). approve token
+#                 adds `approved_hash` / `actual_hash` (the first differing of command_file_sha256,
+#                 script_file_sha256 and a `files` entry, else identity_sha256). approve token
 #                 `mcp_entry_unpinned` (mcp.sh `unpinned`, the pinned-launcher rule): never recorded, so
 #                 it stays `unlisted`. Honest limit: the rule reads the command and its argv only, so a
 #                 runner behind a shell wrapper (`sh -c "npx …"`) or a runner it does not name is not
 #                 judged (its identity and command file are still compared)
 #   hook          name `<event>:<script basename | handler type>:<12 hex>` (why `unlisted` | `changed` |
-#                 `unreadable`; the basename is the command word's, or an interpreter's script argument's
-#                 — never a flag's value: hooks.sh `nameword`); every drift item adds `source` and
-#                 `command_sha256`; `changed` adds `approved_hash` / `actual_hash` (script.sha256). Never
-#                 the command text
+#                 `unreadable`; the basename is the command word's, or an interpreter's script operand's
+#                 — never an option's value: hooks.sh `nameword`); every drift item adds `source` and
+#                 `command_sha256`; `changed` adds `approved_hash` / `actual_hash` (the first differing of
+#                 command_sha256, script.sha256 and a `files` entry, else script.sha256). Never the
+#                 command text
 #   source        name a settings source token (claude_user_settings | claude_project_settings |
 #                 claude_local_settings | claude_managed_settings) | `installed_plugins.json` |
 #                 `known_marketplaces.json` | `.mcp.json` | `claude.json` | `<plugin id>:<file>` (a
@@ -414,16 +421,30 @@ CI_EOF
 # ci_leg_diff <check|plan> <leg> <kind> <items JSON array> <repo key> — the one compare against
 # CI_APPROVED_DOC (`<leg>` globally, then `repos.<key>.<leg>`; a repo-scoped item looks in its repo
 # section first). check prints `drift\t<kind>\t<name>\t<why>\t<extra JSON>` item lines and
-# `ADV\t<line>` advisory lines; plan prints `new | changed | unchanged | removed | refused <kind>:<name>`.
-# Names leave through `tok`; `changed` carries the two `hash_key` values (hex only, else null; a
-# `hash_key` is a record key or a key path array). An item's optional `out` object adds item keys to
-# every drift line of it, each value a hex hash or a `tok` token (never content). An unlisted or
+# `ADV\t<line>` advisory lines; plan prints `new | changed | unchanged | removed | kept | refused
+# <kind>:<name>` (`kept`: a global item this project does not load, which approve keeps — see ci_approve).
+# Names leave through `tok`; `changed` carries two hashes (hex only, else null): those of the first
+# differing `cmp` key that holds one (`chash`: a hex value, a `{sha256}` object, or a list's first
+# differing `{sha256}` entry), else the two `hash_key` values (a record key or a key path array). An
+# item's optional `out` object adds item keys to every drift line of it, each value a hex hash or a
+# `tok` token (never content). An unlisted or
 # changed item that carries `refuse` adds one advisory line: approve will not record it as it stands.
 ci_leg_diff() {
   jq -r -n --arg mode "$1" --arg leg "$2" --arg kind "$3" --argjson items "$4" --arg key "$5" \
     --argjson doc "$CI_APPROVED_DOC" "$(ci_jq_defs)"'
     def hx: if type == "string" and test("^[0-9a-f]{64}$") then . else null end;
     def hk($o; $k): $o | getpath([$k] | flatten) | hx;
+    def hv: if type == "object" then (.sha256 | hx) else hx end;
+    def hpair($x; $y): if ($x | type) == "array" or ($y | type) == "array"
+      then (($x // []) as $p | ($y // []) as $q
+            | first(range(0; [($p | length), ($q | length)] | max) as $j | select($p[$j] != $q[$j])
+                    | {approved_hash: ($p[$j] | hv), actual_hash: ($q[$j] | hv)}))
+      else {approved_hash: ($x | hv), actual_hash: ($y | hv)} end;
+    def chash: . as $c
+      | first($c.i.cmp[] as $k | select($c.a[$k] != $c.i.record[$k]) | hpair($c.a[$k]; $c.i.record[$k])
+              | select(.approved_hash != null or .actual_hash != null))
+        // (if $c.i.hash_key != null then {approved_hash: hk($c.a; $c.i.hash_key), actual_hash: hk($c.i.record; $c.i.hash_key)}
+            else {} end);
     def outk: (.out // {}) | with_entries(.value |= (hx // tok));
     ($doc[$leg] // {}) as $ag | (if $key == "" then {} else ($doc.repos[$key][$leg] // {}) end) as $ar
     | [$items[] | . as $i
@@ -435,9 +456,7 @@ ci_leg_diff() {
     | if $mode == "check" then
         ($d[] | select(.st != "same")
           | ["drift", $kind, (.i.name | tok), .st,
-             ((if .st == "changed" and .i.hash_key != null
-               then {approved_hash: hk(.a; .i.hash_key), actual_hash: hk(.i.record; .i.hash_key)}
-               else {} end) + (.i | outk) | tojson)] | join("\t")),
+             ((if .st == "changed" then chash else {} end) + (.i | outk) | tojson)] | join("\t")),
         ($d[] | select(.st != "same" and .i.refuse != null)
           | "ADV\t\($kind):\(.i.name | tok) cannot be approved as configured (\(.i.refuse | tok)): approve does not record it, so it stays \(.st)"),
         ($g[] | if .a.own == true then (["drift", $kind, (.n | tok), "missing", "{}"] | join("\t"))
@@ -447,7 +466,8 @@ ci_leg_diff() {
                 elif .st == "unlisted" then "new \($kind):\(.i.name | tok)"
                 elif .st == "changed" then "changed \($kind):\(.i.name | tok)"
                 else "unchanged \($kind):\(.i.name | tok)" end),
-        ($g[] | "removed \($kind):\(.n | tok)")
+        ($g[] | .n as $n | if ($ar | has($n)) or .a.own == true then "removed \($kind):\(.n | tok)"
+                else "kept \($kind):\(.n | tok) (global; not loaded here, another project may load it)" end)
       end' 2>/dev/null
 }
 
@@ -771,10 +791,13 @@ CI_EOF
   else
     json="$(jq -n --arg v "$CI_CLI_ACTUAL" --arg ts "$ts" '{schema_version: 1, approved_at: $ts, cli: {version: $v}, repos: {}}' 2>/dev/null)" || json=""
   fi
-  # Each leg's section is replaced whole (globally, and for this repo key only; other keys kept).
+  # This repo key's section of each leg is replaced whole (other keys kept). A global section is MERGED:
+  # this project's global items are written over it and every other global item is kept, since another
+  # project may load it (a plugin this project's settings disable) — except a recorded own root
+  # (`own: true`), which is dropped when not loaded here, as its `missing` would refuse every run here.
   [ -n "$json" ] && json="$(printf '%s' "$json" | jq --argjson secs "{$secs}" --arg key "$key" '
     reduce ($secs | to_entries[]) as $e (.;
-      .[$e.key] = $e.value.g
+      .[$e.key] = (((.[$e.key] // {}) | with_entries(select((.value | type) != "object" or .value.own != true))) + $e.value.g)
       | if $key == "" or ($e.value.r == {} and .repos[$key] == null) then .
         else .repos[$key] = ((.repos[$key] // {}) + {($e.key): $e.value.r}) end)' 2>/dev/null)" || json=""
   [ -n "$json" ] || { printf 'config-integrity: approve: could not build the approved file; nothing written\n' >&2; return 1; }

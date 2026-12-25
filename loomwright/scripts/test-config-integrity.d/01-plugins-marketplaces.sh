@@ -208,7 +208,23 @@ eq "E2 exit 0" 0 "$RC"
 eq "E2 no item" 0 "$(jf '.items | length')"
 has "E2 one advisory line names it missing" "$(jf '.advisory | join(" ")')" "plugin:other@fixmkt is no longer loaded (missing)"
 fx_approve
-has "E2 approve's plan names it removed" "$OUT" "approve: removed plugin:other@fixmkt"
+has "E2 approve's plan keeps a global item this project does not load" "$OUT" "approve: kept plugin:other@fixmkt"
+hasnt "E2 ...and never names it removed" "$OUT" "approve: removed plugin:other@fixmkt"
+echo "== 08b approve merges the global sections: approving in repo B keeps what repo A loads"
+fx_case; fx_approve --confirm
+fx_check; eq "merge control: repo A match" match "$(jf .status)"
+R_A="$R"; R="$TMP/repoB$N"; mkdir -p "$R/.supervisor/logs" "$R/.claude"; git -C "$R" init -q
+MD="$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)/loomwright/hooks-live"; mark
+printf '{"enabledPlugins":{"other@fixmkt":false}}\n' > "$R/.claude/settings.json"
+fx_approve --confirm
+eq "merge: approve in repo B (other@fixmkt disabled there) exit 0" 0 "$RC"
+has "merge: repo B's plan keeps other@fixmkt" "$OUT" "approve: kept plugin:other@fixmkt"
+eq "merge: the global plugins section still holds other@fixmkt" true "$(jq '.plugins | has("other@fixmkt")' "$(AF)")"
+fx_check; eq "merge: repo B check: match" match "$(jf .status)"
+R="$R_A"
+fx_check
+eq "merge: back in repo A: still match (nothing A loads was dropped)" match "$(jf .status)"
+eq "merge: ...other@fixmkt is not unlisted in repo A" "" "$(item plugin other@fixmkt)"
 # Loomwright's own root approved by its store id (de-duplicated against the install record), then gone.
 fx_case
 jedit "$(IP)" --arg p "$FX_OWN" '.plugins["loomwright@fixmkt"] = [{scope: "user", installPath: $p, version: "fixture"}]'

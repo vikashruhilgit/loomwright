@@ -17,14 +17,28 @@
 #              shell would on blanks and quotes (never eval'd)
 #   expand     `${CLAUDE_PROJECT_DIR}` / `$CLAUDE_PROJECT_DIR` read as the project root, `${HOME}` /
 #              `$HOME` and a leading `~/` as HOME
-#   nameword   the word the item is named by: the command word, or for an interpreter (sources.sh
-#              `isinterp`) its first `scriptish` argument that expands to an absolute path, else its first
-#              `scriptish` argument, else the interpreter itself — never a flag's value
-#   scriptslot the `script` path: the command word, or an interpreter's first `scriptish` argument that
-#              expands to an absolute path, expanded ("" when not absolute)
-#   abswords   every OTHER word that expands to an absolute path (an interpreter word itself and the
-#              target of an output redirection `>` / `>>` / `2>` / `&>` excepted), in order, once each:
-#              the files the hook also runs or reads, hashed into `files`
+#   cmds       the simple commands of a command hook, each a word array: exec form is one command; the
+#              shell form is split at `|` `||` `&&` `;` `&` `|&` (and a word's trailing `;`), with each
+#              redirection operator (`>` `>>` `2>` `&>` `<` …) and its target dropped and leading
+#              `NAME=value` assignments dropped
+#   flagkind   how an interpreter reads one of its option words: `b` (no value: a boolean, or a
+#              `--x=<value>` / glued `-W<value>` form), `v` (the NEXT word is its value) or `t` (no script
+#              operand follows: `-c` / `-m` / `-e` / `-p`). Each interpreter family lists the short letters
+#              it knows; an unknown short letter or any long option (`--no-…` and a shell's known
+#              booleans excepted) reads `v`, so a misread flag skips a word and never names it
+#   operand    an interpreter command's script operand: its first word that is no option and no option's
+#              value (`--` ends the options) — so `--api-key ab/K y.js` reads `y.js`, never `ab/K`
+#   nameword   the word the item is named by: the command word, or for an interpreter its operand when
+#              that expands to an absolute path or ends in a script extension (`scriptext`), else the
+#              interpreter itself — never an option's value
+#   scriptslot the `script` path: the command word, or an interpreter's operand, expanded ("" when not
+#              absolute)
+#   abswords   the OTHER files the hook runs, hashed into `files`, in order, once each: every later
+#              command's command word (an interpreter word itself excepted) and interpreter operand, and
+#              every other word (or `--x=<value>` value) that ends in a script extension — each when it
+#              expands to an absolute path. A word that is only a data or output path (`tee -a
+#              $HOME/hook.log`, `--log-file /x/run.log`, a redirection target) is never hashed, so a hook
+#              that writes its own log never reads changed
 ci_hook_jq_defs() {
   printf '%s' '
 def hooksbad: (.doc | has("hooks")) and ((.doc.hooks | type) != "object"
@@ -43,20 +57,63 @@ def hwords: if (.args | type) == "array" then [.command] + .args else (.command 
 def expand($root; $home): (if $root != "" then gsub("\\$\\{CLAUDE_PROJECT_DIR(:-[^}]*)?\\}|\\$CLAUDE_PROJECT_DIR"; $root) else . end)
   | if $home != "" then gsub("\\$\\{HOME\\}|\\$HOME(?![A-Za-z0-9_])"; $home) | (if startswith("~/") then $home + .[1:] else . end)
     else . end;
-def absarg($root; $home): first(.[1:][] | select(scriptish and (expand($root; $home) | startswith("/"))));
-def nameword($root; $home): hwords as $w | ($w[0] // "") as $c
-  | if $c | isinterp then ($w | absarg($root; $home)) // first($w[1:][] | select(scriptish)) // $c else $c end;
-def scriptslot($root; $home): hwords as $w | ($w[0] // "") as $c
-  | (if $c | isinterp then ($w | absarg($root; $home)) // "" else $c end)
-  | expand($root; $home) | if startswith("/") then . else "" end;
-def abswords($root; $home): hwords as $w | ($w[0] // "" | isinterp) as $ip
-  | reduce range(0; $w | length) as $i ({o: [], skip: false};
-      if .skip then .skip = false
-      elif $w[$i] | test("^([0-9]*|&)>>?\\|?$") then .skip = true
-      elif $i == 0 and $ip then .
-      else ($w[$i] | expand($root; $home)) as $p
-        | if ($p | startswith("/")) and (.o | any(. == $p) | not) then .o += [$p] else . end end)
+def scriptext: test("\\.(sh|bash|zsh|ksh|py|js|mjs|cjs|ts|rb|pl)$");
+def cmds: if (.args | type) == "array" then [[.command] + .args]
+  else (.command | words)
+    | reduce .[] as $w ({cs: [[]], skip: false};
+        if .skip then .skip = false
+        elif $w == "|" or $w == "||" or $w == "&&" or $w == ";" or $w == "&" or $w == "|&" then .cs += [[]]
+        elif $w | test("^([0-9]*|&)?(>>?|<|>\\||<<<?)$") then .skip = true
+        else ($w | if endswith(";") and length > 1 then [.[:-1], true] else [., false] end) as [$x, $end]
+          | ((.cs | length) - 1) as $n
+          | (if (.cs[$n] | length) == 0 and ($x | test("^[A-Za-z_][A-Za-z0-9_]*=")) then . else .cs[$n] += [$x] end)
+          | if $end then .cs += [[]] else . end end)
+    | .cs | map(select(length > 0)) end;
+def flagkind($b; $w):
+  if ($w | startswith("--")) then
+    (if ($w | contains("=")) or ($w | startswith("--no-")) then "b"
+     elif ($b | IN("bash", "sh", "zsh", "dash", "ksh"))
+          and ($w | IN("--norc", "--noprofile", "--login", "--posix", "--verbose", "--restricted", "--noediting", "--debugger"))
+     then "b" else "v" end)
+  else
+    (if ($b | IN("bash", "sh", "zsh", "dash", "ksh")) then {t: "c", v: "oO", b: "abefhiklmnprstuvxBCEHPT"}
+     elif ($b | IN("python", "python3")) then {t: "cm", v: "WXQ", b: "bBdEhiIOPqRsSuvVx"}
+     elif $b == "node" then {t: "ep", v: "rC", b: "chiv"}
+     elif $b == "ruby" then {t: "e", v: "rICEF", b: "acdlnpsvwWU"}
+     else {t: "eE", v: "IMm", b: "acdlnpsStTuUvwWX"} end) as $s
+    | ($w[1:] | explode | map([.] | implode)) as $l
+    | first(range(0; $l | length) as $i | $l[$i] as $c
+        | if ($s.t | contains($c)) then "t"
+          elif ($s.v | contains($c)) then (if $i == ($l | length) - 1 then "v" else "b" end)
+          elif ($s.b | contains($c)) then empty
+          else "v" end) // "b" end;
+def operand: (.[0] | split("/") | last) as $b
+  | reduce .[1:][] as $w ({o: null, skip: false, stop: false, dd: false};
+      if .o != null or .stop then .
+      elif .skip then .skip = false
+      elif .dd then .o = $w
+      elif $w == "--" then .dd = true
+      elif $w == "-" then .stop = true
+      elif ($w | startswith("-")) then flagkind($b; $w) as $k
+        | if $k == "t" then .stop = true elif $k == "v" then .skip = true else . end
+      else .o = $w end)
   | .o;
+def nameword($root; $home): (cmds[0] // [""]) as $c
+  | if ($c[0] | isinterp) then ($c | operand) as $o
+      | if $o != null and (($o | expand($root; $home) | startswith("/")) or ($o | scriptext)) then $o else $c[0] end
+    else $c[0] end;
+def scriptslot($root; $home): (cmds[0] // [""]) as $c
+  | (if ($c[0] | isinterp) then ($c | operand) // "" else $c[0] end)
+  | expand($root; $home) | if startswith("/") then . else "" end;
+def abswords($root; $home):
+  [cmds | to_entries[] | .key as $k | .value as $c | ($c[0] | isinterp) as $ip
+   | (if $ip then ($c | operand) else null end) as $o
+   | (if $k > 0 and ($ip | not) then $c[0] else empty end),
+     ($o // empty),
+     ($c[1:][] | select(. != $o) | if startswith("-") then (select(contains("=")) | sub("^[^=]*="; "")) else . end
+      | select(scriptext))]
+  | reduce .[] as $w ([]; ($w | expand($root; $home)) as $p
+      | if ($p | startswith("/")) and (any(.[]; . == $p) | not) then . + [$p] else . end);
 def basetok: if type == "string" and test("^[A-Za-z0-9._+-]{1,64}$") then . else "unprintable" end;
 '
 }
@@ -75,8 +132,12 @@ def basetok: if type == "string" and test("^[A-Za-z0-9._+-]{1,64}$") then . else
 # hook in project or local settings, or with a CLAUDE_PROJECT_DIR word, is project-scoped
 # (`repos.<repo-key>.hooks`). Plugin-bundled hooks are judged by their plugin's content hash, not here.
 # Honest limits: `disableAllHooks` is not applied (a superset: it can only add refusals); a `-c`
-# string or a piped command is not parsed further (only its absolute words are hashed); a file a hook
-# writes through an argument (not a `>` redirection) is hashed like one it runs, so it reads changed.
+# string is one word, not parsed further (hashed only when it is one absolute script path); a data
+# file a hook only reads (an absolute argument with no script extension, not in a command position) is
+# not hashed, so a rewritten config file it reads still reads match; a script whose operand follows an
+# option the table misreads as taking a value (`node --inspect /x/s.js`) is not the `script` but is
+# still hashed into `files` when it ends in a script extension; `env node …` and other wrappers are
+# commands, not interpreters.
 CI_HOOK_NP=8
 ci_leg_hooks_collect() {
   local root="$1" skip tmp rec out k n w r

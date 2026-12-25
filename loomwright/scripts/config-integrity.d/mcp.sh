@@ -216,10 +216,8 @@ ci_leg_mcp_servers_collect() {
       *) _ci_bad source .mcp.json malformed ;;
     esac
   fi
-  # The loaded plugin roots (the plugin leg's items): `<i>\t<scope>\t<install_path>` (a path holding a
-  # control character never reaches the shell: that plugin's servers read unreadable).
-  # `<i>\t<scope>\t<name tok>\t<install_path>`; a path holding a control character never reaches the
-  # shell (that plugin's servers read unreadable).
+  # The loaded plugin roots (the plugin leg's items): `<i>\t<scope>\t<name tok>\t<install_path>`; a path
+  # holding a control character never reaches the shell (that plugin's servers read unreadable).
   while IFS="$CI_TAB" read -r k ps pn pr; do
     [ -n "$k" ] || continue
     if [ "$pr" = "!" ] || ! pr="$(cd "$pr" 2>/dev/null && pwd -P)" || ! js="$(ci_json_str "$pr")"; then
