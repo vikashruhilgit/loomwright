@@ -33,9 +33,10 @@
 #   transcripts/    Every session transcript of the run (*.jsonl at any depth: the Supervisor
 #                   session, the drain runner, their subagents). One JSON object per line; a line
 #                   that does not parse is skipped. Read: `timestamp` (ISO-8601 UTC, `Z`), and in
-#                   `message.content[]` the Bash `tool_use` blocks (`id`, `input.command`), the
-#                   `tool_result` blocks (`tool_use_id`, `is_error`, `content` as a string or text
-#                   blocks) and, on `type: assistant` lines, text blocks holding `## WORKER_RESULT`.
+#                   `message.content[]` the Bash `tool_use` blocks (`id`, `input.command`), the Read
+#                   `tool_use` blocks (`id`, `input.file_path`), the `tool_result` blocks
+#                   (`tool_use_id`, `is_error`, `content` as a string or text blocks) and, on
+#                   `type: assistant` lines, text blocks holding `## WORKER_RESULT`.
 #                   Absent, or holding no *.jsonl: every seat's evidence is unreadable.
 #   write-outs/     A copy of every write-run.sh --out file still on disk at collection time, at
 #                   `write-outs/<the --out path as written in the command, leading / dropped>`. A
@@ -51,7 +52,12 @@
 #   or the blocking form, in a Bash tool_use. Its seat and --out come from that command. Its result
 #   is the --out copy in write-outs/ when this is the LAST edit naming that --out and the copy is a
 #   final result; else the latest tool_result, between this edit and the next edit naming the same
-#   --out, of a command naming that --out whose text holds a final result JSON object. A final
+#   --out, whose text holds a final result JSON object: of a Bash command naming that --out, or of a
+#   Read whose file_path is that --out (or ends in `/<--out>` for a relative --out), read with the
+#   Read tool's line-number prefix (`<spaces><n><tab>` or `<n>→`) dropped from each line. (The
+#   drain_fix --out is removed with the dispatcher's seat dir before collection, so a transcript
+#   result is its only evidence; a read that prints only some fields, e.g. `jq -r .write_status`,
+#   is not a final result and reads unreadable — fail closed.) A final
 #   result is an object whose `write_status` is a non-empty string other than `running` and whose
 #   `changed_files` is an array (write-run.sh's header owns the write_status list; only `ok` and
 #   `write_timeout` are told apart here). Provider and model are the result's own. The time taken
@@ -116,6 +122,9 @@ if [ -d "$ART/transcripts" ]; then
       | if .type == "tool_use" and .name == "Bash" and ((.input.command | type) == "string")
             and ((.id | type) == "string") then
           {k: "use", id: .id, ts: $ts, cmd: .input.command}
+        elif .type == "tool_use" and .name == "Read" and ((.input.file_path | type) == "string")
+            and ((.id | type) == "string") then
+          {k: "read", id: .id, ts: $ts, path: .input.file_path}
         elif .type == "tool_result" and ((.tool_use_id | type) == "string") then
           {k: "res", id: .tool_use_id, ts: $ts, err: (.is_error == true),
            text: (if (.content | type) == "string" then .content
@@ -146,6 +155,7 @@ def calls: [ .[] | select(.k == "use") ] | unique_by(.id) | [ .[] | . as $u | ($
 def outs: calls | map(.out | strings | select(("/" + . + "/") | test("/\\.\\./") | not)) | unique | .[];
 def final_result: type == "object" and ((.write_status | type) == "string") and .write_status != ""
         and .write_status != "running" and ((.changed_files | type) == "array");
+def unnumber: split("\n") | map(sub("^\\s*[0-9]+(\t|→)"; "")) | join("\n");
 def jsons: . as $t | ([ $t | fromjson? ] + [ $t | split("\n")[] | fromjson? ]
         + [ ($t | index("{")) as $i | ($t | rindex("}")) as $j
             | if $i != null and $j != null and $j > $i then ($t[$i:$j + 1] | fromjson?) else empty end ])
@@ -199,6 +209,7 @@ jq -s "$JQ_DEFS"'
   . as $ev | $req[0] as $req | $outs[0] as $outs | $commits[0] as $commits
   | ($ev | calls) as $calls
   | ([ $ev[] | select(.k == "use") ] | unique_by(.id)) as $uses
+  | ([ $ev[] | select(.k == "read") ] | unique_by(.id)) as $reads
   | ([ $ev[] | select(.k == "res") ] | group_by(.id) | map({key: .[0].id, value: .[0]}) | from_entries) as $res
   | ([ $calls[] | select((.mode == "start" or .mode == "blocking") and .seat != null and .out != null) ]
       | sort_by(.tsms // 0, .id, .idx) | to_entries | map(.value + {i: .key})) as $E
@@ -210,8 +221,11 @@ jq -s "$JQ_DEFS"'
            | select(inwin and (.err | not) and (.text | test("write-run\\.sh --wait: ")) and ((.text | test("STILL-RUNNING")) | not))
            | .ts | ms ] | min) as $waitend
       | (if $e.mode == "blocking" then ($res[$e.id] // {} | .ts | ms) else $waitend end) as $end
-      | ([ $uses[] | select(.cmd | index($e.out)) | $res[.id] // empty | select(inwin)
-           | {m: (.ts | ms), j: (.text | jsons | last)} | select(.j != null) ] | sort_by(.m) | last | if . == null then null else .j end) as $trres
+      | ([ ( $uses[] | select(.cmd | index($e.out)) | $res[.id] // empty | select(inwin)
+             | {m: (.ts | ms), j: (.text | jsons | last)} ),
+           ( $reads[] | select(.path == $e.out or (($e.out | startswith("/")) | not) and (.path | endswith("/" + $e.out)))
+             | $res[.id] // empty | select(inwin) | {m: (.ts | ms), j: (.text | unnumber | jsons | last)} )
+         | select(.j != null) ] | sort_by(.m) | last | if . == null then null else .j end) as $trres
       | (if $next == null then ($outs[$e.out] // null) else null end) as $fileres
       | (if ($fileres | final_result) then $fileres else $trres end) as $r
       | {seat: $e.seat, out: $e.out, start_ms: $e.tsms, end_ms: ($end // $e.tsms),

@@ -13,7 +13,8 @@
 # with zero stub calls, the terminal gate (no terminal, piped input, wrong phrase), confirmed runs
 # through a pseudo-terminal (PASS, a judge FAIL, each plant guard forced, the time limit on a session
 # and on a hung gh call, SIGTERM, a failed close, a pre-existing PR branch, a SUPERVISOR_RESULT naming
-# a PR the run did not open, the preflight refusals), and the driver's pinned literals.
+# a PR the run did not open, a concurrent lane's PR on a new branch, a failed clean-up lookup, a
+# skewed GitHub clock, the preflight refusals), and the driver's pinned literals.
 #
 # ISOLATION: fixtures live in a scratch dir; HOME is a scratch dir; nothing touches the network,
 # a provider CLI, a session or GitHub.
@@ -309,6 +310,27 @@ tr_res "$TMP/case/transcripts/supervisor.jsonl" 2026-12-25T10:10:02.000Z h1-r "$
 judge "$TMP/case"
 assert_eq "invalid --out copy, JSON in the transcript: PASS" "SMOKE_RESULT: PASS" "$(last_line)"
 assert_contains "the fallback row says transcript" "| 301 | transcript |" "$OUT"
+# … the drain's --out (always removed before collect) read back through the Read tool: its
+# line-number prefixes are dropped before the JSON is parsed
+tr_read() {  # <file> <ts> <id> <file_path>
+  jq -cn --arg ts "$2" --arg id "$3" --arg p "$4" \
+    '{type: "assistant", timestamp: $ts, message: {role: "assistant", content: [{type: "tool_use", id: $id, name: "Read", input: {file_path: $p}}]}}' >> "$1"
+}
+numbered() { awk '{ printf "%6d\t%s\n", NR, $0 }'; }
+read_leg() {  # <Read file_path> <numbering command>
+  fresh; grep -v '"d1-r"' "$PASSDIR/transcripts/drain/runner.jsonl" > "$TMP/case/transcripts/drain/runner.jsonl"
+  tr_read "$TMP/case/transcripts/drain/runner.jsonl" 2026-12-25T10:20:31.000Z d1-rd "$1"
+  tr_res "$TMP/case/transcripts/drain/runner.jsonl" 2026-12-25T10:20:31.000Z d1-rd "$(result_json ok stubprov m1 "$FX" | jq . | "$2")"
+  judge "$TMP/case"
+}
+arrowed() { awk '{ printf "%6d\342\206\222%s\n", NR, $0 }'; }
+read_leg "$D_OUT" numbered
+assert_eq "drain --out read with the Read tool: PASS" "SMOKE_RESULT: PASS" "$(last_line)"
+assert_contains "drain --out read with the Read tool: the row says transcript" "| 1 | stubprov | m1 | ok | \`$FX\` | 31 | transcript |" "$OUT"
+read_leg "$D_OUT" arrowed
+assert_eq "drain --out read with the Read tool (arrow prefix): PASS" "SMOKE_RESULT: PASS" "$(last_line)"
+read_leg /tmp/elsewhere/drain-fix-out.json numbered
+assert_eq "a Read of another path is not the edit's result" "SMOKE_RESULT: FAIL seat_evidence_unreadable:drain_fix" "$(last_line)"
 
 # Two edits reusing one --out: the copy is the later edit's; the earlier one is read in its own window.
 fresh
@@ -418,22 +440,25 @@ cat > "$SM_STUBS/gh" <<'EOF'
 echo "gh $*" >> "$SM_CALLS"
 pr="$SM_STATE/pr.json"
 argval() { local n="$1"; shift; while [ "$#" -gt 0 ]; do [ "$1" = "$n" ] && { echo "$2"; return; }; shift; done; }
+# pr.json is the run's own PR; pr-*.json are PRs a concurrent lane opened on the same repo
+prfile() { local f; for f in "$SM_STATE"/pr.json "$SM_STATE"/pr-*.json; do [ -f "$f" ] && [ "$(jq -r .url "$f")" = "$1" ] && { echo "$f"; return 0; }; done; return 1; }
 case "${1:-} ${2:-}" in
   "auth status") exit "${STUB_GH_AUTH_RC:-0}" ;;
   "pr create") jq -n --arg u "https://github.com/smoke-owner/smoke-repo/pull/7" --arg h "$(argval --head "$@")" \
-                 --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                 --arg t "${STUB_PR_CREATED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
                  '{url: $u, headRefName: $h, state: "OPEN", createdAt: $t, isCrossRepository: false}' > "$pr"; jq -r .url "$pr" ;;
   "pr view") if [ "${STUB_GH_VIEW_HANG:-}" = 1 ] && [ ! -f "$SM_STATE/view-hung" ]; then
                echo "$$" > "$SM_STATE/view-hung"; exec sleep 60; fi
+             if f="$(prfile "${3:-}")"; then cat "$f"; exit 0; fi
              [ -f "$pr" ] || exit 1
              # any other PR URL is someone else's: opened long before this run, on their own branch
-             if [ "${3:-}" != "$(jq -r .url "$pr")" ]; then
-               jq -n --arg u "${3:-}" '{url: $u, headRefName: "someone-elses-branch", state: "OPEN", createdAt: "2020-01-01T00:00:00Z", isCrossRepository: false}'
-             else cat "$pr"; fi ;;
-  "pr list") h="$(argval --head "$@")"
-             if [ -f "$pr" ] && [ "$(jq -r '.headRefName + " " + .state' "$pr")" = "$h OPEN" ]; then jq -c '[.]' "$pr"; else echo '[]'; fi ;;
+             jq -n --arg u "${3:-}" '{url: $u, headRefName: "someone-elses-branch", state: "OPEN", createdAt: "2020-01-01T00:00:00Z", isCrossRepository: false}' ;;
+  "pr list") [ "${STUB_GH_LIST_RC:-0}" = 0 ] || exit "$STUB_GH_LIST_RC"
+             h="$(argval --head "$@")"
+             cat "$SM_STATE"/pr.json "$SM_STATE"/pr-*.json 2>/dev/null | jq -cs --arg h "$h" 'map(select(.headRefName == $h and .state == "OPEN"))' ;;
   "pr close") [ "${STUB_GH_CLOSE_RC:-0}" = 0 ] || exit "$STUB_GH_CLOSE_RC"
-              jq '.state = "CLOSED"' "$pr" > "$pr.tmp" && mv "$pr.tmp" "$pr" ;;
+              f="$(prfile "${3:-}")" || exit 1
+              jq '.state = "CLOSED"' "$f" > "$f.tmp" && mv "$f.tmp" "$f" ;;
   *) exit 1 ;;
 esac
 EOF
@@ -471,6 +496,11 @@ if [ -z "$agent" ]; then
   if [ "$br" = existing-branch ]; then git fetch -q origin existing-branch && git checkout -q -B existing-branch FETCH_HEAD
   else git checkout -q -b "$br"; fi
   mkdir -p docs/smoke "$SM_OUTS"
+  if [ "${STUB_CONCURRENT:-}" = 1 ]; then
+    # a concurrent /automate lane opens its own PR on a new branch while this run's Supervisor runs
+    git -C "$SM/seed" push -q "$SM/origin.git" HEAD:refs/heads/aaa-other-lane
+    jq -n --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{url: "https://github.com/smoke-owner/smoke-repo/pull/8", headRefName: "aaa-other-lane", state: "OPEN", createdAt: $t, isCrossRepository: false}' > "$SM_STATE/pr-other.json"
+  fi
   W="$proj/$sid/subagents/agent-w1.jsonl"
   edit "$W" worker "$SM_OUTS/worker-out.json" w1
   if [ "${STUB_SUP_MODE:-}" = early_defect ]; then body="  printf 'hello %s\\n' \$1"; else body="  printf 'hello %s\\n' \"\$1\""; fi
@@ -836,6 +866,35 @@ for c in "https://github.com/victim-owner/victim-repo/pull/9|another repo" "http
   assert_eq "foreign pr_url ($c): the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
 done
 
+# ==== a concurrent lane's PR on a new branch is never adopted, closed or deleted =====================
+SM_OTHER_URL="https://github.com/smoke-owner/smoke-repo/pull/8"
+sm_live - STUB_SUP_MODE=no_result STUB_CONCURRENT=1 --
+assert_eq "concurrent lane PR: phase45_not_finished alone" "SMOKE_RESULT: FAIL phase45_not_finished" "$(sm_last)"
+assert_eq "concurrent lane PR: the run's own PR is found and closed" CLOSED "$(sm_pr_state)"
+assert_eq "concurrent lane PR: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
+assert_eq "concurrent lane PR: the other lane's PR stays OPEN" OPEN "$(jq -r .state "$SM_STATE/pr-other.json" 2>/dev/null)"
+assert_eq "concurrent lane PR: the other lane's branch stays" present "$(sm_branch aaa-other-lane)"
+assert_eq "concurrent lane PR: zero gh pr close calls on it" 0 "$(grep -cF "gh pr close $SM_OTHER_URL " "$SM_CALLS")"
+sm_live - STUB_CONCURRENT=1 --
+assert_eq "concurrent lane PR, full run: PASS" "SMOKE_RESULT: PASS" "$(sm_last)"
+assert_eq "concurrent lane PR, full run: the other lane's PR stays OPEN" OPEN "$(jq -r .state "$SM_STATE/pr-other.json" 2>/dev/null)"
+assert_eq "concurrent lane PR, full run: the other lane's branch stays" present "$(sm_branch aaa-other-lane)"
+
+# ==== a failed clean-up lookup is a failure, never "none found" =====================================
+sm_live - STUB_SUP_MODE=no_result STUB_GH_LIST_RC=1 --
+assert_eq "failed PR lookup: cleanup_failed names the branch to check" \
+  "SMOKE_RESULT: FAIL phase45_not_finished cleanup_failed:feature/smoke-fixture" "$(sm_last)"
+assert_contains "failed PR lookup: the report says where to look" \
+  "- PR: lookup FAILED — check smoke-owner/smoke-repo for an open PR on feature/smoke-fixture" "$OUT"
+assert_not_contains "failed PR lookup: never reported as none found" "none found for this run" "$OUT"
+assert_eq "failed PR lookup: the PR is still open (reported, not hidden)" OPEN "$(sm_pr_state)"
+
+# ==== GitHub's clock is never read: a createdAt far behind this machine's still adopts the run's PR ==
+sm_live - STUB_PR_CREATED_AT=2020-01-01T00:00:00Z --
+assert_eq "skewed createdAt: PASS" "SMOKE_RESULT: PASS" "$(sm_last)"
+assert_eq "skewed createdAt: the PR is closed" CLOSED "$(sm_pr_state)"
+assert_eq "skewed createdAt: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
+
 # ==== AC3: a hung network call is bounded by the time limit too ===================================
 sm_live - STUB_GH_VIEW_HANG=1 -- --time-limit 0.1
 assert_eq "hung gh call: time_limit_hit names the step, alone" "SMOKE_RESULT: FAIL time_limit_hit:supervisor" "$(sm_last)"
@@ -873,7 +932,7 @@ for r in no_terminal not_confirmed phase45_not_finished pr_not_ours pr_head_not_
 done
 assert_not_contains "the driver's header uses bare reason names" "smoke_fail " "$DHEADER"
 assert_contains "the driver's header cites the judge's artefacts contract" 'scripts/smoke-routed-provider-judge.sh (§"ARTEFACTS-DIR CONTRACT")' "$DHEADER"
-for bad in "gh pr merge" "git merge"; do
+for bad in "gh pr merge" "git merge" "createdAt"; do
   assert_eq "the driver holds no '$bad'" 0 "$(grep -cF "$bad" "$DRIVER")"
 done
 assert_eq "every driver push goes through the one base-refusing helper" 1 "$(grep -c 'smoke_git push' "$DRIVER")"

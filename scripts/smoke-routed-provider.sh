@@ -39,18 +39,24 @@
 #   termination_reason is read), calls.stderr (the bounded git/gh calls' stderr), judge.out and
 #   report.md (the final report, also printed).
 #
-# OWNERSHIP — the run acts only on what it can show it opened. A PR is the run's own only when its URL
+# OWNERSHIP — the run acts only on what local evidence shows it made, never on a time window or the
+#   first match. A branch is HELD by the run when the run's own clone (a fresh clone of --base, so it
+#   starts with no other local branch) has it as a local branch whose commit is the origin's head of
+#   that branch or an ancestor of it — and, when the branch was already in remote-heads.before, the
+#   clone's branch carries a commit that snapshot head did not. A PR is the run's own only when its URL
 #   is on the origin repo (owner/repo equal to the origin's, case-insensitive), it is not cross-repo,
-#   and GitHub's createdAt is not before the pre-Supervisor snapshot (less SMOKE_CLOCK_SKEW_S). Its head
-#   branch is the run's own only when it was absent from remote-heads.before and is not the base. The
-#   plant, the drain and every push need both; a PR that fails the first is never touched.
+#   and its head branch is held by the run. Its head branch is the run's own (the one it may delete)
+#   only when it was also absent from remote-heads.before and is not the base. The plant, the drain
+#   and every push need both; a PR that fails the first is never touched.
 #
 # CLEAN-UP — one EXIT trap (reached on PASS, FAIL, time limit, error, SIGINT and SIGTERM): it stops
 #   a running process group, collects evidence, closes the PR this run opened (as OWNERSHIP above
-#   reads it — when SUPERVISOR_RESULT named none, the open PR whose head is a branch new since
-#   remote-heads.before, checked the same way), deletes the remote branch only when it is that PR's
-#   head AND is the run's own, and removes the clone. Nothing here merges, and nothing pushes to the
-#   base branch.
+#   reads it — when SUPERVISOR_RESULT named none, an open PR heading a branch that is new since
+#   remote-heads.before and held by the run, checked the same way), deletes the remote branch only
+#   when it is that PR's head AND is the run's own, and removes the clone. A clean-up lookup that
+#   fails (ls-remote, fetch, gh pr list / view) is cleanup_failed naming the branch to check, never
+#   "none found"; so is a branch new since the snapshot and held by the run that is left on origin.
+#   Nothing here merges, and nothing pushes to the base branch.
 #
 # DRIVER REASONS — a CLOSED list owned by this header (the judge's reasons live in the judge's header;
 # the final SMOKE_RESULT line carries the judge's reasons first, then these):
@@ -76,7 +82,10 @@
 #   interrupted:<signal>             SIGINT or SIGTERM reached the driver
 #   step_failed:<step>               a step stopped without a more specific reason
 #   judge_unusable                   the judge exited with a usage error
-#   cleanup_failed:<pr-url>          closing the PR or deleting the run's own branch failed
+#   cleanup_failed:<pr-url|branch>   closing the PR or deleting the run's own branch failed (the PR
+#                                    URL); a clean-up lookup failed, or a branch new since the snapshot
+#                                    and held by the run is left on origin (the branch; the origin
+#                                    repo when no branch could be read)
 #   Each is named once per run, in the order it happened.
 #
 # Self-test: loomwright/scripts/test-smoke-routed-provider.sh (stubs only; it never runs live).
@@ -96,15 +105,14 @@ SMOKE_PLANT_EMAIL="smoke-routed-provider@invalid"
 SMOKE_DEFAULT_MINUTES=180
 SMOKE_RESULT_REL=".supervisor/smoke-supervisor-result.md"
 SMOKE_CLEANUP_S=300      # the post-run budget for evidence collection and clean-up
-SMOKE_CLOCK_SKEW_S=120   # how far GitHub's clock may lag this machine's when a PR's createdAt is read
 
 # Every variable the run reads is set here, never inherited from the environment.
 SMOKE_SPEND=0 SMOKE_PROVIDER="" SMOKE_MODEL="" SMOKE_MINUTES="$SMOKE_DEFAULT_MINUTES" SMOKE_BASE="main"
 SMOKE_ART="" SMOKE_FAILS="" SMOKE_TMP="" SMOKE_CLONE="" SMOKE_ACTIVE_PID="" SMOKE_DEADLINE=0
 SMOKE_PR_URL="" SMOKE_PR_HEAD="" SMOKE_SUP_BRANCH="" SMOKE_PLANTED="" SMOKE_STEP="" SMOKE_STARTED_SUP=0
 SMOKE_COLLECTED=0 SMOKE_JUDGE_RC="" SMOKE_JUDGE_REASONS="" SMOKE_CLEANUP_NOTES="" SMOKE_FINISHED=0
-SMOKE_RUN_START=0 SMOKE_HEAD_OURS=0 SMOKE_WAIT_RC=0 SMOKE_WAIT_STEP="" SMOKE_CALL_OUT="" SMOKE_CALL_RC=0 SMOKE_SHA=""
-SMOKE_NEW=""
+SMOKE_HEAD_OURS=0 SMOKE_WAIT_RC=0 SMOKE_WAIT_STEP="" SMOKE_CALL_OUT="" SMOKE_CALL_RC=0 SMOKE_SHA=""
+SMOKE_NEW="" SMOKE_LOOKUP_FAILED=""
 
 smoke_usage() { echo "$SMOKE_ME: $*" >&2; echo "usage: bash scripts/$SMOKE_ME.sh <provider>[:<model>] [--spend] [--time-limit <minutes>] [--base <branch>] [--artefacts <dir>]" >&2; exit 2; }
 smoke_refuse() { echo "$SMOKE_ME: refused: $1 — nothing was started" >&2; echo "SMOKE_REFUSED: $1"; exit 3; }
@@ -304,20 +312,44 @@ smoke_sup_field() {  # <field> <file>
     END { print v }' "$2" 2>/dev/null
 }
 smoke_lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
+# Is <branch> HELD by the run (OWNERSHIP, header)? Local evidence only: the run's clone has it as a
+# local branch at the origin's head of it or an ancestor of that head; a branch already in
+# remote-heads.before also needs a clone commit its snapshot head lacked. Returns 0 = held, 1 = not,
+# 2 = unreadable (a lookup failed), 124 = the time limit.
+smoke_head_held() {  # <branch>
+  local b="$1" loc rem before ahead
+  [ -f "$SMOKE_ART/remote-heads.before" ] || return 2
+  loc="$(smoke_git rev-parse -q --verify "refs/heads/$b^{commit}" 2>/dev/null)" || return 1
+  smoke_remote_sha "$b"
+  case "$SMOKE_CALL_RC" in 0) ;; 124) return 124 ;; *) return 2 ;; esac
+  rem="$SMOKE_SHA"
+  [ -n "$rem" ] || return 1
+  if [ "$loc" != "$rem" ]; then
+    smoke_fetch_branch "$b"
+    case "$SMOKE_CALL_RC" in 0) ;; 124) return 124 ;; *) return 2 ;; esac
+    rem="$(smoke_git rev-parse -q --verify "refs/remotes/origin/$b^{commit}" 2>/dev/null)" || return 2
+    ahead="$(smoke_git rev-list -n 1 "$loc" "^$rem" 2>/dev/null)" || return 2
+    [ -z "$ahead" ] || return 1     # the clone's branch is not on the origin's line of it
+  fi
+  before="$(awk -v r="refs/heads/$b" '$2 == r { print $1; exit }' "$SMOKE_ART/remote-heads.before")"
+  [ -n "$before" ] || return 0
+  ahead="$(smoke_git rev-list -n 1 "$loc" "^$before" 2>/dev/null)" || return 2
+  [ -n "$ahead" ]
+}
 # Adopt <url> as this run's PR only when OWNERSHIP (header) holds: sets SMOKE_PR_URL, SMOKE_PR_HEAD and
 # SMOKE_HEAD_OURS. Returns 0 = adopted, 1 = not this run's PR, 2 = unreadable, 124 = the time limit.
 smoke_adopt_pr() {  # <url>
-  local url="$1" slug head
+  local url="$1" slug head rc
   slug="$(printf '%s\n' "$url" | sed -nE 's#^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/[0-9]+$#\1#p')"
   [ -n "$slug" ] && [ -n "$SMOKE_SLUG" ] && [ "$(smoke_lower "$slug")" = "$(smoke_lower "$SMOKE_SLUG")" ] || return 1
-  [ "$SMOKE_RUN_START" -gt 0 ] || return 1
-  smoke_call "$SMOKE_ART/calls.stderr" gh pr view "$url" --json headRefName,createdAt,isCrossRepository
+  smoke_call "$SMOKE_ART/calls.stderr" gh pr view "$url" --json headRefName,isCrossRepository
   case "$SMOKE_CALL_RC" in 0) ;; 124) return 124 ;; *) return 2 ;; esac
-  printf '%s\n' "$SMOKE_CALL_OUT" | jq -e 'type == "object" and (.createdAt | type) == "string"' >/dev/null 2>&1 || return 2
-  head="$(printf '%s\n' "$SMOKE_CALL_OUT" | jq -r --argjson t "$((SMOKE_RUN_START - SMOKE_CLOCK_SKEW_S))" '
-    select(.isCrossRepository == false and ((.createdAt | fromdateiso8601?) // 0) >= $t) | .headRefName // empty' 2>/dev/null \
+  printf '%s\n' "$SMOKE_CALL_OUT" | jq -e 'type == "object" and (.isCrossRepository | type) == "boolean"' >/dev/null 2>&1 || return 2
+  head="$(printf '%s\n' "$SMOKE_CALL_OUT" | jq -r 'select(.isCrossRepository == false) | .headRefName // empty' 2>/dev/null \
     | grep -E '^[A-Za-z0-9._/-]+$')"
   [ -n "$head" ] && [ "$head" != "$SMOKE_BASE" ] || return 1
+  smoke_head_held "$head"; rc=$?
+  [ "$rc" = 0 ] || return "$rc"
   SMOKE_PR_URL="$url" SMOKE_PR_HEAD="$head" SMOKE_HEAD_OURS=0
   if smoke_branch_is_ours "$head"; then SMOKE_HEAD_OURS=1; fi
   return 0
@@ -427,7 +459,6 @@ smoke_step_clone() {
 
 smoke_step_supervisor() {
   local sid prompt res heal url rc
-  SMOKE_RUN_START="$(date +%s)"
   smoke_call "$SMOKE_ART/calls.stderr" smoke_git ls-remote --heads origin || { smoke_call_failed "step_failed:supervisor"; return 1; }
   printf '%s\n' "$SMOKE_CALL_OUT" > "$SMOKE_ART/remote-heads.before"
   sid="$(smoke_uuid)"; [ -n "$sid" ] || { smoke_fail "step_failed:supervisor"; return 1; }
@@ -583,26 +614,53 @@ smoke_branch_is_ours() {  # <branch> — the PR's head, created by this run, nev
 }
 smoke_new_branches() {  # sets SMOKE_NEW: remote branches absent from the pre-Supervisor snapshot (never the base)
   SMOKE_NEW=""
+  [ -f "$SMOKE_ART/remote-heads.before" ] || return 1
   smoke_call "$SMOKE_ART/calls.stderr" smoke_git ls-remote --heads origin || return 1
   SMOKE_NEW="$(printf '%s\n' "$SMOKE_CALL_OUT" | awk -v base="refs/heads/$SMOKE_BASE" '
     NR == FNR { seen[$2] = 1; next }
     NF >= 2 && !($2 in seen) && $2 != base { sub(/^refs\/heads\//, "", $2); print $2 }' "$SMOKE_ART/remote-heads.before" -)"
 }
+smoke_cnote() { SMOKE_CLEANUP_NOTES="${SMOKE_CLEANUP_NOTES:+$SMOKE_CLEANUP_NOTES
+}$1"; }
 smoke_cleanup_failed() { smoke_fail "cleanup_failed:$1"; }
+smoke_lookup_failed() {  # [<branch>] — a clean-up lookup failed: reported, never read as "nothing to do"
+  local b="${1:-}"
+  case " $SMOKE_LOOKUP_FAILED " in *" ${b:-?} "*) return 0 ;; esac
+  SMOKE_LOOKUP_FAILED="$SMOKE_LOOKUP_FAILED ${b:-?}"
+  smoke_cnote "- PR: lookup FAILED — check ${SMOKE_SLUG:-the origin repo} for an open PR on ${b:-a branch new since remote-heads.before}"
+  smoke_cleanup_failed "${b:-${SMOKE_SLUG:-origin}}"
+}
 smoke_cleanup() {
-  local b url state head c
+  local b url urls state head c rc held="" done_b=""
   [ -n "$SMOKE_CLONE" ] && [ -d "$SMOKE_CLONE/.git" ] || { SMOKE_CLEANUP_NOTES="- PR: none opened (no clone)"; smoke_rm_tmp; return 0; }
-  # no adopted PR (stopped before, or SUPERVISOR_RESULT named another): the open PR whose head is a
-  # branch new since the snapshot, adopted only through the same ownership check
-  if [ -z "$SMOKE_PR_URL" ] && [ -f "$SMOKE_ART/remote-heads.before" ] && smoke_new_branches; then
-    for b in $SMOKE_NEW; do
-      smoke_call "$SMOKE_ART/calls.stderr" gh pr list --repo "$SMOKE_SLUG" --head "$b" --state open --json url,headRefName || continue
-      url="$(printf '%s\n' "$SMOKE_CALL_OUT" | jq -r --arg b "$b" '[.[] | select(.headRefName == $b) | .url][0] // empty' 2>/dev/null)"
-      [ -n "$url" ] && smoke_adopt_pr "$url" && break
-    done
+  if [ "$SMOKE_STARTED_SUP" = 1 ]; then
+    # every branch new since the snapshot that the run holds (OWNERSHIP) — read before anything is deleted
+    if smoke_new_branches; then
+      for b in $SMOKE_NEW; do
+        smoke_head_held "$b"; rc=$?
+        case "$rc" in 0) held="$held $b" ;; 1) ;; *) smoke_lookup_failed "$b" ;; esac
+      done
+    else
+      smoke_lookup_failed "$SMOKE_SUP_BRANCH"
+    fi
+    # no adopted PR (stopped before, or SUPERVISOR_RESULT named another): an open same-repo PR heading
+    # a branch the run holds, adopted only through the same ownership check
+    if [ -z "$SMOKE_PR_URL" ]; then
+      for b in $held; do
+        if ! smoke_call "$SMOKE_ART/calls.stderr" gh pr list --repo "$SMOKE_SLUG" --head "$b" --state open --json url,headRefName,isCrossRepository \
+           || ! printf '%s\n' "$SMOKE_CALL_OUT" | jq -e 'type == "array"' >/dev/null 2>&1; then
+          smoke_lookup_failed "$b"; continue
+        fi
+        urls="$(printf '%s\n' "$SMOKE_CALL_OUT" | jq -r --arg b "$b" '.[] | select(.headRefName == $b and .isCrossRepository == false) | .url // empty' 2>/dev/null)"
+        for url in $urls; do
+          smoke_adopt_pr "$url"; rc=$?
+          case "$rc" in 0) break 2 ;; 1) ;; *) smoke_lookup_failed "$b" ;; esac
+        done
+      done
+    fi
   fi
   if [ -z "$SMOKE_PR_URL" ]; then
-    SMOKE_CLEANUP_NOTES="- PR: none found for this run"
+    [ -n "$SMOKE_LOOKUP_FAILED" ] || smoke_cnote "- PR: none found for this run"
   else
     state=""
     smoke_call "$SMOKE_ART/calls.stderr" gh pr view "$SMOKE_PR_URL" --json state \
@@ -610,42 +668,43 @@ smoke_cleanup() {
     head="$SMOKE_PR_HEAD"
     c="Closed by scripts/smoke-routed-provider.sh: a smoke run's PR is never merged."
     if [ "$state" != OPEN ] && [ -n "$state" ]; then
-      SMOKE_CLEANUP_NOTES="- PR: $SMOKE_PR_URL was already $state"
+      smoke_cnote "- PR: $SMOKE_PR_URL was already $state"
     elif smoke_call "$SMOKE_ART/calls.stderr" gh pr close "$SMOKE_PR_URL" --comment "$c"; then
-      SMOKE_CLEANUP_NOTES="- PR: $SMOKE_PR_URL closed"
+      smoke_cnote "- PR: $SMOKE_PR_URL closed"
     else
-      SMOKE_CLEANUP_NOTES="- PR: closing $SMOKE_PR_URL FAILED — close it by hand"
+      smoke_cnote "- PR: closing $SMOKE_PR_URL FAILED — close it by hand"
       smoke_cleanup_failed "$SMOKE_PR_URL"
     fi
     if [ -z "$head" ]; then
-      SMOKE_CLEANUP_NOTES="$SMOKE_CLEANUP_NOTES
-- branch: the PR head is unknown, nothing deleted"
+      smoke_cnote "- branch: the PR head is unknown, nothing deleted"
     elif [ "$SMOKE_HEAD_OURS" = 1 ]; then   # set by smoke_adopt_pr from smoke_branch_is_ours
+      done_b="$head"
       if smoke_remote_sha "$head" && [ -z "$SMOKE_SHA" ]; then
-        SMOKE_CLEANUP_NOTES="$SMOKE_CLEANUP_NOTES
-- branch: $head already gone"
+        smoke_cnote "- branch: $head already gone"
       elif smoke_push_branch "$head" --delete "$head"; then
-        SMOKE_CLEANUP_NOTES="$SMOKE_CLEANUP_NOTES
-- branch: $head deleted"
+        smoke_cnote "- branch: $head deleted"
       else
-        SMOKE_CLEANUP_NOTES="$SMOKE_CLEANUP_NOTES
-- branch: deleting $head FAILED (PR $SMOKE_PR_URL) — delete it by hand"
+        smoke_cnote "- branch: deleting $head FAILED (PR $SMOKE_PR_URL) — delete it by hand"
         smoke_cleanup_failed "$SMOKE_PR_URL"
       fi
     else
-      SMOKE_CLEANUP_NOTES="$SMOKE_CLEANUP_NOTES
-- branch: $head kept — it existed before this run"
+      smoke_cnote "- branch: $head kept — it existed before this run"
     fi
   fi
+  # a branch the run holds and created, left on origin (no PR of this run heads it), is a failure too
+  for b in $held; do
+    [ "$b" != "$done_b" ] || continue
+    case " $SMOKE_LOOKUP_FAILED " in *" $b "*) continue ;; esac
+    smoke_cnote "- branch: $b was created by this run and is left on ${SMOKE_SLUG:-origin} (no PR of this run heads it) — delete it by hand"
+    smoke_cleanup_failed "$b"
+  done
   smoke_rm_tmp
 }
 smoke_rm_tmp() {
   [ -n "$SMOKE_TMP" ] && [ -d "$SMOKE_TMP" ] || return 0
   rm -rf "$SMOKE_TMP" 2>/dev/null
-  if [ -d "$SMOKE_TMP" ]; then SMOKE_CLEANUP_NOTES="$SMOKE_CLEANUP_NOTES
-- clone: removing $SMOKE_TMP FAILED — remove it by hand"
-  else SMOKE_CLEANUP_NOTES="$SMOKE_CLEANUP_NOTES
-- clone: removed"; fi
+  if [ -d "$SMOKE_TMP" ]; then smoke_cnote "- clone: removing $SMOKE_TMP FAILED — remove it by hand"
+  else smoke_cnote "- clone: removed"; fi
 }
 
 smoke_finish() {
