@@ -773,7 +773,7 @@ rh_seat_json() {
         prompt_line: ("Write seat: " + .provider + (if .model == "" then "" else ":" + .model end)
           + " (seat drain_fix, on_unavailable " + .on_unavailable + "). Do not edit files yourself: hand the listed fixes to the provider per "
           + $root + "/docs/PROVIDER_ROUTING.md §\"Write seats\", with --prompt " + $pf + " and --out " + $of
-          + ", then run the tests and the self-review (one that needs an edit is a failed post-edit check). A failure under fallback_to_default: make the fix yourself on the restored tree and print one seat_routing drain_fix line. Under strict: print WRITE_SEAT_FAILED: <status> — <notes> and stop. On write_git_tampered, in either mode: print WRITE_SEAT_TAMPERED: <notes> and stop.")}}'
+          + ", then run the tests and the self-review (one that needs an edit is a failed post-edit check). A failure under fallback_to_default: make the fix yourself on the restored tree and print one seat_routing drain_fix line. On write_launch_in_progress a live run owns the tree: run write-run.sh --wait --out <the --out its notes name> until it exits 0 and act on that status; never edit or retry there (notes naming no --out: as under strict). Under strict: print WRITE_SEAT_FAILED: <status> — <notes> and stop. On write_git_tampered, in either mode: print WRITE_SEAT_TAMPERED: <notes> and stop.")}}'
 }
 
 rh_start() {

@@ -63,6 +63,26 @@
 #   SB. two overlapping runs in sibling worktrees: the later run restores the
 #      shared files from the earlier run's baseline, so the hook the earlier
 #      run's restore removed is never re-planted; the registry is removed
+#   D. the detached form: --start answers a refusal at once with no state (D0);
+#      a stub longer than one --max-wait ends ok across two --wait calls, the
+#      first exiting 3 (D1); a hung stub under a short limit ends write_timeout,
+#      restored, through --wait (D2); a second --start, and the blocking form,
+#      refuse write_launch_in_progress while a runner is live (D3), also once
+#      its provider has edited the tree, and a --start or blocking call naming
+#      the live run's own --out leaves it reading running (D3e); the caller's
+#      whole process group SIGKILLed mid-wait leaves a runner that still ends
+#      write_timeout with the tree clean (D4); a SIGKILLed runner -> --wait stops
+#      the provider's group, restores and reports write_failed (D5); a lock a
+#      live run took between the two launch-lock checks, and two --start calls
+#      racing, give exactly one run and one write_launch_in_progress naming the
+#      live run's --out (D6)
+#   KD. the detached bound: default 1800, clamp 3600, the config key read, the
+#      env overriding it, invalid values -> 1800, a marked worktree reading its
+#      run root's config, and the blocking form ignoring the key (420)
+#   MW. --max-wait default 540 and clamp 570; the detached usage errors exit 2
+# Every detached runner, provider and caller a case starts is reaped in the
+# EXIT trap (reap_runners), and every wait is on --out or an exit code, never
+# on `pgrep -f` of a pattern in this suite's own command line.
 #
 # Exit 0 = all pass, 1 = any failure.
 
@@ -70,6 +90,8 @@
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WRITE="$HERE/write-run.sh"
+# shellcheck source=../../wait-lib.sh
+. "$HERE/../../wait-lib.sh"
 
 pass=0; fail=0
 ok() { echo "  ok: $1"; pass=$((pass+1)); }
@@ -108,7 +130,45 @@ F_NP="$HERE/provider-$P_NP.sh"
 F_NG="$HERE/provider-$P_NG.sh"
 F_HF="$HERE/provider-$P_HF.sh"
 F_US="$HERE/provider-$P_US.sh"
+# reap_group <id> — SIGKILL a process group the detached cases started (a
+# runner's, a provider's, a caller's), only while one of its members still runs
+# this suite's stubs or write-run.sh, so a reused id is never signalled.
+reap_group() {
+  case "$1" in ""|*[!0-9]*|0|1) return 0 ;; esac
+  grep -qF -e "$TMP" -e "write-run.sh" < <(ps -A -ww -o pgid=,command= 2>/dev/null | awk -v g="$1" '$1 == g') \
+    || return 0
+  kill -s KILL -- -"$1" 2>/dev/null
+}
+# reap_tree <pid> — SIGKILL <pid> and every descendant (a runner that shares
+# this suite's group, as under the drop-the-setpgrp mutant, leaves its
+# watchdog's sleep as a child, which names no path of this suite).
+reap_tree() {
+  local c
+  for c in $(pgrep -P "$1" 2>/dev/null); do reap_tree "$c"; done
+  kill -s KILL "$1" 2>/dev/null
+}
+# reap_runners — no detached runner, provider or caller this suite started
+# outlives it: every group recorded in a state dir or in the suite's own lists,
+# then any process still running this suite's runner or stubs, whatever its
+# group (TMP goes to awk through its env, so the scan never matches itself).
+reap_runners() {
+  local d g p
+  for d in "$TMP"/*.run; do
+    [ -d "$d" ] || continue
+    # Line 1 of each is the id (line 2 its recorded start time).
+    for g in $(head -n 1 "$d/provider.pgid" 2>/dev/null) $(head -n 1 "$d/runner.pid" 2>/dev/null); do reap_group "$g"; done
+  done
+  for g in $(cat "$TMP/runners.list" "$TMP/callers.list" 2>/dev/null); do reap_group "$g"; done
+  # The WR cases' fake runners (`sleep` named write-run.sh), only while still that.
+  for p in $(cat "$TMP/fakes.list" 2>/dev/null); do
+    case "$(ps -ww -o command= -p "$p" 2>/dev/null)" in write-run.sh*) kill -s KILL "$p" 2>/dev/null ;; esac
+  done
+  for p in $(ps -A -ww -o pid=,command= 2>/dev/null | REAP_T="$TMP" awk 'index($0, ENVIRON["REAP_T"]) && (index($0, "write-run.sh --runner") || index($0, "/stub-")) { print $1 }'); do
+    [ "$p" = "$$" ] || reap_tree "$p"
+  done
+}
 cleanup() {
+  reap_runners
   chmod -R u+rwx "$TMP" 2>/dev/null
   rm -rf "$TMP"
   rm -f "$F_MAIN" "$F_NP" "$F_NG" "$F_HF" "$F_US"
@@ -140,6 +200,8 @@ git -C "$REPO" commit -q -m "scratch commit"
 mkdir -p "$REPO/.git/info"; printf '.claude/\n' >> "$REPO/.git/info/exclude"
 # An ignored dir the X cases use for pre-existing and new ignored content.
 printf 'ignored-cache/\n' >> "$REPO/.git/info/exclude"
+# The KD cases' `.supervisor/config.json` is ignored too, as in a real project.
+printf '.supervisor/\n' >> "$REPO/.git/info/exclude"
 WT="$TMP/wt"; SIB="$TMP/wt-sib"
 git -C "$REPO" worktree add -q -b feat "$WT" 2>/dev/null
 git -C "$REPO" worktree add -q -b sib "$SIB" 2>/dev/null
@@ -650,6 +712,473 @@ mkstub ur4 "printf 'provider edit\\n' > src.txt" "printf '%s\\n' '$UR_ANSWER'"
 run_write ur4 "$P_US" worker LOOMWRIGHT_JQ_BIN="$UR4_JQ"
 assert_eq "UR4 the usage parse runs through LOOMWRIGHT_JQ_BIN and still reads the report" "yes:14523" "$( [ -s "$UR4_JQ.log" ] && echo yes || echo no):$(jf ur4 .usage.total_tokens)"
 reset_wt
+
+# ---- the detached form (--start / --wait) ---------------------------------------
+WT_GD="$(git -C "$WT" rev-parse --absolute-git-dir)"
+LOCK="$WT_GD/loomwright-write-launch"
+present() { [ -e "$1" ] && echo present || echo absent; }
+# run_start <label> <provider> <seat> [env-args ...] — --start; --out is
+# $TMP/out-<label>.json, rc in RC. The runner's pid goes on the reap list.
+run_start() {
+  local label="$1" prov="$2" seat="$3"; shift 3
+  RC=0
+  env "$@" PATH="$TMP/stub-$label:$PATH" bash "$WRITE" --start --provider "$prov" --seat "$seat" \
+    --worktree "$WT" --prompt "$PROMPT" --out "$TMP/out-$label.json" >/dev/null 2>"$TMP/err-$label" || RC=$?
+  head -n 1 "$TMP/out-$label.json.run/runner.pid" >> "$TMP/runners.list" 2>/dev/null
+}
+# run_wait <label> [max-wait] — ONE --wait; rc in WRC.
+WRC=0
+run_wait() {
+  WRC=0
+  bash "$WRITE" --wait --out "$TMP/out-$1.json" --max-wait "${2:-60}" >/dev/null 2>&1 || WRC=$?
+}
+# wait_final <label> — --wait again while it exits 3 (bounded); rc in WRC.
+wait_final() {
+  local n=0
+  run_wait "$1" 60
+  while [ "$WRC" = "3" ] && [ "$n" -lt 4 ]; do run_wait "$1" 60; n=$((n + 1)); done
+}
+# poll_out <label> <secs> — read --out itself (never --wait) until it holds a
+# final status; prints it, or the last status read.
+poll_out() {
+  local i=0 st=""
+  while [ "$i" -lt $(( $2 * 5 )) ]; do
+    st="$(jf "$1" .write_status)"
+    case "$st" in ""|running) ;; *) echo "$st"; return 0 ;; esac
+    sleep 0.2; i=$((i + 1))
+  done
+  echo "${st:-none}"
+}
+# poll_for <path> <secs> — 0 once <path> exists.
+poll_for() {
+  local i=0
+  while [ "$i" -lt $(( $2 * 10 )) ]; do [ -e "$1" ] && return 0; sleep 0.1; i=$((i + 1)); done
+  return 1
+}
+# group_gone <id> <secs> — "gone" once no process is left in group <id>.
+group_gone() {
+  local i=0
+  while [ "$i" -lt $(( $2 * 10 )) ]; do
+    kill -0 -- -"$1" 2>/dev/null || { echo gone; return 0; }
+    sleep 0.1; i=$((i + 1))
+  done
+  echo alive
+}
+reset_d() { reset_wt; rm -f "$LOCK"; }
+
+echo ""
+echo "==== D: the detached form: --start hands the launch to a runner, --wait reads it ===="
+# D0: --start runs the same pre-launch refusals in this process: answered at
+# once in --out, nothing started, no state dir; --wait then exits 0 at once.
+mkstub d0 'exit 0'
+printf 'x\n' > "$WT/untracked.txt"
+run_start d0 "$P_MAIN" worker
+assert_refusal d0 "D0 --start on a dirty tree" "write_tree_dirty"
+assert_eq "D0 no state dir beside --out, no launch lock" "absent:absent" "$(present "$TMP/out-d0.json.run"):$(present "$LOCK")"
+run_wait d0 5
+assert_eq "D0 --wait on a refused --start exits 0 with that status" "0:write_tree_dirty" "$WRC:$(jf d0 .write_status)"
+rm -f "$WT/untracked.txt"
+# D1: a stub running longer than one --max-wait finishes ok across two --wait calls.
+mkstub d1 'sleep 3' "printf 'detached edit\\n' > src.txt"
+run_start d1 "$P_MAIN" worker
+assert_eq "D1 --start rc 0 at once: running, with a run_id" "0:running:true" "$RC:$(jf d1 .write_status):$(jf d1 '(.run_id // "") != ""')"
+run_wait d1 1
+assert_eq "D1 the first --wait (--max-wait 1) exits 3, running still in --out" "3:running" "$WRC:$(jf d1 .write_status)"
+run_wait d1 60
+assert_eq "D1 the second --wait exits 0 with ok" "0:ok" "$WRC:$(jf d1 .write_status)"
+assert_eq "D1 the edit stays; changed_files lists it; tree_restored false" 'detached edit:["src.txt"]:false' \
+  "$(cat "$WT/src.txt"):$(jfc d1 .changed_files):$(jf d1 .tree_restored)"
+assert_eq "D1 the runner removed its state dir and released the launch lock" "absent:absent" \
+  "$(present "$TMP/out-d1.json.run"):$(present "$LOCK")"
+reset_d
+# D2: a hung stub under a short detached limit ends write_timeout, restored, reached through --wait.
+mkstub d2 "printf 'partial\\n' > src.txt" "printf 'half\\n' > partial.txt" 'sleep 120'
+run_start d2 "$P_MAIN" worker LOOMWRIGHT_WRITE_CLI_TIMEOUT=2 LOOMWRIGHT_WRITE_DEBUG_TIMEOUT_FILE="$TMP/d2.timeout"
+wait_final d2
+assert_eq "D2 --wait exits 0: write_timeout, tree_restored true" "0:write_timeout:true" "$WRC:$(jf d2 .write_status):$(jf d2 .tree_restored)"
+assert_eq "D2 the runner used the short bound" "2" "$(cat "$TMP/d2.timeout" 2>/dev/null)"
+assert_eq "D2 the partial edits are gone, tree clean" "original:" "$(cat "$WT/src.txt"):$(tree_state)"
+reset_d
+# D3: --start twice for one worktree -> write_launch_in_progress (a pre-launch
+# refusal); the blocking form refuses too while the runner is live.
+mkstub d3a 'sleep 6' 'exit 0'
+run_start d3a "$P_MAIN" worker
+mkstub d3b "printf 'second\\n' > src.txt"
+run_start d3b "$P_MAIN" worker
+assert_refusal d3b "D3 a second --start while a runner is live" "write_launch_in_progress"
+assert_eq "D3 the refused --start left no state dir" "absent" "$(present "$TMP/out-d3b.json.run")"
+mkstub d3c "printf 'blocking\\n' > src.txt"
+run_write d3c "$P_MAIN" worker
+assert_refusal d3c "D3 the blocking form while a runner is live" "write_launch_in_progress"
+wait_final d3a
+assert_eq "D3 the first run still ends ok, tree untouched" "0:ok:original:" "$WRC:$(jf d3a .write_status):$(cat "$WT/src.txt"):$(tree_state)"
+reset_d
+# D3e: the realistic state — the live run's provider has ALREADY edited the
+# tree. A second --start and the blocking form still refuse
+# write_launch_in_progress (never write_tree_dirty, which would invite the
+# caller to clean the tree under a live provider); a --start or blocking call
+# naming the live run's own --out never replaces it.
+mkstub d3e "printf 'live edit\\n' > src.txt" 'sleep 8'
+run_start d3e "$P_MAIN" worker
+D3E_RID="$(jf d3e .run_id)"
+i=0; until [ "$(cat "$WT/src.txt" 2>/dev/null)" = "live edit" ] || [ "$i" -ge 150 ]; do sleep 0.1; i=$((i + 1)); done
+assert_eq "D3e the live run's provider has edited the tree" "live edit" "$(cat "$WT/src.txt")"
+mkstub d3f "printf 'second\\n' > src.txt"
+run_start d3f "$P_MAIN" worker
+assert_refusal d3f "D3e a second --start after the live provider edited" "write_launch_in_progress"
+mkstub d3g "printf 'blocking\\n' > src.txt"
+run_write d3g "$P_MAIN" worker
+assert_refusal d3g "D3e the blocking form after the live provider edited" "write_launch_in_progress"
+RC=0
+env PATH="$TMP/stub-d3f:$PATH" bash "$WRITE" --start --provider "$P_MAIN" --seat worker \
+  --worktree "$WT" --prompt "$PROMPT" --out "$TMP/out-d3e.json" >/dev/null 2>"$TMP/err-d3e-same" || RC=$?
+assert_eq "D3e a --start naming the live run's --out exits 0; --out still reads that run's running" "0:running:$D3E_RID" \
+  "$RC:$(jf d3e .write_status):$(jf d3e .run_id)"
+assert_has "D3e it says so on stderr" "$(cat "$TMP/err-d3e-same")" "belongs to a detached run"
+RC=0
+env PATH="$TMP/stub-d3g:$PATH" bash "$WRITE" --provider "$P_MAIN" --seat worker \
+  --worktree "$WT" --prompt "$PROMPT" --out "$TMP/out-d3e.json" >/dev/null 2>&1 || RC=$?
+assert_eq "D3e the blocking form naming it exits 2; --out still reads running" "2:running" "$RC:$(jf d3e .write_status)"
+wait_final d3e
+assert_eq "D3e the result is the first run's: ok, its edit kept" 'live edit:0:ok:["src.txt"]' \
+  "$(cat "$WT/src.txt"):$WRC:$(jf d3e .write_status):$(jfc d3e .changed_files)"
+reset_d
+# D4: the caller's shell killed mid-wait — its whole process group, as a Bash
+# tool kill is — leaves a runner that still bounds, kills and restores.
+if command -v perl >/dev/null 2>&1; then
+  mkstub d4 "printf 'partial\\n' > src.txt" "printf 'half\\n' > partial.txt" 'sleep 120'
+  {
+    printf '%s\n' '#!/usr/bin/env bash'
+    printf 'env LOOMWRIGHT_WRITE_CLI_TIMEOUT=4 PATH=%q bash %q --start --provider %q --seat worker --worktree %q --prompt %q --out %q\n' \
+      "$TMP/stub-d4:$PATH" "$WRITE" "$P_MAIN" "$WT" "$PROMPT" "$TMP/out-d4.json"
+    printf 'bash %q --wait --out %q --max-wait 60\n' "$WRITE" "$TMP/out-d4.json"
+    printf 'echo finished > %q\n' "$TMP/d4.caller-finished"
+  } > "$TMP/d4-caller.sh"
+  perl -e 'setpgrp; exec { $ARGV[0] } @ARGV' bash "$TMP/d4-caller.sh" >/dev/null 2>&1 &
+  D4_CALLER=$!
+  echo "$D4_CALLER" >> "$TMP/callers.list"
+  poll_for "$TMP/ran-d4" 15
+  head -n 1 "$TMP/out-d4.json.run/runner.pid" >> "$TMP/runners.list" 2>/dev/null
+  kill -s KILL -- -"$D4_CALLER" 2>/dev/null; wait "$D4_CALLER" 2>/dev/null
+  assert_eq "D4 the caller was killed while its --wait blocked" "absent:running" \
+    "$(present "$TMP/d4.caller-finished"):$(jf d4 .write_status)"
+  assert_eq "D4 the runner still ends write_timeout with the tree restored" "write_timeout:true" \
+    "$(poll_out d4 30):$(jf d4 .tree_restored)"
+  assert_eq "D4 the tree is clean afterwards" "original:" "$(cat "$WT/src.txt"):$(tree_state)"
+  run_wait d4 5
+  assert_eq "D4 a later --wait reads the result, exit 0" "0:write_timeout" "$WRC:$(jf d4 .write_status)"
+else
+  ok "D4 skipped: no perl to put the caller in its own process group"
+fi
+reset_d
+# D5: a killed runner -> --wait stops what it left running, restores the tree
+# from the runner's saved state and reports write_failed, tree_restored true.
+mkstub d5 "printf 'partial\\n' > src.txt" "printf 'half\\n' > partial.txt" 'sleep 120'
+run_start d5 "$P_MAIN" worker
+D5_STATE="$TMP/out-d5.json.run"
+poll_for "$D5_STATE/provider.pgid" 15; poll_for "$TMP/ran-d5" 15
+D5_PG="$(head -n 1 "$D5_STATE/provider.pgid" 2>/dev/null)"; D5_RUNNER="$(head -n 1 "$D5_STATE/runner.pid" 2>/dev/null)"
+assert_eq "D5 the runner recorded the provider's process group" "1" "$( [ -n "$D5_PG" ] && [ "$D5_PG" != "$D5_RUNNER" ] && echo 1 || echo 0)"
+assert_eq "D5 both recorded ids carry their start time" "1:1" \
+  "$(sed -n '2s/^lstart=..*/1/p' "$D5_STATE/provider.pgid" 2>/dev/null):$(sed -n '2s/^lstart=..*/1/p' "$D5_STATE/runner.pid" 2>/dev/null)"
+kill -s KILL "$D5_RUNNER" 2>/dev/null
+wait_for_pid_gone "$D5_RUNNER" 10
+assert_eq "D5 with the runner dead, the provider still runs" "running:alive" "$(jf d5 .write_status):$(kill -0 -- -"$D5_PG" 2>/dev/null && echo alive || echo gone)"
+run_wait d5 30
+assert_eq "D5 --wait exits 0: write_failed, tree_restored true" "0:write_failed:true" "$WRC:$(jf d5 .write_status):$(jf d5 .tree_restored)"
+assert_has "D5 notes say the runner died" "$(jf d5 .notes)" "the detached runner died"
+assert_eq "D5 changed_files names the dead run's edits" '["partial.txt","src.txt"]' "$(jfc d5 .changed_files)"
+assert_eq "D5 the provider's process group was stopped" "gone" "$(group_gone "$D5_PG" 5)"
+assert_eq "D5 the partial edits are gone, tree clean" "original:" "$(cat "$WT/src.txt"):$(tree_state)"
+assert_eq "D5 the state dir and the launch lock are removed" "absent:absent" "$(present "$D5_STATE"):$(present "$LOCK")"
+mkstub d5b "printf 'after\\n' > src.txt"
+run_start d5b "$P_MAIN" worker; wait_final d5b
+assert_eq "D5 a new --start runs after the recovery" "0:ok" "$WRC:$(jf d5b .write_status)"
+reset_d
+# D6: the LAST launch-lock check. A live run takes the lock after the early
+# check — planted here by the jq wrapper repo_settings_check runs on the
+# checkout's .claude/settings.json, between the two checks: --start refuses
+# write_launch_in_progress there, its notes name the live run's --out, and it
+# leaves no state dir and the live run's lock as it was.
+( exec -a write-run.sh sleep 60 ) &
+D6_FAKE=$!
+echo "$D6_FAKE" >> "$TMP/fakes.list"
+D6_JQ="$TMP/d6-jq"
+cat > "$D6_JQ" <<EOF
+#!/bin/bash
+case "\$*" in
+  *'.claude/settings.json'*) [ -e '$LOCK' ] || printf 'pid=%s\nrun_id=wr-d6-live\nout=%s\n' '$D6_FAKE' '$TMP/out-d6-live.json' > '$LOCK' ;;
+esac
+exec '$(command -v jq)' "\$@"
+EOF
+chmod +x "$D6_JQ"
+mkdir -p "$WT/.claude"; printf '{}\n' > "$WT/.claude/settings.json"
+mkstub d6 "printf 'raced\\n' > src.txt"
+run_start d6 "$P_MAIN" worker LOOMWRIGHT_JQ_BIN="$D6_JQ"
+assert_refusal d6 "D6 a lock taken between the two checks" "write_launch_in_progress"
+assert_has "D6 the notes name the live run's --out" "$(jf d6 .notes)" "--wait --out $TMP/out-d6-live.json"
+assert_eq "D6 no state dir; the live run's lock untouched; no CLI ran" "absent:wr-d6-live:no" \
+  "$(present "$TMP/out-d6.json.run"):$(sed -n 's/^run_id=//p' "$LOCK" 2>/dev/null):$(ran d6)"
+kill -s KILL "$D6_FAKE" 2>/dev/null; wait "$D6_FAKE" 2>/dev/null
+rm -f "$WT/.claude/settings.json"
+reset_d
+# D6b: two --start calls racing on one worktree: exactly one runs, the other
+# refuses write_launch_in_progress naming the running one's --out.
+mkstub d6b 'sleep 4' 'exit 0'
+D6_PIDS=""
+for d6l in d6x d6y; do
+  ( env PATH="$TMP/stub-d6b:$PATH" bash "$WRITE" --start --provider "$P_MAIN" --seat worker \
+      --worktree "$WT" --prompt "$PROMPT" --out "$TMP/out-$d6l.json" >/dev/null 2>&1 ) &
+  D6_PIDS="$D6_PIDS $!"
+done
+# shellcheck disable=SC2086
+wait $D6_PIDS 2>/dev/null
+head -n 1 "$TMP/out-d6x.json.run/runner.pid" >> "$TMP/runners.list" 2>/dev/null
+head -n 1 "$TMP/out-d6y.json.run/runner.pid" >> "$TMP/runners.list" 2>/dev/null
+D6_ST="$(printf '%s\n%s\n' "$(jf d6x .write_status)" "$(jf d6y .write_status)" | env LC_ALL=C sort | tr '\n' ' ' | sed 's/ $//')"
+assert_eq "D6b two racing --start calls: one running, one write_launch_in_progress" "running write_launch_in_progress" "$D6_ST"
+if [ "$(jf d6x .write_status)" = "running" ]; then D6_WIN=d6x; D6_LOSE=d6y; else D6_WIN=d6y; D6_LOSE=d6x; fi
+assert_has "D6b the refusal names the running one's --out" "$(jf "$D6_LOSE" .notes)" "--wait --out $TMP/out-$D6_WIN.json"
+wait_final "$D6_WIN"
+assert_eq "D6b the running one ends ok, tree clean" "0:ok:" "$WRC:$(jf "$D6_WIN" .write_status):$(tree_state)"
+reset_d
+# D6c: a live --start holds the worktree's launch lock naming --out X and has
+# not made X's state dir yet. A second --start on X refused by an EARLY check
+# (no provider-table entry: provider_unavailable, before any launch-lock check)
+# still never writes over X: stderr says so, exit 0, X as it was.
+( exec -a write-run.sh sleep 60 ) &
+D6C_FAKE=$!
+echo "$D6C_FAKE" >> "$TMP/fakes.list"
+printf 'pid=%s\nrun_id=wr-d6c-live\nout=%s\n' "$D6C_FAKE" "$TMP/out-d6c.json" > "$LOCK"
+printf '{"write_status":"running","run_id":"wr-d6c-live"}\n' > "$TMP/out-d6c.json"
+D6C_BEFORE="$(cat "$TMP/out-d6c.json")"
+mkstub d6c "printf 'early\\n' > src.txt"
+run_start d6c "no-such-provider" worker
+assert_eq "D6c an early refusal on a live lock's --out exits 0, --out untouched, no state dir" "0:$D6C_BEFORE:absent" \
+  "$RC:$(cat "$TMP/out-d6c.json"):$(present "$TMP/out-d6c.json.run")"
+assert_has "D6c it says so on stderr" "$(cat "$TMP/err-d6c")" "belongs to a detached run"
+assert_eq "D6c the live run's lock untouched" "wr-d6c-live" "$(sed -n 's/^run_id=//p' "$LOCK" 2>/dev/null)"
+kill -s KILL "$D6C_FAKE" 2>/dev/null; wait "$D6C_FAKE" 2>/dev/null
+reset_d
+
+echo ""
+echo "==== KD: the detached bound — config key, env override, default 1800, clamp 3600 ===="
+mkstub kd 'exit 0'
+# kd_bound <env-value|UNSET> — one detached launch; prints the bound its runner used.
+kd_bound() {
+  local ev
+  rm -f "$TMP/kd.timeout"
+  if [ "$1" = "UNSET" ]; then ev="-u LOOMWRIGHT_WRITE_CLI_TIMEOUT"; else ev="LOOMWRIGHT_WRITE_CLI_TIMEOUT=$1"; fi
+  # shellcheck disable=SC2086
+  run_start kd "$P_MAIN" worker $ev LOOMWRIGHT_WRITE_DEBUG_TIMEOUT_FILE="$TMP/kd.timeout"
+  wait_final kd
+  cat "$TMP/kd.timeout" 2>/dev/null
+}
+assert_eq "KD no env, no config -> 1800" "1800" "$(kd_bound UNSET)"
+for kv in "9999:3600" "3601:3600" "3600:3600" "481:481" "00060:60" "abc:1800" "0:1800" ":1800"; do
+  assert_eq "KD LOOMWRIGHT_WRITE_CLI_TIMEOUT='${kv%%:*}', no config -> ${kv#*:}s" "${kv#*:}" "$(kd_bound "${kv%%:*}")"
+done
+mkdir -p "$WT/.supervisor"
+printf '{"write_cli_timeout_seconds": 900}\n' > "$WT/.supervisor/config.json"
+assert_eq "KD the config key is read (900, no env)" "900" "$(kd_bound UNSET)"
+assert_eq "KD the env overrides the config (900 vs env 1200)" "1200" "$(kd_bound 1200)"
+mkstub kd-block 'exit 0'
+rm -f "$TMP/kdb.timeout"
+run_write kd-block "$P_MAIN" worker LOOMWRIGHT_WRITE_DEBUG_TIMEOUT_FILE="$TMP/kdb.timeout"
+assert_eq "KD the blocking form ignores the config key (420)" "420" "$(cat "$TMP/kdb.timeout" 2>/dev/null)"
+for cv in '{"write_cli_timeout_seconds": 9999}:3600' '{"write_cli_timeout_seconds": 0}:1800' \
+          '{"write_cli_timeout_seconds": "900"}:1800' 'not json:1800'; do
+  printf '%s\n' "${cv%:*}" > "$WT/.supervisor/config.json"
+  assert_eq "KD config '${cv%:*}' -> ${cv##*:}s" "${cv##*:}" "$(kd_bound UNSET)"
+done
+# A linked worktree marked to its run root reads the run root's config, as resolve-routing.sh does.
+rm -rf "$WT/.supervisor"
+mkdir -p "$REPO/.supervisor"; printf '{"write_cli_timeout_seconds": 700}\n' > "$REPO/.supervisor/config.json"
+bash "$HERE/../../run-root.sh" mark "$WT" "$REPO" >/dev/null 2>&1
+assert_eq "KD a marked linked worktree reads its run root's config (700)" "700" "$(kd_bound UNSET)"
+rm -f "$WT_GD/loomwright-run-root"; rm -rf "$REPO/.supervisor"
+reset_d
+
+echo ""
+echo "==== MW: --wait's --max-wait default 540 and clamp 570; usage errors exit 2 ===="
+# On a final --out each --wait returns at once, after recording its effective --max-wait.
+for kv in "-:540" "abc:540" "0:540" ":540" "9999:570" "571:570" "570:570" "30:30"; do
+  rm -f "$TMP/mw.wait"
+  if [ "${kv%%:*}" = "-" ]; then
+    MW_RC=0; env LOOMWRIGHT_WRITE_DEBUG_WAIT_FILE="$TMP/mw.wait" bash "$WRITE" --wait --out "$TMP/out-p1.json" >/dev/null 2>&1 || MW_RC=$?
+  else
+    MW_RC=0; env LOOMWRIGHT_WRITE_DEBUG_WAIT_FILE="$TMP/mw.wait" bash "$WRITE" --wait --out "$TMP/out-p1.json" --max-wait "${kv%%:*}" >/dev/null 2>&1 || MW_RC=$?
+  fi
+  assert_eq "MW --max-wait '${kv%%:*}' -> ${kv#*:}s (rc 0 on a final --out)" "0:${kv#*:}" "$MW_RC:$(cat "$TMP/mw.wait" 2>/dev/null)"
+done
+assert_eq "MW --wait without --out" "2" "$(u_rc --wait)"
+assert_eq "MW --max-wait without --wait" "2" "$(u_rc --provider "$P_MAIN" --seat worker --worktree "$WT" --prompt "$PROMPT" --out "$TMP/u.json" --max-wait 5)"
+assert_eq "MW --wait with write-mode flags" "2" "$(u_rc --wait --out "$TMP/out-p1.json" --provider "$P_MAIN")"
+assert_eq "MW --wait on an --out no --start wrote" "2" "$(u_rc --wait --out "$TMP/never-started.json")"
+assert_eq "MW --start with --restore" "2" "$(u_rc --start --restore "$PRE" --worktree "$WT" --out "$TMP/u.json")"
+assert_eq "MW --start and --wait together" "2" "$(u_rc --start --wait --out "$TMP/u.json")"
+assert_eq "MW the detached cases left the tree clean and no lock" ":absent" "$(tree_state):$(present "$LOCK")"
+
+echo ""
+echo "==== WR: --wait's edge cases on a crafted state dir; a checkout removed under the runner ===="
+# A pid that is surely gone: a finished child's.
+sleep 0 & DEAD_PID=$!; wait "$DEAD_PID" 2>/dev/null
+# wr_state <label> — a dead runner's state dir and a `running` --out for it.
+wr_state() {
+  local d="$TMP/out-$1.json.run"
+  mkdir -p "$d"
+  printf 'run_id=wr-test-%s\nname=%s\nmodel=\nseat=worker\n' "$1" "$P_MAIN" > "$d/meta"
+  printf '%s\n' "$DEAD_PID" > "$d/runner.pid"
+  printf '{"write_status":"running","provider":"%s","model":null,"changed_files":[],"run_id":"wr-test-%s","cost":"unknown","usage":"unknown","notes":"running"}\n' \
+    "$P_MAIN" "$1" > "$TMP/out-$1.json"
+}
+# WR1: the runner died before it saved its pre-launch state: no CLI ran.
+wr_state wr1
+run_wait wr1 10
+assert_eq "WR1 a runner dead before launch -> write_failed, tree_restored true" "0:write_failed:true" "$WRC:$(jf wr1 .write_status):$(jf wr1 .tree_restored)"
+assert_has "WR1 notes say no CLI was started" "$(jf wr1 .notes)" "no CLI was started"
+assert_eq "WR1 the state dir is removed" "absent" "$(present "$TMP/out-wr1.json.run")"
+# WR2: its saved state names a checkout that is gone: nothing measured or restored.
+wr_state wr2
+printf 'wt=%s\ngitdir=%s\ncommondir=%s\npre_sha=%s\npre_ref=\nshared_at_launch=0\n' "$TMP/no-such-checkout" "$WT_GD" "$COMMON" "$PRE" \
+  > "$TMP/out-wr2.json.run/env"
+run_wait wr2 10
+assert_eq "WR2 a removed checkout -> write_failed, tree_restored false" "0:write_failed:false" "$WRC:$(jf wr2 .write_status):$(jf wr2 .tree_restored)"
+# WR3: a malformed saved state (pre_sha not hex) is never restored from.
+wr_state wr3
+printf 'wt=%s\ngitdir=%s\ncommondir=%s\npre_sha=HEAD~1\npre_ref=\nshared_at_launch=0\n' "$WT" "$WT_GD" "$COMMON" \
+  > "$TMP/out-wr3.json.run/env"
+run_wait wr3 10
+assert_eq "WR3 malformed saved state -> write_git_tampered, tree_restored false" "0:write_git_tampered:false" "$WRC:$(jf wr3 .write_status):$(jf wr3 .tree_restored)"
+assert_eq "WR3 the tree was not touched" "original:" "$(cat "$WT/src.txt"):$(tree_state)"
+# WR4: well-formed state but no launch snapshot: never restored from.
+wr_state wr4
+printf 'wt=%s\ngitdir=%s\ncommondir=%s\npre_sha=%s\npre_ref=refs/heads/feat\nshared_at_launch=0\n' "$WT" "$WT_GD" "$COMMON" "$PRE" \
+  > "$TMP/out-wr4.json.run/env"
+mkdir -p "$TMP/out-wr4.json.run/snap"
+run_wait wr4 10
+assert_eq "WR4 an incomplete launch snapshot -> write_git_tampered, tree_restored false" "0:write_git_tampered:false" "$WRC:$(jf wr4 .write_status):$(jf wr4 .tree_restored)"
+assert_has "WR4 notes say the snapshot is incomplete" "$(jf wr4 .notes)" "incomplete"
+# WR5: `running` in --out but no state dir at all: the run cannot be checked.
+printf '{"write_status":"running","provider":"%s","model":null,"changed_files":[],"run_id":"wr-test-wr5","cost":"unknown","usage":"unknown","notes":"running"}\n' \
+  "$P_MAIN" > "$TMP/out-wr5.json"
+run_wait wr5 10
+assert_eq "WR5 running with no state dir -> write_git_tampered, tree_restored false" "0:write_git_tampered:false" "$WRC:$(jf wr5 .write_status):$(jf wr5 .tree_restored)"
+# WR6: an --out no --start wrote (no write-run object, no state dir) is a usage error and stays untouched.
+printf 'not a write-run result\n' > "$TMP/out-wr6.json"
+run_wait wr6 5
+assert_eq "WR6 --wait on a foreign --out exits 2, the file untouched" "2:not a write-run result" "$WRC:$(cat "$TMP/out-wr6.json")"
+# WR7: two concurrent --wait calls on one dead runner: one recovers, both exit 0 with one result.
+wr_state wr7
+( bash "$WRITE" --wait --out "$TMP/out-wr7.json" --max-wait 20 >/dev/null 2>&1; echo "$?" > "$TMP/wr7.a" ) &
+WR7_A=$!
+( bash "$WRITE" --wait --out "$TMP/out-wr7.json" --max-wait 20 >/dev/null 2>&1; echo "$?" > "$TMP/wr7.b" ) &
+WR7_B=$!
+wait "$WR7_A" "$WR7_B" 2>/dev/null
+assert_eq "WR7 two concurrent --wait calls both exit 0 with the one result" "0:0:write_failed" \
+  "$(cat "$TMP/wr7.a" 2>/dev/null):$(cat "$TMP/wr7.b" 2>/dev/null):$(jf wr7 .write_status)"
+# WR9: a runner that stops on a usage error before it launched (here a seat
+# that is not a write seat, as a failing `resolve-routing.sh write-seats` reads)
+# writes write_failed, tree_restored true, before it removes its state dir.
+wr_state wr9
+WR9_RC=0
+bash "$WRITE" --runner wr-test-wr9 --provider "$P_MAIN" --seat not-a-seat --worktree "$WT" \
+  --prompt "$PROMPT" --out "$TMP/out-wr9.json" >/dev/null 2>&1 || WR9_RC=$?
+assert_eq "WR9 a runner's usage error -> exit 2, write_failed, tree_restored true" "2:write_failed:true" \
+  "$WR9_RC:$(jf wr9 .write_status):$(jf wr9 .tree_restored)"
+assert_has "WR9 notes say no CLI was started and why" "$(jf wr9 .notes)" "not a write seat"
+assert_has "WR9 notes say no CLI was started" "$(jf wr9 .notes)" "no CLI was started"
+assert_eq "WR9 the state dir is removed" "absent" "$(present "$TMP/out-wr9.json.run")"
+# fake_runner <secs> — a live process whose command reads `write-run.sh`, as a
+# runner's does, for <secs>; its pid in FAKE (reaped in the EXIT trap too).
+fake_runner() {
+  ( exec -a write-run.sh sleep "$1" ) &
+  FAKE=$!
+  echo "$FAKE" >> "$TMP/fakes.list"
+}
+# WR10: a final --out whose runner is still live never holds --wait past --max-wait.
+wr_state wr10
+printf '{"write_status":"ok","provider":"%s","model":null,"changed_files":[],"tree_restored":false,"cost":"unknown","usage":"unknown"}\n' \
+  "$P_MAIN" > "$TMP/out-wr10.json"
+fake_runner 40; printf '%s\n' "$FAKE" > "$TMP/out-wr10.json.run/runner.pid"
+WR10_FROM=$SECONDS
+run_wait wr10 2
+assert_eq "WR10 --wait on a final --out with a live runner exits 0 within --max-wait 2" "0:1" \
+  "$WRC:$( [ $((SECONDS - WR10_FROM)) -le 4 ] && echo 1 || echo 0)"
+kill -s KILL "$FAKE" 2>/dev/null; wait "$FAKE" 2>/dev/null
+# WR11: a runner found dead late in a --wait, with less than the recovery
+# headroom left, is not recovered there (STILL-RUNNING, exit 3); the next
+# --wait recovers it at its first check.
+wr_state wr11
+fake_runner 2; printf '%s\n' "$FAKE" > "$TMP/out-wr11.json.run/runner.pid"
+run_wait wr11 5
+assert_eq "WR11 a runner dead late in the budget -> exit 3, running, state kept" "3:running:present" \
+  "$WRC:$(jf wr11 .write_status):$(present "$TMP/out-wr11.json.run")"
+wait "$FAKE" 2>/dev/null
+run_wait wr11 5
+assert_eq "WR11 the next --wait recovers it at once -> write_failed" "0:write_failed" "$WRC:$(jf wr11 .write_status)"
+# WR12: recorded ids now held by another program's group leaders (reused pids)
+# are never signalled: runner.pid with a start time that differs, provider.pgid
+# with none recorded. Both groups survive the recovery, which still ends and
+# names them in notes.
+if command -v perl >/dev/null 2>&1; then
+  printf 'sleep 300\n' > "$TMP/wr12-foreign.sh"
+  perl -e 'setpgrp; exec { $ARGV[0] } @ARGV' bash "$TMP/wr12-foreign.sh" >/dev/null 2>&1 &
+  WR12_A=$!
+  perl -e 'setpgrp; exec { $ARGV[0] } @ARGV' bash "$TMP/wr12-foreign.sh" >/dev/null 2>&1 &
+  WR12_B=$!
+  printf '%s\n%s\n' "$WR12_A" "$WR12_B" >> "$TMP/callers.list"
+  wait_for_cmd 10 kill -0 -- -"$WR12_A"; wait_for_cmd 10 kill -0 -- -"$WR12_B"
+  wr_state wr12
+  printf '%s\nlstart=Mon Jan  1 00:00:00 2001\n' "$WR12_A" > "$TMP/out-wr12.json.run/runner.pid"
+  printf '%s\n' "$WR12_B" > "$TMP/out-wr12.json.run/provider.pgid"
+  run_wait wr12 10
+  assert_eq "WR12 the recovery still ends -> exit 0, write_failed" "0:write_failed" "$WRC:$(jf wr12 .write_status)"
+  assert_eq "WR12 both unrelated group leaders at the recorded ids survive" "alive:alive" \
+    "$(kill -0 -- -"$WR12_A" 2>/dev/null && echo alive || echo gone):$(kill -0 -- -"$WR12_B" 2>/dev/null && echo alive || echo gone)"
+  assert_has "WR12 notes name the runner's group left alone" "$(jf wr12 .notes)" "process group $WR12_A (from runner.pid) was not signalled"
+  assert_has "WR12 notes name the provider's group left alone" "$(jf wr12 .notes)" "process group $WR12_B (from provider.pgid) was not signalled"
+  kill -s KILL -- -"$WR12_A" 2>/dev/null; kill -s KILL -- -"$WR12_B" 2>/dev/null
+  wait "$WR12_A" "$WR12_B" 2>/dev/null
+else
+  ok "WR12 skipped: no perl to make a group leader"
+fi
+reset_d
+# WR13: the start time is compared zone-independently: a runner that recorded
+# the provider's group under one TZ and dies, recovered by a --wait under
+# another, still stops that group (ps renders lstart in the caller's zone).
+mkstub wr13 "printf 'partial\\n' > src.txt" 'sleep 120'
+run_start wr13 "$P_MAIN" worker TZ=UTC0
+WR13_STATE="$TMP/out-wr13.json.run"
+poll_for "$WR13_STATE/provider.pgid" 15; poll_for "$TMP/ran-wr13" 15
+WR13_PG="$(head -n 1 "$WR13_STATE/provider.pgid" 2>/dev/null)"; WR13_RUNNER="$(head -n 1 "$WR13_STATE/runner.pid" 2>/dev/null)"
+kill -s KILL "$WR13_RUNNER" 2>/dev/null
+wait_for_pid_gone "$WR13_RUNNER" 10
+assert_eq "WR13 the recorded group reads a different lstart under another TZ" "1" \
+  "$( [ -n "$WR13_PG" ] && [ "$(env TZ=UTC0 LC_ALL=C ps -o lstart= -p "$WR13_PG" 2>/dev/null)" != "$(env TZ=IST-5:30 LC_ALL=C ps -o lstart= -p "$WR13_PG" 2>/dev/null)" ] && echo 1 || echo 0)"
+WRC=0
+env TZ=IST-5:30 bash "$WRITE" --wait --out "$TMP/out-wr13.json" --max-wait 30 >/dev/null 2>&1 || WRC=$?
+assert_eq "WR13 --wait under another TZ recovers: write_failed, tree_restored true" "0:write_failed:true" \
+  "$WRC:$(jf wr13 .write_status):$(jf wr13 .tree_restored)"
+assert_eq "WR13 the provider's process group recorded under the other TZ was stopped" "gone" "$(group_gone "$WR13_PG" 5)"
+WR13_NOTES="$(jf wr13 .notes)"
+assert_eq "WR13 notes leave no recorded group unsignalled" "0" "$(case "$WR13_NOTES" in *"was not signalled"*) echo 1 ;; *) echo 0 ;; esac)"
+assert_eq "WR13 the partial edit is gone, tree clean" "original:" "$(cat "$WT/src.txt"):$(tree_state)"
+reset_d
+# WR8: the checkout removed while the CLI ran (a drain's or a worker's
+# worktree removed by its owner): the runner runs no git there and says so.
+WT_GONE="$TMP/wt-gone"
+git -C "$REPO" worktree add -q -b gone "$WT_GONE" 2>/dev/null
+mkstub wr8 'sleep 1' 'cd / && rm -rf "$OLDPWD"'
+WR8_RC=0
+env PATH="$TMP/stub-wr8:$PATH" bash "$WRITE" --start --provider "$P_MAIN" --seat worker \
+  --worktree "$WT_GONE" --prompt "$PROMPT" --out "$TMP/out-wr8.json" >/dev/null 2>&1 || WR8_RC=$?
+head -n 1 "$TMP/out-wr8.json.run/runner.pid" >> "$TMP/runners.list" 2>/dev/null
+wait_final wr8
+assert_eq "WR8 a checkout removed under the runner -> write_failed, tree_restored false" "0:0:write_failed:false" \
+  "$WR8_RC:$WRC:$(jf wr8 .write_status):$(jf wr8 .tree_restored)"
+assert_has "WR8 notes say the checkout was removed" "$(jf wr8 .notes)" "was removed while the provider CLI ran"
+git -C "$REPO" worktree prune 2>/dev/null; git -C "$REPO" branch -q -D gone 2>/dev/null
 
 echo ""
 echo "RESULT: $pass passed, $fail failed"
