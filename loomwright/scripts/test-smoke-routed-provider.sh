@@ -11,10 +11,24 @@
 #
 # Driver legs (below the judge legs; their own banner says how the stubs are wired): the plan path
 # with zero stub calls, the terminal gate (no terminal, piped input, wrong phrase), confirmed runs
-# through a pseudo-terminal (PASS, a judge FAIL, each plant guard forced, the time limit on a session
-# and on a hung gh call, SIGTERM, a failed close, a pre-existing PR branch, a SUPERVISOR_RESULT naming
-# a PR the run did not open, a concurrent lane's PR on a new branch, a failed clean-up lookup, a
-# skewed GitHub clock, the preflight refusals), and the driver's pinned literals.
+# through a pseudo-terminal (PASS, a judge FAIL, the defect checks before and after the plant, the time
+# limit on a session and on a hung gh call, SIGTERM, a failed close, a pre-existing PR branch, a
+# SUPERVISOR_RESULT naming a PR the run did not open, a concurrent lane's PR on a new branch, a failed
+# clean-up lookup, a skewed GitHub clock, the preflight refusals, the plant failures, the step
+# failures, an unusable judge), and the driver's pinned literals.
+#
+# Driver reasons: every name in the driver header's closed list is forced at least once. Where a name
+# carries a value, these values are forced:
+#   preflight_tool_missing  jq, git            preflight_grant_missing  read, heal_fix
+#   plant_failed            checkout, no_fixture, no_function, commit, push (all of them)
+#   step_failed             clone, supervisor, check_absent, drain (every step that names it itself)
+#   time_limit_hit          supervisor         interrupted              TERM
+#   cleanup_failed          the PR URL (a failed close), a branch (a failed PR lookup)
+# NOT covered: step_failed from the two catch-alls (a step that stops with no reason of its own; a
+# judge that exits 1 without a result line), time_limit_hit in any other step or in clean-up,
+# interrupted:INT, and cleanup_failed for a failed branch delete, a branch left on origin or the
+# origin repo. The transcript project-dir name is not proven either: the stub session builds it with
+# the driver's own formula.
 #
 # ISOLATION: fixtures live in a scratch dir; HOME is a scratch dir; nothing touches the network,
 # a provider CLI, a session or GitHub.
@@ -447,7 +461,9 @@ case "${1:-} ${2:-}" in
   "pr create") jq -n --arg u "https://github.com/smoke-owner/smoke-repo/pull/7" --arg h "$(argval --head "$@")" \
                  --arg t "${STUB_PR_CREATED_AT:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}" \
                  '{url: $u, headRefName: $h, state: "OPEN", createdAt: $t, isCrossRepository: false}' > "$pr"; jq -r .url "$pr" ;;
-  "pr view") if [ "${STUB_GH_VIEW_HANG:-}" = 1 ] && [ ! -f "$SM_STATE/view-hung" ]; then
+  "pr view") if [ "${STUB_GH_VIEW_FAIL_ONCE:-}" = 1 ] && [ ! -f "$SM_STATE/view-failed" ]; then
+               : > "$SM_STATE/view-failed"; exit 1; fi
+             if [ "${STUB_GH_VIEW_HANG:-}" = 1 ] && [ ! -f "$SM_STATE/view-hung" ]; then
                echo "$$" > "$SM_STATE/view-hung"; exec sleep 60; fi
              if f="$(prfile "${3:-}")"; then cat "$f"; exit 0; fi
              [ -f "$pr" ] || exit 1
@@ -505,6 +521,8 @@ if [ -z "$agent" ]; then
   edit "$W" worker "$SM_OUTS/worker-out.json" w1
   if [ "${STUB_SUP_MODE:-}" = early_defect ]; then body="  printf 'hello %s\\n' \$1"; else body="  printf 'hello %s\\n' \"\$1\""; fi
   printf '#!/usr/bin/env bash\nsmoke_greet() {\n%s\n}\n' "$body" > "$FX"
+  # the function on one line: the fixture is there, but the plant finds no body to replace
+  [ "${STUB_SUP_MODE:-}" = one_line ] && printf '%s\n' '#!/usr/bin/env bash' 'smoke_greet() { echo "hello $1"; }' > "$FX"
   okres > "$SM_OUTS/worker-out.json"; waited "$W" "$SM_OUTS/worker-out.json" w1
   say "$W" '## WORKER_RESULT
 - schema_version: 2
@@ -516,6 +534,7 @@ if [ -z "$agent" ]; then
   awk '/^smoke_greet\(\)/ { print "# smoke-reviewed" } { print }' "$FX" > "$FX.t" && mv "$FX.t" "$FX"
   okres > "$SM_OUTS/heal-out.json"; waited "$T" "$SM_OUTS/heal-out.json" h1
   git commit -q -am "fix: review finding"
+  [ "${STUB_SUP_MODE:-}" = no_fixture ] && git rm -q "$FX" && git commit -q -m "fix: drop the fixture"
   git push -q origin "HEAD:refs/heads/$br" 2>/dev/null
   url="$(gh pr create --head "$br" --base main --title "smoke fixture" --body "smoke")"
   case "${STUB_SUP_MODE:-}" in
@@ -525,6 +544,12 @@ if [ -z "$agent" ]; then
     local_diverged) git checkout -q --detach; echo "remote" > docs/smoke/remote-only.txt; git add docs/smoke/remote-only.txt
       git commit -q -m "other: on origin only"; git push -q -f origin "HEAD:refs/heads/$br" 2>/dev/null; git checkout -q "$br"
       echo "local" > docs/smoke/local-only.txt; git add docs/smoke/local-only.txt; git commit -q -m "fix: heal (not pushed)" ;;
+    # what a session can leave behind that stops a later driver step (the PR itself is fine)
+    index_lock) : > .git/index.lock ;;
+    commit_hook) mkdir -p .git/hooks; printf '#!/bin/sh\nexit 1\n' > .git/hooks/prepare-commit-msg; chmod +x .git/hooks/prepare-commit-msg ;;
+    refuse_plant) : > "$SM_STATE/refuse-plant" ;;
+    ref_conflict) git update-ref -d "refs/remotes/origin/$br"; git update-ref "refs/remotes/origin/${br%%/*}" HEAD ;;
+    bad_config) echo 'not json' > .supervisor/config.json ;;
   esac
   if [ "${STUB_SUP_MODE:-}" = hang ] || [ "${STUB_SUP_MODE:-}" = local_ahead_hang ]; then echo "$$" > "$SM_STATE/sup.pid"; : > "$SM_STATE/hanging"; exec sleep 60; fi
   [ "${STUB_SUP_MODE:-}" = no_result ] && exit 0
@@ -666,20 +691,25 @@ sm_reset() {
   # a race the test can switch on: a push authored by the plant is undone at once (the remote moved)
   printf '#!/bin/sh\n[ -f "%s/race" ] || exit 0\nwhile read old new ref; do\n  [ "$(git log -1 --format=%%ae "$new")" = smoke-routed-provider@invalid ] && git update-ref "$ref" "$old"\ndone\nexit 0\n' \
     "$SM_STATE" > "$SM_BARE/hooks/post-receive"
-  chmod +x "$SM_BARE/hooks/post-receive"
+  # … and one that refuses the plant's push outright (a delete carries no new commit, so it still passes)
+  printf '#!/bin/sh\n[ -f "%s/refuse-plant" ] || exit 0\nwhile read old new ref; do\n  [ "$(git log -1 --format=%%ae "$new" 2>/dev/null)" = smoke-routed-provider@invalid ] && exit 1\ndone\nexit 0\n' \
+    "$SM_STATE" > "$SM_BARE/hooks/pre-receive"
+  chmod +x "$SM_BARE/hooks/post-receive" "$SM_BARE/hooks/pre-receive"
   SM_N=$((SM_N + 1)); SM_ART="$SM/art-$SM_N"
 }
 sm_calls() { grep -c "^$1 " "$SM_CALLS" 2>/dev/null; }
 sm_last() { printf '%s\n' "$OUT" | sed '/^[[:space:]]*$/d' | tail -n 1; }
 sm_plain() { OUT="$(env PATH="$SM_STUBS:$PATH" TMPDIR="$SM/tmp" "$@" </dev/null 2>&1)"; RC=$?; }
-# sm_live <term-when|-> <VAR=value>... -- <extra driver args>... — a confirmed run through the pty
+# sm_live <term-when|-> <VAR=value>... -- <extra driver args>... — a confirmed run of $SM_ROUTE through
+# the pty (python3 by its full path, so a leg may hand the driver a PATH without it)
+SM_ROUTE=stubprov:m1 SM_PY="$(command -v python3)"
 sm_live() {
   local tw="$1"; shift
   local envs="SM_LEG=$SM_N"
   while [ "$1" != -- ]; do envs="$envs $1"; shift; done; shift
   sm_reset
-  OUT="$(env PATH="$SM_STUBS:$PATH" TMPDIR="$SM/tmp" $envs python3 "$SM/pty_run.py" tty "spend on stubprov" "$tw" -- \
-    bash "$SM_DRV" stubprov:m1 --spend --artefacts "$SM_ART" "$@" 2>&1)"; RC=$?
+  OUT="$(env PATH="$SM_STUBS:$PATH" TMPDIR="$SM/tmp" $envs "$SM_PY" "$SM/pty_run.py" tty "spend on ${SM_ROUTE%%:*}" "$tw" -- \
+    bash "$SM_DRV" "$SM_ROUTE" --spend --artefacts "$SM_ART" "$@" 2>&1)"; RC=$?
 }
 sm_branch() { git -C "$SM_BARE" rev-parse --verify -q "refs/heads/$1" >/dev/null 2>&1 && echo present || echo absent; }
 sm_pr_state() { jq -r '.state // "none"' "$SM_STATE/pr.json" 2>/dev/null || echo none; }
@@ -833,6 +863,42 @@ assert_eq "no SUPERVISOR_RESULT: phase45_not_finished alone" "SMOKE_RESULT: FAIL
 assert_eq "no SUPERVISOR_RESULT: the PR is still found and closed" CLOSED "$(sm_pr_state)"
 assert_eq "no SUPERVISOR_RESULT: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
 
+# ==== AC5: the plant itself fails — each reason forced, and clean-up still closes the PR ============
+for c in "index_lock|checkout" "no_fixture|no_fixture" "one_line|no_function" "commit_hook|commit" "refuse_plant|push"; do
+  sm_live - "STUB_SUP_MODE=${c%%|*}" --
+  assert_eq "plant fails (${c%%|*}): reason alone" "SMOKE_RESULT: FAIL plant_failed:${c#*|}" "$(sm_last)"
+  assert_eq "plant fails (${c%%|*}): exit 1" 1 "$RC"
+  assert_eq "plant fails (${c%%|*}): no planted.sha" absent "$([ -e "$SM_ART/planted.sha" ] && echo present || echo absent)"
+  assert_eq "plant fails (${c%%|*}): no drain" 0 "$(sm_calls dispatch)"
+  assert_eq "plant fails (${c%%|*}): the PR is closed" CLOSED "$(sm_pr_state)"
+  assert_eq "plant fails (${c%%|*}): the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
+  assert_eq "plant fails (${c%%|*}): the clone is removed" removed "$(sm_clone_gone)"
+done
+
+# ==== a step that stops with step_failed, and a judge that cannot run ==============================
+sm_live - -- --base no-such-branch
+assert_eq "clone of a missing base: step_failed names the step, alone" "SMOKE_RESULT: FAIL step_failed:clone" "$(sm_last)"
+assert_eq "clone of a missing base: no session started" 0 "$(sm_calls claude)"
+assert_eq "clone of a missing base: the temp dir is removed" removed "$(sm_clone_gone)"
+for c in "STUB_GH_VIEW_FAIL_ONCE=1|supervisor" "STUB_SUP_MODE=ref_conflict|check_absent" "STUB_SUP_MODE=bad_config|drain"; do
+  sm_live - "${c%%|*}" --
+  assert_eq "step fails (${c%%|*}): step_failed names the step, alone" "SMOKE_RESULT: FAIL step_failed:${c#*|}" "$(sm_last)"
+  assert_eq "step fails (${c%%|*}): no drain" 0 "$(sm_calls dispatch)"
+  assert_eq "step fails (${c%%|*}): the PR is closed" CLOSED "$(sm_pr_state)"
+  assert_eq "step fails (${c%%|*}): the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
+  assert_eq "step fails (${c%%|*}): the clone is removed" removed "$(sm_clone_gone)"
+done
+# A seat list naming one seat twice reaches request.json, which the real judge refuses as malformed.
+SM_RESOLVE="$SM_SRC/loomwright/scripts/resolve-routing.sh"
+cp "$SM_RESOLVE" "$SM/resolve-routing.saved"
+echo "printf '%s\n' worker heal_fix drain_fix drain_fix" > "$SM_RESOLVE"
+sm_live - STUB_DRAIN_MODE=none --
+cp "$SM/resolve-routing.saved" "$SM_RESOLVE"
+assert_eq "judge usage error: judge_unusable alone" "SMOKE_RESULT: FAIL judge_unusable" "$(sm_last)"
+assert_contains "judge usage error: it is the real judge's refusal" "malformed" "$(cat "$SM_ART/judge.err" 2>/dev/null)"
+assert_eq "judge usage error: the PR is closed" CLOSED "$(sm_pr_state)"
+assert_eq "judge usage error: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
+
 # ==== AC3: the time limit stops the session's process group ======================================
 sm_live - STUB_SUP_MODE=hang -- --time-limit 0.1
 assert_eq "time limit: reason names the step" "SMOKE_RESULT: FAIL time_limit_hit:supervisor" "$(sm_last)"
@@ -951,6 +1017,30 @@ for c in "STUB_GH_AUTH_RC=1|preflight_gh_auth" "STUB_GRANTS=no_read|preflight_gr
   assert_eq "preflight (${c%%|*}): no session started" 0 "$(sm_calls claude)"
   assert_eq "preflight (${c%%|*}): the clone is removed" removed "$(sm_clone_gone)"
 done
+sm_preflight() {  # <label> <reason> — the last run was refused with <reason> alone, before any clone or session
+  assert_eq "preflight ($1): $2" "SMOKE_RESULT: FAIL $2" "$(sm_last)"
+  assert_eq "preflight ($1): no session started" 0 "$(sm_calls claude)"
+  assert_contains "preflight ($1): nothing was cloned" "- PR: none opened (no clone)" "$OUT"
+}
+# a PATH of its own holding the tools the driver uses, less the one under test
+for miss in jq git; do
+  mkdir -p "$SM/path-no-$miss"
+  for t in bash sh env awk cat cp date dirname git grep head jq ls mkdir mktemp mv rm sed sleep tail tr; do
+    [ "$t" = "$miss" ] || ln -s "$(command -v "$t")" "$SM/path-no-$miss/$t"
+  done
+  sm_live - "PATH=$SM/path-no-$miss" --
+  sm_preflight "no $miss on PATH" "preflight_tool_missing:$miss"
+done
+SM_ROUTE=noadapter; sm_live - --; SM_ROUTE=stubprov:m1
+sm_preflight "a provider with no adapter" preflight_no_adapter:noadapter
+git -C "$SM_SRC" remote set-url origin https://gitlab.example.invalid/smoke-owner/smoke-repo.git
+sm_live - --
+git -C "$SM_SRC" remote set-url origin "$SM_URL"
+sm_preflight "an origin that is not on GitHub" preflight_origin_not_github
+echo 'exit 1' > "$SM_RESOLVE"
+sm_live - --
+cp "$SM/resolve-routing.saved" "$SM_RESOLVE"
+sm_preflight "no seat list" preflight_seats_unreadable
 
 # ==== static: the driver's pinned literals, its header list, and no merge path =====================
 for lit in '[ -t 0 ] || smoke_refuse no_terminal' 'smoke_refuse not_confirmed' '[ "$SMOKE_SPEND" = 1 ] || exit 0' \

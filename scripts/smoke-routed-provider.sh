@@ -100,7 +100,6 @@ SMOKE_ROOT="$(cd "$(dirname "$0")/.." && pwd -P)"
 SMOKE_JUDGE="$SMOKE_ROOT/scripts/smoke-routed-provider-judge.sh"
 SMOKE_STEPS="preflight clone supervisor check_absent plant check_present drain collect judge"
 SMOKE_FIXTURE="docs/smoke/routed-provider-fixture.sh"
-SMOKE_GOOD_LINE='  printf '"'"'hello %s\n'"'"' "$1"'
 SMOKE_DEFECT_LINE='  printf '"'"'hello %s\n'"'"' $1'
 SMOKE_PLANT_SUBJECT='smoke fixture: smoke_greet leaves $1 unquoted, so an argument with a space is split'
 SMOKE_PLANT_NAME="smoke-routed-provider"
@@ -144,13 +143,13 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ -n "$SMOKE_PROVIDER" ] || smoke_usage "a <provider>[:<model>] is required"
-printf '%s' "$SMOKE_PROVIDER" | grep -Eq '^[A-Za-z0-9_-]+$' || smoke_usage "provider must match [A-Za-z0-9_-]+"
+grep -Eq '^[A-Za-z0-9_-]+$' <<<"$SMOKE_PROVIDER" || smoke_usage "provider must match [A-Za-z0-9_-]+"
 [ "$SMOKE_PROVIDER" != claude ] || smoke_usage "claude is the default seat provider, not a routed one"
-[ -z "$SMOKE_MODEL" ] || printf '%s' "$SMOKE_MODEL" | grep -Eq '^[A-Za-z0-9._/@+:-]+$' || smoke_usage "model must match [A-Za-z0-9._/@+:-]+"
-printf '%s' "$SMOKE_MINUTES" | grep -Eq '^[0-9]+(\.[0-9]+)?$' || smoke_usage "--time-limit takes minutes (a number)"
+[ -z "$SMOKE_MODEL" ] || grep -Eq '^[A-Za-z0-9._/@+:-]+$' <<<"$SMOKE_MODEL" || smoke_usage "model must match [A-Za-z0-9._/@+:-]+"
+grep -Eq '^[0-9]+(\.[0-9]+)?$' <<<"$SMOKE_MINUTES" || smoke_usage "--time-limit takes minutes (a number)"
 SMOKE_LIMIT_S="$(awk -v m="$SMOKE_MINUTES" 'BEGIN { printf "%d", m * 60 + 0.5 }')"
 [ "$SMOKE_LIMIT_S" -ge 1 ] || smoke_usage "--time-limit must be at least one second"
-printf '%s' "$SMOKE_BASE" | grep -Eq '^[A-Za-z0-9._/-]+$' || smoke_usage "--base must be a plain branch name"
+grep -Eq '^[A-Za-z0-9._/-]+$' <<<"$SMOKE_BASE" || smoke_usage "--base must be a plain branch name"
 [ -n "$SMOKE_ART" ] || SMOKE_ART="$SMOKE_ROOT/.supervisor/smoke-runs/$(date -u +%Y%m%dT%H%M%SZ)-$SMOKE_PROVIDER"
 if [ -e "$SMOKE_ART" ] && { [ ! -d "$SMOKE_ART" ] || [ -n "$(ls -A "$SMOKE_ART" 2>/dev/null)" ]; }; then
   smoke_usage "--artefacts $SMOKE_ART exists and is not an empty directory"
@@ -607,7 +606,10 @@ smoke_step_collect() {
   jq -n --arg p "$SMOKE_PROVIDER" --arg m "$SMOKE_MODEL" --arg s "$SMOKE_SEATS" \
     '{provider: $p, model: (if $m == "" then null else $m end), seats: [$s | split(" ")[] | select(length > 0)]}' > "$SMOKE_ART/request.json"
   cp "$SMOKE_CLONE/.supervisor/config.json" "$SMOKE_ART/config.json" 2>/dev/null
-  # the sessions' transcripts: every project dir of a cwd under this run's temp dir
+  # the sessions' transcripts: every project dir of a cwd under this run's temp dir. The harness names
+  # a project dir after its cwd with every character outside [A-Za-z0-9] turned into `-`; that formula
+  # was checked on 2026-12-25 against the real CLI's project dirs, paths holding `_` and `.` included.
+  # The self-test cannot prove it: its stub session names its dir with this same formula.
   proj="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects"
   slug="$(printf '%s' "$SMOKE_TMP" | sed 's/[^A-Za-z0-9]/-/g')"
   mkdir -p "$SMOKE_ART/transcripts"
