@@ -129,19 +129,24 @@ _lanes_session_branch() {
     END { if (id == want && b != "" && b != "-" && b != "null") printf "%s", b }' "$1" 2>/dev/null | tr -d '\r'
 }
 
-# _lanes_clone_branch <lane_dir> <live phase> — the branch checked out in the lane clone while its supervisor or
-# drain phase session runs there (the Supervisor checks the item's feature branch out in the clone), or nothing:
-# a detached HEAD, the clone's base branch (the ONE resolver, wave.sh _lanes_base_of; `main`/`master` too), an
-# unresolvable base (fail SAFE: the item's branch cannot be told from the base), any other phase, or an unreadable clone. The state.md branch comes first; this covers a reader whose state.md carries none (the repo
-# copy — build-state.sh projects `branch:` into the host state dir only).
-_lanes_clone_branch() {
+# _lanes_checked_out_branch <lane_dir> — the branch checked out in the lane clone, or nothing: a detached HEAD, the
+# clone's base branch (the ONE resolver, wave.sh _lanes_base_of; `main`/`master` too), an unresolvable base (fail
+# SAFE: the item's branch cannot be told from the base) or an unreadable clone.
+_lanes_checked_out_branch() {
   local b base
-  case "${2:-}" in supervisor|drain) ;; *) return 0 ;; esac
   b="$(git -C "$1" symbolic-ref --quiet --short HEAD 2>/dev/null)" || return 0
   case "$b" in ''|main|master) return 0 ;; esac
   base="$(_lanes_base_of "$1" 2>/dev/null)" && [ -n "$base" ] || return 0
   [ "$b" = "$base" ] && return 0
   printf '%s' "$b"
+}
+
+# _lanes_clone_branch <lane_dir> <live phase> — _lanes_checked_out_branch while the lane's supervisor or drain phase
+# session runs there (the Supervisor checks the item's feature branch out in the clone); nothing for any other phase.
+# The state.md branch comes first; this covers a reader whose state.md carries none (the repo
+# copy — build-state.sh projects `branch:` into the host state dir only).
+_lanes_clone_branch() {
+  case "${2:-}" in supervisor|drain) _lanes_checked_out_branch "$1" ;; esac
 }
 
 # _lanes_live_pr <lane_dir> <lanes_root> <lane> <branch> <pick_ts> — `<url>\t<createdAt>` of the newest PR
