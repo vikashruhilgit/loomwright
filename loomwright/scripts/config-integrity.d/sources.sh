@@ -7,9 +7,12 @@
 
 # ci_jq_defs — the jq definitions every leg shares. `tok` is the printable-name check: a name read from
 # user config reaches an item, the log or a park message only as itself when it is a short printable
-# token, else as the placeholder `<unprintable-name>` (the ci_repo_requested idiom).
+# token, else as the placeholder `<unprintable-name>` (the ci_repo_requested idiom). `unsafe` is true for a
+# path the shell line basis cannot carry (a control character or a backslash): a codepoint test, since
+# jq's regex engine reads no `\uHHHH` escape.
 ci_jq_defs() {
-  printf '%s' 'def tok: if type == "string" and test("^[A-Za-z0-9._@:+-]{1,128}$") then . else "<unprintable-name>" end;'
+  printf '%s' 'def tok: if type == "string" and test("^[A-Za-z0-9._@:+-]{1,128}$") then . else "<unprintable-name>" end;
+def unsafe: type != "string" or (explode | any(. < 32 or . == 92));'
 }
 
 # ci_name_tok <name> — the same check in the shell.
@@ -130,4 +133,107 @@ ci_sha256_list() {
     return 1
   fi
   return "$rc"
+}
+
+# ci_sha256_hexes <nul-separated list file> <count> — the hex SHA-256 of each listed file, one per line
+# in list order, from ONE batched hasher run (ci_sha256_list); nothing + 1 unless exactly <count>
+# hashes came back (an unreadable file, a path the hasher escapes, no hasher). The parse is builtins only.
+ci_sha256_hexes() {
+  local out l n=0 hx=""
+  [ "$2" -gt 0 ] || return 0
+  out="$(ci_sha256_list "$1")" || return 1
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    [[ "$l" =~ ^([0-9a-f]{64})\ \  ]] || return 1
+    n=$((n + 1)); hx="${hx}${BASH_REMATCH[1]}
+"
+  done <<CI_EOF
+$out
+CI_EOF
+  [ "$n" = "$2" ] || return 1
+  printf '%s' "$hx"
+}
+
+# CI_RS — the record separator of a leg's `jq -j` stream (read back with `read -d`), so a raw string
+# that holds a newline (a hook command) reaches the hasher byte-exact. A leg's jq marks a string that
+# holds CI_RS or NUL unreadable instead of emitting it.
+CI_RS=$'\036'
+
+# ci_json_str <s> — <s> as a JSON string literal (backslash and double quote escaped; builtins only),
+# or nothing + 1 when it holds a control character (the caller reads its item unreadable).
+ci_json_str() {
+  local s="$1"
+  case "$s" in *[[:cntrl:]]*) return 1 ;; esac
+  s="${s//\\/\\\\}"; s="${s//\"/\\\"}"
+  printf '"%s"' "$s"
+}
+
+# ci_hash_stream <records file> <scratch dir> <per> — the shared tail of the MCP and hook legs. The
+# records file is a `jq -j` stream of CI_RS-terminated records: one header record (the leg's JSON),
+# then <per> records per entry, the last of each group a path to hash ("" = none, "!" = a path the
+# line basis cannot carry) and the others raw texts to hash. Sets CI_HS_HEAD (the header), CI_HS_TEXT
+# (ONE JSON array of the texts' hex hashes in stream order: entry i's text slot k, of per - 1, is index
+# i * (per - 1) + k) and CI_HS_FILE (a JSON array, per entry: hex,
+# null for no path or a path that names no file, "!" for a present-but-unreadable file or a bad path).
+# ONE batched hasher run covers every text and file. Returns 1 when the stream or the hasher failed.
+CI_HS_HEAD=""; CI_HS_TEXT="[]"; CI_HS_FILE="[]"
+ci_hash_stream() {
+  local rec="$1" d="$2" per="$3" r i=0 e=0 k=0 nt=0 nf=0 hx l fl="" tl="" st="" fj=""
+  CI_HS_HEAD=""; CI_HS_TEXT="[]"; CI_HS_FILE="[]"
+  mkdir -p "$d/t" || return 1
+  : > "$d/list"
+  { IFS= read -r -d "$CI_RS" CI_HS_HEAD || return 1
+    while IFS= read -r -d "$CI_RS" r; do
+      i=$((i + 1)); k=$(( (i - 1) % per + 1 ))
+      if [ "$k" -lt "$per" ]; then
+        nt=$((nt + 1)); printf '%s' "$r" > "$d/t/$nt" || return 1
+        tl="${tl}$d/t/$nt
+"
+        continue
+      fi
+      e=$((e + 1))
+      if [ -z "$r" ]; then st="${st}n"
+      elif [ "$r" = "!" ]; then st="${st}b"
+      elif [ -f "$r" ] && [ -r "$r" ]; then st="${st}f"; nf=$((nf + 1)); fl="${fl}$r
+"
+      elif [ -e "$r" ] || [ -L "$r" ]; then
+        # present but not a readable regular file: a directory names no script; anything else
+        # (a dangling link, a mode-000 file) is unreadable.
+        if [ -d "$r" ]; then st="${st}n"; else st="${st}b"; fi
+      else st="${st}n"; fi
+    done
+  } < "$rec"
+  [ $((i % per)) = 0 ] || return 1
+  # The NUL list: every text file, then every hashed path, in order.
+  while IFS= read -r l; do [ -n "$l" ] && printf '%s\0' "$l" >> "$d/list"; done <<CI_EOF
+$tl
+CI_EOF
+  while IFS= read -r l; do [ -n "$l" ] && printf '%s\0' "$l" >> "$d/list"; done <<CI_EOF
+$fl
+CI_EOF
+  hx="$(ci_sha256_hexes "$d/list" $((nt + nf)))" || return 1
+  i=0; CI_HS_TEXT=""
+  while IFS= read -r l; do
+    [ -n "$l" ] || continue
+    i=$((i + 1))
+    if [ "$i" -le "$nt" ]; then CI_HS_TEXT="${CI_HS_TEXT:+$CI_HS_TEXT,}\"$l\""; else fj="${fj}$l
+"; fi
+  done <<CI_EOF
+$hx
+CI_EOF
+  CI_HS_TEXT="[$CI_HS_TEXT]"
+  # Per entry: hex | null | "!" (the file hashes are consumed in order).
+  CI_HS_FILE=""; i=0
+  while [ "$i" -lt "${#st}" ]; do
+    case "${st:$i:1}" in
+      f) l="${fj%%
+*}"; fj="${fj#*
+}"; CI_HS_FILE="${CI_HS_FILE:+$CI_HS_FILE,}\"$l\"" ;;
+      b) CI_HS_FILE="${CI_HS_FILE:+$CI_HS_FILE,}\"!\"" ;;
+      *) CI_HS_FILE="${CI_HS_FILE:+$CI_HS_FILE,}null" ;;
+    esac
+    i=$((i + 1))
+  done
+  CI_HS_FILE="[$CI_HS_FILE]"
+  return 0
 }

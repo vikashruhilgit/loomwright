@@ -1,0 +1,28 @@
+{
+  "numStartups": 3,
+  "mcpServers": {
+    "userdb": {
+      "command": "uvx",
+      "args": ["--from", "user-db-mcp==2.0.0", "user-db-mcp"],
+      "env": {"USER_DB_TOKEN": "${USER_DB_TOKEN}"}
+    },
+    "remote": {
+      "type": "http",
+      "url": "https://mcp.example.invalid/mcp",
+      "headers": {"Authorization": "Bearer ${REMOTE_TOKEN}"}
+    }
+  },
+  "projects": {
+    "@REPO_ROOT@": {
+      "hasTrustDialogAccepted": true,
+      "mcpServers": {
+        "localsrv": {"command": "npx", "args": ["-y", "local-mcp@1.2.3"]}
+      }
+    },
+    "/nonexistent/other/project": {
+      "mcpServers": {
+        "elsewhere": {"command": "npx", "args": ["-y", "elsewhere-mcp@1.0.0"]}
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "mcpServers": {
+    "projsrv": {"command": "uvx", "args": ["proj-mcp==0.3.1"]}
+  }
+}

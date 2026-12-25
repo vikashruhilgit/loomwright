@@ -1,0 +1,10 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "bash @HOOK_DIR@/session-note.sh --quiet", "timeout": 5}]}
+    ],
+    "PreToolUse": [
+      {"matcher": "Bash", "hooks": [{"type": "command", "command": "@HOOK_DIR@/guard.sh"}]}
+    ]
+  }
+}

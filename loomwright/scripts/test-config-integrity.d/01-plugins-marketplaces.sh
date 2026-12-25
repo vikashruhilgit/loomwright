@@ -1,4 +1,5 @@
 # test-config-integrity.d/01-plugins-marketplaces.sh — the `plugin` and `marketplace` legs of
+declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone (it shares that runner's helpers and counters)" >&2; exit 2; }
 # config-integrity.sh (config-integrity.d/plugins.sh), the leg framework, the approve sections and the
 # plugin content hash. Sourced by test-config-integrity.sh after its own legs; shares its helpers
 # (new_case, mark, ci, jf, ok/no/eq/has/hasnt) and counters. Never run standalone.
@@ -27,8 +28,6 @@
 #       collation when the host has one)
 #   plus: the pre-08b approved file fails closed, project-scoped marketplaces live in repos.<key>,
 #       an unprintable plugin id prints a placeholder, a missing part reads unreadable, approve's plan lines
-declare -F new_case >/dev/null 2>&1 && declare -F ci >/dev/null 2>&1 \
-  || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone" >&2; exit 2; }
 
 FX="$HERE/fixtures/config-integrity"
 DOC="$PLUGIN/docs/result-schemas/config-integrity.md"

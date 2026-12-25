@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Stub `codex` for test-config-integrity.sh: appends `codex <argv>`, one call per line, to
+# $CI_STUB_ARGV_LOG (the stub `claude`'s log, so one "only --version" assertion covers both), then
+# exits 0. config-integrity.sh must never run it: it only looks it up (`command -v`).
+[ -n "${CI_STUB_ARGV_LOG:-}" ] && printf 'codex %s\n' "$*" >> "$CI_STUB_ARGV_LOG"
+exit 0

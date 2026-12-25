@@ -22,7 +22,7 @@
 #   + kill — macOS has no `timeout`) and nothing else of the CLI, and never runs a hook it judges.
 #   --project <root>  the repo root to judge (default: the cwd's run root, run-root.sh `lw_run_root`)
 #   --report          the SessionStart advisory form: appends NOTHING and writes nothing anywhere (its
-#                     only file is its own temp file under TMPDIR, removed before it exits), so it can
+#                     only files are its own temp files under TMPDIR, each removed before it exits), so it can
 #                     never create `.supervisor/`. Without --json it prints exactly one line on a
 #                     refusing status (the `message`) and nothing on `match` / `absent`.
 #   Every other call (a gate call) appends one `config_integrity_check` line to
@@ -54,8 +54,11 @@
 #   repo-relative file can only REQUEST, never grant:
 #   any `*.json` at depth <= 2 under `<root>/.supervisor/` or `<root>/.agent/` with a key path naming an
 #   approval (a key containing `approv`, any case), and any file named `approved-config.json` under
-#   them (depth <= 4), prints a `REPO_REQUESTED_APPROVAL=<relpath>[#<keypath>]` line (names only, never
-#   a value) and never changes a status — the egress.json rule.
+#   them (depth <= 4), prints a `REPO_REQUESTED_APPROVAL=<relpath>[#<keypath>]` line, and a key that
+#   "allows" an MCP server or a hook (its last key containing `allow`, its path naming `mcp`, `hook` or
+#   `server`, any case) a `REPO_REQUESTED_ALLOW=<relpath>#<keypath>` line — names only, never a value,
+#   at most 5 lines per file — and never changes a status — the egress.json rule. No leg reads a
+#   repo-relative file for an approval.
 #
 # SURFACE TABLE (host × kind × source × key; the Claude Code doc each row rests on, and its read date):
 #   | host        | kind         | source                                   | key                         | doc (read)                                              |
@@ -72,6 +75,27 @@
 #   | claude-code | marketplace  | each settings scope (see `source` rows)  | `extraKnownMarketplaces`    | https://code.claude.com/docs/en/settings-reference §extraKnownMarketplaces (2026-12-25) |
 #   | claude-code | source       | `~/.claude/settings.json` (claude_user_settings), `<root>/.claude/settings.json` (claude_project_settings), `<root>/.claude/settings.local.json` (claude_local_settings) | precedence user < project < local | https://code.claude.com/docs/en/settings §Settings precedence (2026-12-25) |
 #   | claude-code | source       | managed `managed-settings.json` then `managed-settings.d/*.json` (C order) in `/Library/Application Support/ClaudeCode/` (macOS) or `/etc/claude-code/` (claude_managed_settings) | highest precedence | https://code.claude.com/docs/en/managed-settings §Split a file-based policy across teams (2026-12-25) |
+#   | claude-code | mcp_server   | `~/.claude.json` (claude_user_mcp)        | top-level `mcpServers` (user scope) | https://code.claude.com/docs/en/mcp §User scope, §Scope hierarchy and precedence (2026-12-25) |
+#   | claude-code | mcp_server   | `~/.claude.json` (claude_local_mcp)       | `projects[<root>].mcpServers` (local scope; the root as given, then its physical path) | https://code.claude.com/docs/en/mcp §Local scope (2026-12-25) |
+#   | claude-code | mcp_server   | `<root>/.mcp.json` (project_mcp_json)     | `mcpServers` (project scope) | https://code.claude.com/docs/en/mcp §Project scope (2026-12-25) |
+#   | claude-code | mcp_server   | each managed settings file (claude_managed_settings) | `managedMcpServers` (ranks above every scope) | https://code.claude.com/docs/en/managed-mcp §Provide servers through managed settings (2026-12-25) |
+#   | claude-code | mcp_server   | each loaded plugin root (plugin_mcp)      | `.mcp.json` `mcpServers`, then `.claude-plugin/plugin.json` `mcpServers` (an inline map, or `./…json` files) | https://code.claude.com/docs/en/mcp §Plugin-provided MCP servers; https://code.claude.com/docs/en/plugins-reference §mcpServers (2026-12-25) |
+#   | claude-code | hook         | each settings scope (see `source` rows)   | `hooks.<event>[].{matcher, hooks[]}` (`type`, `command` / `args`, or the handler's own fields) | https://code.claude.com/docs/en/hooks §Hook locations, §Hook handler fields, §Exec form and shell form (2026-12-25) |
+#   | claude-code | hook         | the file a command hook names             | its bytes (`script.sha256`; a symlink resolved, then hashed) | https://code.claude.com/docs/en/hooks §Reference scripts by path (2026-12-25) |
+#   | codex       | host         | `~/.codex/`, `codex` on PATH              | presence only (`hosts.codex`; nothing parsed, codex never run) | — (Loomwright's own rule: Codex is not covered) |
+#   Named by the docs and NOT applied (each makes the judged set a superset, so it can only add
+#   refusals): a `managed-mcp.json` (exclusive control), `allowedMcpServers` / `deniedMcpServers` /
+#   `disabledMcpServers`, `.mcp.json` approvals (`enabledMcpjsonServers`), `disableAllHooks`.
+#
+# OUT OF REACH (the out of reach list: what a session can load that this check cannot read, named so
+#   nobody assumes it is judged): the desktop app's plugin store (`~/Library/Application Support/Claude/`) and the
+#   `--plugin-dir` the app passes; other `--plugin-dir` arguments on a session's command line (a check
+#   inside a session cannot see them); MCP servers added at runtime that are in no config file
+#   (`--mcp-config`, an SDK host's in-process servers, the claude.ai connectors); a plugin's `.mcpb` /
+#   `.dxt` bundle or bundle URL (a bundle file under the root is covered by its content hash); hooks in
+#   skill or subagent frontmatter (covered only through their plugin's content hash, or not at all
+#   outside a plugin); `~/.claude.json` under a `CLAUDE_CONFIG_DIR`; and Codex (`hosts.codex`
+#   below — its plugins, marketplaces, MCP servers and hooks are not read).
 #
 # LEGS (the opt-in legs after `cli` / `hooks_loaded`: each judges ONLY when the approved file is
 #   `present`, else its `legs.<leg>.status` is `not_checked` and it reads nothing). CI_LEGS lists each as
@@ -79,9 +103,10 @@
 #   `ci_leg_<leg>_collect <root>` in a config-integrity.d/ part (CI_PARTS, listed by name, never
 #   globbed; a part that is missing or fails to load reads `unreadable` {tool, config-integrity.d/<part>.sh,
 #   missing} for every leg). A collector reads config files only and sets CI_LEG_ITEMS (comma-joined
-#   `{name, scope: global|repo, record, cmp, hash_key[, refuse]}` objects: `record` is what `approve`
-#   writes, `cmp` the record keys compared, `hash_key` the record key shown as `approved_hash` /
-#   `actual_hash` on `changed`, `refuse` a token that keeps `approve` from recording it) and CI_LEG_BAD
+#   `{name, scope: global|repo, record, cmp, hash_key[, out][, refuse]}` objects: `record` is what
+#   `approve` writes, `cmp` the record keys compared, `hash_key` the record key (or key path) shown as
+#   `approved_hash` / `actual_hash` on `changed`, `out` extra item keys (each a hash or a token),
+#   `refuse` a token that keeps `approve` from recording it — check then adds one advisory line) and CI_LEG_BAD
 #   (`<kind>\t<name>\t<why>` lines, each an `unreadable` item). The compare (`ci_leg_diff`) is shared:
 #   loaded but not approved ⇒ `unlisted`, approved with a different `cmp` value ⇒ `changed`, approved
 #   but no longer loaded ⇒ `missing` — a `drift` item only for an item recorded `own: true` (Loomwright's
@@ -95,15 +120,27 @@
 #   approved_file name `approved-config.json` (why `malformed` | `unreadable`) | `HOME` (why `unset`)
 #   project       name `root` (why `missing`)
 #   tool          name `jq` (why `missing` | `failed` — present but could not build the result) |
-#                 `config-integrity.d/<part>.sh` (why `missing`)
+#                 `config-integrity.d/<part>.sh` | `ci_leg_<leg>_collect` (why `missing`) |
+#                 `mktemp` | `sha256` (why `failed`)
 #   plugin        name `<name>@<marketplace>` (an installed_plugins.json id) or `<manifest name>@plugin-dir`
 #                 (Loomwright's own root outside the store) | `own_root` (why `unlisted` | `changed` |
 #                 `missing` | `unreadable`); `changed` adds `approved_hash` / `actual_hash` (content_hash)
 #   marketplace   name `<marketplace name>` (why `unlisted` | `changed` | `unreadable`); `changed` adds
 #                 `approved_hash` / `actual_hash` (manifest_sha256)
+#   mcp_server    name `<server>` (user / local / project / managed: one per name, the highest scope's
+#                 definition) or `plugin:<plugin id>:<server>` (why `unlisted` | `changed` | `unreadable`
+#                 — a command file present but unreadable); every drift item adds `source`; `changed`
+#                 adds `approved_hash` / `actual_hash` (identity_sha256). approve token
+#                 `mcp_entry_unpinned` (mcp.sh `unpinned`, the pinned-launcher rule): never recorded, so
+#                 it stays `unlisted`
+#   hook          name `<event>:<script basename | handler type>:<12 hex>` (why `unlisted` | `changed` |
+#                 `unreadable`); every drift item adds `source` and `command_sha256`; `changed` adds
+#                 `approved_hash` / `actual_hash` (script.sha256). Never the command text
 #   source        name a settings source token (claude_user_settings | claude_project_settings |
 #                 claude_local_settings | claude_managed_settings) | `installed_plugins.json` |
-#                 `known_marketplaces.json` (why `unreadable` | `malformed`)
+#                 `known_marketplaces.json` | `.mcp.json` | `claude.json` | `<plugin id>:<file>` (a
+#                 plugin's MCP file) | `mcp_servers` / `hooks` (a leg's own read failed) (why
+#                 `unreadable` | `malformed`)
 #   A name read from user config is a printable token or `<unprintable-name>` (sources.sh `tok`).
 #   Items are listed worst status first, so `items[0]` names the cause of `status`.
 #
@@ -123,8 +160,10 @@
 #   match             everything read and matched
 #   Leg statuses: `legs.cli.status` ok | below_min | drift | unreadable | not_checked;
 #                 `legs.hooks_loaded.status` ok | not_loaded | unreadable | not_checked;
-#                 `legs.plugins.status`, `legs.marketplaces.status` (every CI_LEGS leg) ok | drift |
-#                 unreadable | not_checked. `hosts` is `{}` unless a leg names a host it does not cover.
+#                 `legs.plugins.status`, `legs.marketplaces.status`, `legs.mcp_servers.status`,
+#                 `legs.hooks.status` (every CI_LEGS leg) ok | drift | unreadable | not_checked.
+#   hosts: `{}`, or `{codex: "not_covered"}` when the approved file is present and `~/.codex/` exists or
+#                 `codex` is on PATH (hooks.sh `ci_hosts_detect`; one advisory line, never a refusal).
 #
 # PARK REASONS (the call sites; no override flag, config key or env var skips the check in v1):
 #   Supervisor INIT (supervisor-next-step.sh `sn_init`, after the .supervisor/ bootstrap, before the
@@ -159,9 +198,10 @@ CI_USER_REL=.claude/loomwright     # the user-scope Loomwright dir under HOME
 . "$CI_HERE/guard-backstop.sh" 2>/dev/null || true
 
 # The legs (§LEGS) and the config-integrity.d/ parts that define them, each listed by name (never
-# globbed: a stray file there is never sourced). sources.sh first: the leg parts use its readers.
-CI_PARTS="sources plugins"
-CI_LEGS="plugins:plugin marketplaces:marketplace"
+# globbed: a stray file there is never sourced). sources.sh first: the leg parts use its readers; the
+# mcp_servers leg reads the plugin leg's loaded roots, so `plugins` runs before it.
+CI_PARTS="sources plugins mcp hooks"
+CI_LEGS="plugins:plugin marketplaces:marketplace mcp_servers:mcp_server hooks:hook"
 CI_PARTS_MISSING=""
 for _ci_part in $CI_PARTS; do
   # shellcheck source=/dev/null
@@ -295,10 +335,14 @@ ci_repo_requested() {
           printf 'REPO_REQUESTED_APPROVAL=%s\n' "$rel"; continue
         fi
         [ "${#depth}" -le 2 ] || continue
-        jq -r '[paths | map(tostring) | join(".")] | map(select(test("approv"; "i"))) | .[0:5][]' "$f" 2>/dev/null \
-          | while IFS= read -r k; do
+        jq -r '[paths | map(tostring)]
+          | map(. as $p | join(".") as $j
+                | if ($j | test("approv"; "i")) then "APPROVAL\t" + $j
+                  elif ($p[-1] | test("allow"; "i")) and ($j | test("mcp|hook|server"; "i")) then "ALLOW\t" + $j
+                  else empty end) | .[0:5][]' "$f" 2>/dev/null \
+          | while IFS="$CI_TAB" read -r fam k; do
             [[ "$k" =~ ^[A-Za-z0-9._-]{1,80}$ ]] || k="<unprintable-key>"
-            printf 'REPO_REQUESTED_APPROVAL=%s#%s\n' "$rel" "$k"
+            printf 'REPO_REQUESTED_%s=%s#%s\n' "$fam" "$rel" "$k"
           done
       done
   done
@@ -351,15 +395,32 @@ CI_EOF
   done
 }
 
+# ci_leg_items_of <leg> — the items JSON array of a leg collected EARLIER in this ci_legs_collect run
+# (CI_LEGS order), `[]` when it has not run. A later leg reads an earlier one's loaded set this way.
+ci_leg_items_of() {
+  local leg kind items
+  while IFS="$CI_TAB" read -r leg kind items; do
+    [ "$leg" = "$1" ] && { printf '%s' "$items"; return 0; }
+  done <<CI_EOF
+$CI_LEG_ALL
+CI_EOF
+  printf '[]'
+}
+
 # ci_leg_diff <check|plan> <leg> <kind> <items JSON array> <repo key> — the one compare against
 # CI_APPROVED_DOC (`<leg>` globally, then `repos.<key>.<leg>`; a repo-scoped item looks in its repo
 # section first). check prints `drift\t<kind>\t<name>\t<why>\t<extra JSON>` item lines and
 # `ADV\t<line>` advisory lines; plan prints `new | changed | unchanged | removed | refused <kind>:<name>`.
-# Names leave through `tok`; `changed` carries the two `hash_key` values (hex only, else null).
+# Names leave through `tok`; `changed` carries the two `hash_key` values (hex only, else null; a
+# `hash_key` is a record key or a key path array). An item's optional `out` object adds item keys to
+# every drift line of it, each value a hex hash or a `tok` token (never content). An unlisted or
+# changed item that carries `refuse` adds one advisory line: approve will not record it as it stands.
 ci_leg_diff() {
   jq -r -n --arg mode "$1" --arg leg "$2" --arg kind "$3" --argjson items "$4" --arg key "$5" \
     --argjson doc "$CI_APPROVED_DOC" "$(ci_jq_defs)"'
     def hx: if type == "string" and test("^[0-9a-f]{64}$") then . else null end;
+    def hk($o; $k): $o | getpath([$k] | flatten) | hx;
+    def outk: (.out // {}) | with_entries(.value |= (hx // tok));
     ($doc[$leg] // {}) as $ag | (if $key == "" then {} else ($doc.repos[$key][$leg] // {}) end) as $ar
     | [$items[] | . as $i
         | (if $i.scope == "repo" then ($ar[$i.name] // $ag[$i.name]) else ($ag[$i.name] // $ar[$i.name]) end) as $a
@@ -370,9 +431,11 @@ ci_leg_diff() {
     | if $mode == "check" then
         ($d[] | select(.st != "same")
           | ["drift", $kind, (.i.name | tok), .st,
-             (if .st == "changed" and .i.hash_key != null
-              then ({approved_hash: (.a[.i.hash_key] | hx), actual_hash: (.i.record[.i.hash_key] | hx)} | tojson)
-              else "{}" end)] | join("\t")),
+             ((if .st == "changed" and .i.hash_key != null
+               then {approved_hash: hk(.a; .i.hash_key), actual_hash: hk(.i.record; .i.hash_key)}
+               else {} end) + (.i | outk) | tojson)] | join("\t")),
+        ($d[] | select(.st != "same" and .i.refuse != null)
+          | "ADV\t\($kind):\(.i.name | tok) cannot be approved as configured (\(.i.refuse | tok)): approve does not record it, so it stays \(.st)"),
         ($g[] | if .a.own == true then (["drift", $kind, (.n | tok), "missing", "{}"] | join("\t"))
                 else "ADV\tapproved \($kind):\(.n | tok) is no longer loaded (missing): recorded, not refused" end)
       else
@@ -431,6 +494,8 @@ CI_EOF
   done <<CI_EOF
 $CI_LEG_ALL
 CI_EOF
+  # Hosts this check does not cover (hooks.sh): `hosts` + one advisory line, never a refusal.
+  declare -F ci_hosts_detect >/dev/null 2>&1 && ci_hosts_detect
   return 0
 }
 
