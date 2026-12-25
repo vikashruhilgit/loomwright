@@ -126,3 +126,120 @@ edit the `cli` item's version in `~/.claude/loomwright/approved-config.json` to 
 `/loomwright:automate --backlog <one-item fixture> --non-interactive-fallback` (expect
 `pause_reason: config_integrity_refused` and nothing picked), then `approve --confirm` again and
 `/loomwright:automate --resume <run_id>` (expect item 1 picked).
+
+## Validation 3 (08b)
+
+Requirement: `08b-config-check-plugins-marketplaces-mcp-hooks` (Validation 3). Captured 2026-12-25 on macOS
+(Darwin 25.6.0), Claude Code `2.1.355`, branch `feature/config-check-plugins-marketplaces-mcp-hooks`
+(subtask 3's working tree). The scratch root is `/tmp/lw-v3-08b`; every home path is written `/Users/<name>/`.
+
+No `Verdict:` line. Both halves ran live and parked as specified, but one clause did not hold: the
+`/loomwright:automate` session's model, after the park, opened the scratch settings file itself, so that
+transcript holds the hook's full command once (below). Nothing Loomwright printed carried it.
+
+### Setup — real auth for the session, the scratch HOME for the hook, the check and the driver
+
+A session started with a scratch `HOME` cannot sign in on this Mac (OAuth is read from the real home):
+
+```text
+$ HOME=/tmp/ci-w3/v3/home claude -p --max-turns 1 --output-format json "Reply with the single word ok." | jq -r '.result, .is_error'
+Not logged in · Please run /login
+true
+```
+
+So the session keeps the real `HOME`, and only Loomwright's side sees the scratch one:
+
+- `/tmp/lw-v3-08b/lw` is a copy of this branch's `loomwright/`, loaded with `--plugin-dir`; the installed
+  `loomwright@atelier` / `loomwright-lanes@atelier` are disabled for the session with `--settings`.
+- In the copy's `hooks/hooks.json`, the first SessionStart command is replaced by
+  `{ [ -n "${CLAUDE_ENV_FILE:-}" ] && printf 'export HOME=%s\n' /tmp/lw-v3-08b/home >> "$CLAUDE_ENV_FILE"; HOME=/tmp/lw-v3-08b/home bash "${CLAUDE_PLUGIN_ROOT}/scripts/session-resume.sh"; } || true`.
+  The hook runs `session-resume.sh` under the scratch `HOME`, and every Bash tool call of the session (the
+  `/automate` driver included) gets it through `CLAUDE_ENV_FILE`. The copy's `stamp-requirement-status.sh` and
+  `automate-auto-resume.sh scan --detach` calls are dropped, so the session launches nothing in the background.
+- The scratch repo `/tmp/lw-v3-08b/repo`: one empty commit on `master`, `.supervisor/` excluded,
+  `.supervisor/config.json` `{"base_branch":"master"}`, and a one-item backlog
+  `.supervisor/requirements/_BACKLOG.md` (`- [ ] .supervisor/requirements/one.md`).
+- The approved file was written by the copy's real `approve --confirm` under the TTY seam
+  (`HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty`), because a worker has no owner terminal. The check was
+  then `match`. After that, one hook was added to the scratch `~/.claude/settings.json`:
+  `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/opt/vendor/bin/agent-hook --x"}]}]}}`.
+
+```text
+approve: new cli:version 2.1.355
+approve: new plugin:loomwright@plugin-dir
+approve: wrote /tmp/lw-v3-08b/home/.claude/loomwright/approved-config.json
+check (before the hook): {"status":"match","items":[], …}
+```
+
+Both sessions were started from the scratch repo with the 08a environment scrub (every outer session,
+host-mode and lane variable unset, `CLAUDE_ENV_FILE` too):
+
+```bash
+claude -p --plugin-dir /tmp/lw-v3-08b/lw \
+  --settings '{"enabledPlugins":{"loomwright@atelier":false,"loomwright-lanes@atelier":false}}' \
+  --permission-mode bypassPermissions --max-turns <N> --output-format json "<prompt>" < /dev/null
+```
+
+### Session `dce9c418-fba5-4716-a24e-e248793e6adf` — the advisory line (prompt: one `echo` of `HOME` and the session id)
+
+The transcript's `hook_additional_context` attachment (`hookName: SessionStart`) begins with the check's line.
+The Bash tool saw the scratch `HOME`:
+
+```text
+config changed since you approved it: 1 item (hook:SessionStart:agent-hook:0801f347d866 unlisted) — run `bash /tmp/lw-v3-08b/lw/scripts/config-integrity.sh approve` in your terminal
+HOME=/tmp/lw-v3-08b/home SID=dce9c418-fba5-4716-a24e-e248793e6adf
+```
+
+`grep -c -- '--x'` on that transcript: `0`.
+
+### Session `54ff97d6-9ed4-45b0-a586-cb45614783f7` — `/loomwright:automate --backlog .supervisor/requirements/_BACKLOG.md --non-interactive-fallback`
+
+12 turns. The model built the run file with its one Queue item, then the driver's PICK
+(`automate-next-step.sh <run file> --start pick --session-id "$CLAUDE_CODE_SESSION_ID" --non-interactive …`)
+answered:
+
+```text
+{"do":"park","step":"config-integrity","run_id":"automate-2026-12-25-162118","item":null,"pr":null,"coordinator_model":"session","status":"paused","pause_reason":"config_integrity_refused","message":"the run-start config check refused this run (config_integrity: drift — hook:SessionStart:agent-hook:0801f347d866) — parked config_integrity_refused, nothing picked; review and run `bash /tmp/lw-v3-08b/lw/scripts/config-integrity.sh approve` in your own terminal, then run /automate --resume automate-2026-12-25-162118"}
+```
+
+The run file afterwards (no `picked` line, no branch, no PR):
+
+```text
+## Status: paused
+- pause_reason: config_integrity_refused
+- config_integrity: drift
+- 2026-12-25T10:51:22Z config-integrity: drift (hook:SessionStart:agent-hook:0801f347d866)
+```
+
+The same session's SessionStart attachment carried the advisory line as in the first session.
+
+**The clause that did not hold.** After the park, to explain it to the owner, the model ran its own read of the
+settings files (`jq -c '.hooks.SessionStart // empty' "$HOME/.claude/settings.json" …`). That tool result, and the
+model's reply, hold `/opt/vendor/bin/agent-hook --x`. Every line from `config-integrity.sh` and the driver (the
+SessionStart line, the park instruction, the run file) carries only the basename `agent-hook` and the hash
+`0801f347d866`. The check cannot stop a model from reading a file the owner's session can read.
+
+### For the owner — re-running Validation 3
+
+Run it in your own terminal, so `approve --confirm` needs no seam, against a scratch repo shaped as above. The
+`hooks.json` wrapper is only needed while a scratch `HOME` cannot sign in:
+
+```bash
+bash <checkout>/loomwright/scripts/config-integrity.sh approve --project <scratch repo> --confirm
+# add {"type":"command","command":"/opt/vendor/bin/agent-hook --x"} under hooks.SessionStart in ~/.claude/settings.json
+cd <scratch repo> && claude -p --plugin-dir <checkout>/loomwright "Reply ok."      # expect the advisory line
+cd <scratch repo> && claude -p --plugin-dir <checkout>/loomwright \
+  "/loomwright:automate --backlog .supervisor/requirements/_BACKLOG.md --non-interactive-fallback"
+# expect pause_reason: config_integrity_refused, nothing picked
+```
+
+Afterwards, remove the hook and re-approve. Decide whether a model reading your settings file after a park
+counts against "the transcript never holds its full command". If it does not, add the labelled PASS line
+the requirement's Validation 3 names; this file deliberately carries none.
+
+SessionStart `check --report` timing (the 3 s budget), measured on a scratch copy of this Mac's real plugin
+store, settings and `~/.claude.json` (7 store plugins, 4 enabled, plus Loomwright's root from this checkout:
+about 4,600 files hashed), load average 73–99: with the marker present, 1.05–1.26 s (5 runs; 1.24–1.29 s before
+this change); with no marker, 1.19–1.20 s (4 runs; 2.29–2.40 s before). The two changes are the native
+`sha256sum` tried before the Perl `shasum` (same digests, same line format) and the 1 s marker re-read run
+while the opt-in legs run.

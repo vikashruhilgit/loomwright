@@ -37,6 +37,12 @@ fi
 #   C8  (the PICK order) ns_ceiling hands on to config-integrity on both pass paths, never straight to meta-push
 #   C9  (E2 at PICK) the marker present but the bare-mode variable (its name read above) set ⇒ the park,
 #       `hooks_not_loaded (hooks_loaded:<that variable>)` — so the name the scrub uses is the one the check reads
+#   C10 (H7 of part 08b, PIN legs' items) the app-upgrade fixture (fixtures/config-integrity/app-upgrade.sh: a
+#       HOME approved by the real owner-terminal `approve --confirm` under the TTY seam, a control check reading
+#       match, then a vendor plugin + a SessionStart hook added) and the marker ⇒ the park with `config_integrity:
+#       drift` and the ONE Progress line `config-integrity: drift (plugin:vendor@fixmkt)` naming the first item;
+#       nothing in the run file or the instruction carries the hook's `--x`; the stub's argv only `--version`.
+#       The host's session variable (unset for approve) is read by NAME from config-integrity.sh, like the bare one
 echo "-- CI. the run-start config check at PICK (config-integrity)"
 
 P16CI_FLOOR="$(jq -r '.min_cli // empty' "$HERE/../docs/cli-floor.json" 2>/dev/null)"
@@ -47,6 +53,8 @@ fi
 P16CI_STUB="$HERE/fixtures/config-integrity/bin/claude"
 P16CI_BARE_VAR="$(sed -n 's/^CI_BARE_ENV=\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$HERE/config-integrity.sh" | head -n 1)"
 [ -n "$P16CI_BARE_VAR" ] || { no "CI: config-integrity.sh's CI_BARE_ENV constant not read — the bare-mode variable cannot be scrubbed"; P16CI_BARE_VAR=P16CI_NO_BARE_VAR; }
+P16CI_SESSION_VAR="$(sed -n 's/^CI_SESSION_ENV=\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$HERE/config-integrity.sh" | head -n 1)"
+[ -n "$P16CI_SESSION_VAR" ] || { no "CI: config-integrity.sh's CI_SESSION_ENV constant not read — approve cannot run"; P16CI_SESSION_VAR=P16CI_NO_SESSION_VAR; }
 P16CI_A=.supervisor/requirements/p16ci/a.md; P16CI_B=.supervisor/requirements/p16ci/b.md
 
 # p16ci_case — a run of two Queue items (a, b), an origin remote, the fixture `claude` in the case's bin and a seams
@@ -161,6 +169,24 @@ leg_p16ci_bare() {
   p16ci_pick
   p16ci_parked hooks_not_loaded "hooks_loaded:$P16CI_BARE_VAR" || { p16ci_msg "bare"; return 1; }
 }
+# C10 — the app-upgrade case (part 08b): an approved HOME, then a vendor plugin + a SessionStart hook ⇒ drift
+leg_p16ci_app_upgrade() {
+  local up="$HERE/fixtures/config-integrity/app-upgrade.sh" af st
+  p16ci_case || { LEG_MSG="scratch"; return 1; }
+  p16ci_marker || { LEG_MSG="marker not written"; return 1; }
+  af="$CASE_DIR/seams.p16ci-approve"; cp "$P16CI_SF" "$af" || { LEG_MSG="seams copy"; return 1; }
+  printf '%s\n' "$P16CI_SESSION_VAR=" HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty >> "$af"
+  bash "$up" home "$CASE_HOME" "$CASE_DIR/ci-up" >/dev/null 2>&1 || { LEG_MSG="fixture home"; return 1; }
+  in_case "$DRIVER" "$af" bash "$HERE/config-integrity.sh" approve --project "$CASE_ROOT" --confirm >/dev/null 2>&1 \
+    || { LEG_MSG="approve --confirm failed"; return 1; }
+  st="$(in_case "$DRIVER" "$af" bash "$HERE/config-integrity.sh" check --project "$CASE_ROOT" --session-id "$P_SID" --json 2>/dev/null | jq -r '.status' 2>/dev/null)"
+  [ "$st" = match ] || { LEG_MSG="the control check after approve read '$st', not match"; return 1; }
+  bash "$up" upgrade "$CASE_HOME" "$CASE_DIR/ci-up" >/dev/null 2>&1 || { LEG_MSG="the upgrade"; return 1; }
+  p16ci_pick
+  p16ci_parked drift 'plugin:vendor@fixmkt' && ! grep -qF -- '--x' "$CASE_RF" && ! grep -qF -- '--x' <<<"$NC_OUT$NC_ERR" \
+    && [ -z "$(grep -vx -- '--version' "$P16CI_ARGV")" ] \
+    || { p16ci_msg "app-upgrade"; LEG_MSG="$LEG_MSG argv '$(tr '\n' '|' < "$P16CI_ARGV")'"; return 1; }
+}
 # C6 — the writer: CURRENT_PAUSE_ENUM and --config-integrity
 leg_p16ci_writer() {
   local b s
@@ -214,4 +240,5 @@ p16ci_copy "loop inventory row" "$P16CI_LW/docs/loop-inventory/automate-loop.md"
 p16ci_copy "driver STEPS header row" "$DRIVER" '^#   config-integrity '
 p16ci_copy "driver dispatch arm" "$DRIVER" '^    config-integrity\) ns_config_integrity ;;'
 LEG_MSG=""; if leg_p16ci_bare; then ok "CI-C9 (E2): a bare-mode session with a marker still parks hooks_not_loaded, naming the variable the scrub uses"; else no "CI-C9: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p16ci_app_upgrade; then ok "CI-C10 (H7, 08b): the app-upgrade fixture (an approved HOME, then a vendor plugin + a SessionStart hook) ⇒ the config_integrity_refused park, config_integrity: drift, the Progress line naming the first item plugin:vendor@fixmkt, no --x anywhere, argv only --version"; else no "CI-C10: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p16ci_order; then ok "CI-C8: ns_ceiling hands on to config-integrity on both pass paths, and config-integrity to meta-push"; else no "CI-C8: $LEG_MSG"; fi
