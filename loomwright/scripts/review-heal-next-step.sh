@@ -1213,8 +1213,8 @@ rh_fold() { # <report findings json> <candidates json> <fixed source|"">
       | . as $f | ($c | map(select(.id == $f.id)) | first // {}) as $cand
       | {finding: .finding, source: (if $fs != "" then $fs else $cand.source end), auto_fixable: .auto_fixable,
          text: ($cand.text // null), fingerprint: (.fingerprint // null)}
-        + (if .severity then {severity: .severity} else {} end)
-        + (if .needs_human == true then {held: true} else {} end)]')"
+        + (if .needs_human == true then {held: true} else {} end)
+        + (if .severity then {severity: .severity} else {} end)]')"
   held="$(printf '%s' "$conf" | "$JQ" -c --argjson k "$(stj held_human)" '[.[] | select(.held == true) | del(.held)
       | . as $f | select($k | map(select(.finding == $f.finding and .source == $f.source)) | length == 0)]
       | unique_by([.finding, .source])')"
