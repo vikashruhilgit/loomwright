@@ -259,6 +259,12 @@ jedit "$P2/.claude-plugin/plugin.json" '.mcpServers = ["./mcp/extra.json", "./bu
 mkdir -p "$P2/mcp"; printf '{"mcpServers":{"fromfile":{"command":"uvx","args":["file-mcp==1.0.0"]}}}\n' > "$P2/mcp/extra.json"
 fx_check
 eq "plugin.json mcpServers ./file.json: that file's server is unlisted" '{"kind":"mcp_server","name":"plugin:other@fixmkt:fromfile","why":"unlisted"}' "$(item mcp_server plugin:other@fixmkt:fromfile)"
+mkdir -p "$P2/mcp/q\"d"; cp "$P2/mcp/extra.json" "$P2/mcp/q\"d/odd\"name.json"
+jedit "$P2/.claude-plugin/plugin.json" '.mcpServers = ["./mcp/q\"d/odd\"name.json"]'
+fx_check
+eq "a declared file whose path holds a quote: its server still reads (the label is escaped)" '{"kind":"mcp_server","name":"plugin:other@fixmkt:fromfile","why":"unlisted"}' "$(item mcp_server plugin:other@fixmkt:fromfile)"
+eq "...and the leg reads no malformed source" "" "$(printf '%s' "$OUT" | jq -c 'first(.items[] | select(.kind == "source")) // empty')"
+jedit "$P2/.claude-plugin/plugin.json" '.mcpServers = ["./mcp/extra.json"]'
 printf '{' > "$P2/mcp/extra.json"
 fx_check; r1 "a malformed declared plugin MCP file" source other@fixmkt:extra.json malformed
 argv_only_version "R1 (MCP)"

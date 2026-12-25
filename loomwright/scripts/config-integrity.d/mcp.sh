@@ -76,7 +76,7 @@ def smap: if type == "object" and has("mcpServers") then .mcpServers else . end;
 # is present but unreadable or malformed is a `source` finding named `<label>`.
 CI_MCP_DOCS=""
 _ci_mcp_plugin_docs() {
-  local pr="$1" pn="$2" out="" rc rel f lbl decl body=""
+  local pr="$1" pn="$2" out="" rc rel f lbl decl body="" js
   CI_MCP_DOCS=""
   ci_json_obj "$pr/.mcp.json"; rc=$?
   case "$rc" in
@@ -106,7 +106,9 @@ _ci_mcp_plugin_docs() {
       F) f="$pr/${rel#./}"; lbl="$(ci_name_tok "$pn:${rel##*/}")"
          ci_json_obj "$f"
          case $? in
-           0) out="${out:+$out,}{\"label\":\"${rel#./}\",\"doc\":$CI_JSON}" ;;
+           # The label is the file's basename (the finding's name), escaped: the path is user config.
+           0) if js="$(ci_json_str "${rel##*/}")"; then out="${out:+$out,}{\"label\":$js,\"doc\":$CI_JSON}"
+              else _ci_bad source "$lbl" unreadable; fi ;;
            2) _ci_bad source "$lbl" malformed ;;
            *) _ci_bad source "$lbl" unreadable ;;
          esac ;;
