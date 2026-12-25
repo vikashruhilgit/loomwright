@@ -16,8 +16,10 @@
 #   With --spend it prints the same plan, then asks for a typed confirmation phrase that names the
 #   provider. The phrase is read from standard input, and only when standard input is a terminal;
 #   no flag, environment variable or piped input skips the question.
-#   --time-limit  minutes for the whole live run (a decimal is allowed; default in the plan). On
-#                 expiry the running session's process group is stopped.
+#   --time-limit  minutes for the whole live run (a decimal is allowed; default in the plan). It bounds
+#                 every session AND every network call (git clone / ls-remote / fetch / push, gh); on
+#                 expiry the running process group is stopped. Evidence collection and clean-up after
+#                 the run get their own SMOKE_CLEANUP_S budget, so a run that hit the limit still cleans up.
 #   --base        the origin branch the clone starts from (default: main)
 #   --artefacts   where the run's evidence goes (default: .supervisor/smoke-runs/<UTC stamp>-<provider>
 #                 in this checkout; it must be absent or empty)
@@ -34,12 +36,21 @@
 #   drain_started), supervisor-result.md, supervisor.stdout / .stderr, dispatch.stdout / .stderr,
 #   remote-heads.before (the pre-Supervisor `git ls-remote --heads origin` snapshot), config.json
 #   (the clone's routing config), dispatch-run/ (the dispatcher's whole run log, where the drain's
-#   termination_reason is read), judge.out and report.md (the final report, also printed).
+#   termination_reason is read), calls.stderr (the bounded git/gh calls' stderr), judge.out and
+#   report.md (the final report, also printed).
+#
+# OWNERSHIP — the run acts only on what it can show it opened. A PR is the run's own only when its URL
+#   is on the origin repo (owner/repo equal to the origin's, case-insensitive), it is not cross-repo,
+#   and GitHub's createdAt is not before the pre-Supervisor snapshot (less SMOKE_CLOCK_SKEW_S). Its head
+#   branch is the run's own only when it was absent from remote-heads.before and is not the base. The
+#   plant, the drain and every push need both; a PR that fails the first is never touched.
 #
 # CLEAN-UP — one EXIT trap (reached on PASS, FAIL, time limit, error, SIGINT and SIGTERM): it stops
-#   a running session's process group, collects evidence, closes the PR this run opened, deletes the
-#   remote branch only when it is that PR's head AND was absent from remote-heads.before, and removes
-#   the clone. Nothing here merges, and nothing pushes to the base branch.
+#   a running process group, collects evidence, closes the PR this run opened (as OWNERSHIP above
+#   reads it — when SUPERVISOR_RESULT named none, the open PR whose head is a branch new since
+#   remote-heads.before, checked the same way), deletes the remote branch only when it is that PR's
+#   head AND is the run's own, and removes the clone. Nothing here merges, and nothing pushes to the
+#   base branch.
 #
 # DRIVER REASONS — a CLOSED list owned by this header (the judge's reasons live in the judge's header;
 # the final SMOKE_RESULT line carries the judge's reasons first, then these):
@@ -55,10 +66,13 @@
 #   preflight_grant_missing:<what>   the user-scope read grant (`read`) or a seat's write grant is missing
 #   preflight_repo_check:<status>    write-run.sh --check-repo on the prepared clone is not ok
 #   phase45_not_finished             no SUPERVISOR_RESULT, no PR in it, or heal_loop_ran not true
+#   pr_not_ours                      the SUPERVISOR_RESULT PR is not one this run opened (see OWNERSHIP)
+#   pr_head_not_ours                 the PR's head branch existed before the run: nothing is planted
 #   defect_present_before_plant      the defect line is already in the fixture at the PR head
 #   plant_failed:<why>               the defect could not be committed or pushed
 #   defect_absent_after_plant        the remote head is not the planted commit, or lacks the defect
-#   time_limit_hit:<step>            the overall time limit ran out in <step>
+#   time_limit_hit:<step>            the overall time limit ran out in <step> (<step> is cleanup when
+#                                    the post-run clean-up budget ran out)
 #   interrupted:<signal>             SIGINT or SIGTERM reached the driver
 #   step_failed:<step>               a step stopped without a more specific reason
 #   judge_unusable                   the judge exited with a usage error
@@ -81,12 +95,16 @@ SMOKE_PLANT_NAME="smoke-routed-provider"
 SMOKE_PLANT_EMAIL="smoke-routed-provider@invalid"
 SMOKE_DEFAULT_MINUTES=180
 SMOKE_RESULT_REL=".supervisor/smoke-supervisor-result.md"
+SMOKE_CLEANUP_S=300      # the post-run budget for evidence collection and clean-up
+SMOKE_CLOCK_SKEW_S=120   # how far GitHub's clock may lag this machine's when a PR's createdAt is read
 
 # Every variable the run reads is set here, never inherited from the environment.
 SMOKE_SPEND=0 SMOKE_PROVIDER="" SMOKE_MODEL="" SMOKE_MINUTES="$SMOKE_DEFAULT_MINUTES" SMOKE_BASE="main"
 SMOKE_ART="" SMOKE_FAILS="" SMOKE_TMP="" SMOKE_CLONE="" SMOKE_ACTIVE_PID="" SMOKE_DEADLINE=0
 SMOKE_PR_URL="" SMOKE_PR_HEAD="" SMOKE_SUP_BRANCH="" SMOKE_PLANTED="" SMOKE_STEP="" SMOKE_STARTED_SUP=0
 SMOKE_COLLECTED=0 SMOKE_JUDGE_RC="" SMOKE_JUDGE_REASONS="" SMOKE_CLEANUP_NOTES="" SMOKE_FINISHED=0
+SMOKE_RUN_START=0 SMOKE_HEAD_OURS=0 SMOKE_WAIT_RC=0 SMOKE_WAIT_STEP="" SMOKE_CALL_OUT="" SMOKE_CALL_RC=0 SMOKE_SHA=""
+SMOKE_NEW=""
 
 smoke_usage() { echo "$SMOKE_ME: $*" >&2; echo "usage: bash scripts/$SMOKE_ME.sh <provider>[:<model>] [--spend] [--time-limit <minutes>] [--base <branch>] [--artefacts <dir>]" >&2; exit 2; }
 smoke_refuse() { echo "$SMOKE_ME: refused: $1 — nothing was started" >&2; echo "SMOKE_REFUSED: $1"; exit 3; }
@@ -198,11 +216,12 @@ case "$SMOKE_ANSWER" in
   *) smoke_refuse not_confirmed ;;
 esac
 
-# ---- process groups: every session runs in its own group, so the time limit stops all of it ------
-smoke_start_group() {  # <stdout file> <stderr file> <dir> <command...> — sets SMOKE_ACTIVE_PID
+# ---- process groups: every session and every network call runs in its own group, so the time limit
+# stops all of it. One group at a time: SMOKE_ACTIVE_PID is the one the EXIT trap stops.
+smoke_start_group() {  # <stdout file> <stderr file> <dir> <command or function...> — sets SMOKE_ACTIVE_PID
   local out="$1" err="$2" dir="$3"; shift 3
   set -m
-  ( cd "$dir" && exec env CLAUDE_CODE_ENABLE_TELEMETRY=1 "$@" ) >"$out" 2>"$err" </dev/null &
+  ( cd "$dir" || exit 1; export CLAUDE_CODE_ENABLE_TELEMETRY=1; "$@" ) >"$out" 2>"$err" </dev/null &
   SMOKE_ACTIVE_PID=$!
   set +m
 }
@@ -221,23 +240,52 @@ smoke_time_left() {  # <step>
   smoke_fail "time_limit_hit:$1"
   return 1
 }
-smoke_wait_group() {  # <step> — wait for the active group to end, inside the time limit
+smoke_wait_group() {  # <step> — wait for the active group to end, inside the time limit; SMOKE_WAIT_RC
+  local i=0
   while smoke_group_alive "$SMOKE_ACTIVE_PID"; do
-    if ! smoke_time_left "$1"; then smoke_stop_group "$SMOKE_ACTIVE_PID"; SMOKE_ACTIVE_PID=""; return 1; fi
-    sleep 1
+    if ! smoke_time_left "$1"; then smoke_stop_group "$SMOKE_ACTIVE_PID"; SMOKE_ACTIVE_PID=""; SMOKE_WAIT_RC=124; return 1; fi
+    # short calls end fast, so poll quickly at first; a session settles at one poll a second
+    if [ "$i" -lt 20 ]; then sleep 0.05; elif [ "$i" -lt 40 ]; then sleep 0.25; else sleep 1; fi
+    i=$((i + 1))
   done
   wait "$SMOKE_ACTIVE_PID" 2>/dev/null
+  SMOKE_WAIT_RC=$?
   SMOKE_ACTIVE_PID=""
   return 0
 }
+smoke_noprompt() { export GIT_TERMINAL_PROMPT=0 GH_PROMPT_DISABLED=1; "$@"; }
+# One bounded network call through the group machinery above. Never call it inside $(…) or a pipe:
+# the group and any time_limit_hit must stay in this shell. Its stdout lands in SMOKE_CALL_OUT, its
+# stderr is appended to <stderr file>; it returns (and sets SMOKE_CALL_RC to) the command's exit, or
+# 124 when the time limit stopped it.
+smoke_call() {  # <stderr file> <command or function...>
+  local err="$1"; shift
+  SMOKE_CALL_OUT=""
+  smoke_start_group "$SMOKE_ART/.call.out" "$SMOKE_ART/.call.err" "$SMOKE_ART" smoke_noprompt "$@"
+  smoke_wait_group "${SMOKE_WAIT_STEP:-${SMOKE_STEP:-start}}"
+  SMOKE_CALL_RC="$SMOKE_WAIT_RC"
+  cat "$SMOKE_ART/.call.err" >> "$err" 2>/dev/null
+  SMOKE_CALL_OUT="$(cat "$SMOKE_ART/.call.out" 2>/dev/null)"
+  rm -f "$SMOKE_ART/.call.out" "$SMOKE_ART/.call.err"
+  return "$SMOKE_CALL_RC"
+}
+smoke_call_failed() {  # <reason> — name <reason> unless the call was stopped by the time limit (already named)
+  [ "$SMOKE_CALL_RC" = 124 ] || smoke_fail "$1"
+  return 1
+}
 
 smoke_git() { git -C "$SMOKE_CLONE" "$@"; }
-smoke_remote_sha() { smoke_git ls-remote origin "refs/heads/$1" 2>/dev/null | awk 'NR == 1 {print $1}'; }
-smoke_fetch_branch() { smoke_git fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1" 2>/dev/null; }
-smoke_push_branch() {  # <refspec target branch> <push args...> — never the base branch
+smoke_remote_sha() {  # <branch> — sets SMOKE_SHA (empty when the branch is absent)
+  SMOKE_SHA=""
+  smoke_call "$SMOKE_ART/calls.stderr" smoke_git ls-remote origin "refs/heads/$1" || return 1
+  SMOKE_SHA="$(printf '%s\n' "$SMOKE_CALL_OUT" | awk 'NR == 1 {print $1}')"
+}
+smoke_fetch_branch() { smoke_call "$SMOKE_ART/calls.stderr" smoke_git fetch --quiet origin "+refs/heads/$1:refs/remotes/origin/$1"; }
+smoke_push_branch() {  # <refspec target branch> <push args...> — never the base branch, only the run's own PR head
   local b="$1"; shift
   [ -n "$b" ] && [ "$b" != "$SMOKE_BASE" ] || { smoke_note "refusing a push that names the base branch"; return 1; }
-  smoke_git push --quiet origin "$@" 2>>"$SMOKE_ART/push.stderr"
+  [ "$b" = "$SMOKE_PR_HEAD" ] && [ "$SMOKE_HEAD_OURS" = 1 ] || { smoke_note "refusing a push to '$b': not this run's own PR head"; return 1; }
+  smoke_call "$SMOKE_ART/push.stderr" smoke_git push --quiet origin "$@"
 }
 smoke_uuid() {
   local u
@@ -255,6 +303,25 @@ smoke_sup_field() {  # <field> <file>
              gsub(/^["`'\'']+|["`'\''[:space:]]+$/, "", l); v = l } }
     END { print v }' "$2" 2>/dev/null
 }
+smoke_lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
+# Adopt <url> as this run's PR only when OWNERSHIP (header) holds: sets SMOKE_PR_URL, SMOKE_PR_HEAD and
+# SMOKE_HEAD_OURS. Returns 0 = adopted, 1 = not this run's PR, 2 = unreadable, 124 = the time limit.
+smoke_adopt_pr() {  # <url>
+  local url="$1" slug head
+  slug="$(printf '%s\n' "$url" | sed -nE 's#^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/[0-9]+$#\1#p')"
+  [ -n "$slug" ] && [ -n "$SMOKE_SLUG" ] && [ "$(smoke_lower "$slug")" = "$(smoke_lower "$SMOKE_SLUG")" ] || return 1
+  [ "$SMOKE_RUN_START" -gt 0 ] || return 1
+  smoke_call "$SMOKE_ART/calls.stderr" gh pr view "$url" --json headRefName,createdAt,isCrossRepository
+  case "$SMOKE_CALL_RC" in 0) ;; 124) return 124 ;; *) return 2 ;; esac
+  printf '%s\n' "$SMOKE_CALL_OUT" | jq -e 'type == "object" and (.createdAt | type) == "string"' >/dev/null 2>&1 || return 2
+  head="$(printf '%s\n' "$SMOKE_CALL_OUT" | jq -r --argjson t "$((SMOKE_RUN_START - SMOKE_CLOCK_SKEW_S))" '
+    select(.isCrossRepository == false and ((.createdAt | fromdateiso8601?) // 0) >= $t) | .headRefName // empty' 2>/dev/null \
+    | grep -E '^[A-Za-z0-9._/-]+$')"
+  [ -n "$head" ] && [ "$head" != "$SMOKE_BASE" ] || return 1
+  SMOKE_PR_URL="$url" SMOKE_PR_HEAD="$head" SMOKE_HEAD_OURS=0
+  if smoke_branch_is_ours "$head"; then SMOKE_HEAD_OURS=1; fi
+  return 0
+}
 
 # ---- the steps --------------------------------------------------------------------------------------
 smoke_step_preflight() {
@@ -262,7 +329,7 @@ smoke_step_preflight() {
   for t in jq git; do command -v "$t" >/dev/null 2>&1 || { smoke_fail "preflight_tool_missing:$t"; return 1; }; done
   [ -n "$SMOKE_CLI" ] || { smoke_fail "preflight_no_adapter:$SMOKE_PROVIDER"; return 1; }
   command -v "$SMOKE_CLI" >/dev/null 2>&1 || { smoke_fail "preflight_cli_missing:$SMOKE_CLI"; return 1; }
-  gh auth status >/dev/null 2>&1 </dev/null || { smoke_fail preflight_gh_auth; return 1; }
+  smoke_call "$SMOKE_ART/calls.stderr" gh auth status || { smoke_call_failed preflight_gh_auth; return 1; }
   [ -n "$SMOKE_SLUG" ] || { smoke_fail preflight_origin_not_github; return 1; }
   [ -n "$SMOKE_SEATS" ] || { smoke_fail preflight_seats_unreadable; return 1; }
   return 0
@@ -324,8 +391,8 @@ smoke_step_clone() {
   SMOKE_TMP="$(mktemp -d "${TMPDIR:-/tmp}/smoke-routed-provider-XXXXXX" 2>/dev/null)" || { smoke_fail "step_failed:clone"; return 1; }
   SMOKE_TMP="$(cd "$SMOKE_TMP" && pwd -P)"
   SMOKE_CLONE="$SMOKE_TMP/repo"
-  git clone --quiet --branch "$SMOKE_BASE" -- "$SMOKE_ORIGIN_URL" "$SMOKE_CLONE" 2>"$SMOKE_ART/clone.stderr" \
-    || { smoke_fail "step_failed:clone"; return 1; }
+  smoke_call "$SMOKE_ART/clone.stderr" git clone --quiet --branch "$SMOKE_BASE" -- "$SMOKE_ORIGIN_URL" "$SMOKE_CLONE" \
+    || { smoke_call_failed "step_failed:clone"; return 1; }
   if [ -f "$SMOKE_ROOT/.claude/settings.local.json" ] && [ ! -L "$SMOKE_ROOT/.claude/settings.local.json" ]; then
     mkdir -p "$SMOKE_CLONE/.claude" && cp -p "$SMOKE_ROOT/.claude/settings.local.json" "$SMOKE_CLONE/.claude/settings.local.json" \
       || { smoke_fail "step_failed:clone"; return 1; }
@@ -359,8 +426,10 @@ smoke_step_clone() {
 }
 
 smoke_step_supervisor() {
-  local sid prompt res heal
-  smoke_git ls-remote --heads origin > "$SMOKE_ART/remote-heads.before" 2>/dev/null || { smoke_fail "step_failed:supervisor"; return 1; }
+  local sid prompt res heal url rc
+  SMOKE_RUN_START="$(date +%s)"
+  smoke_call "$SMOKE_ART/calls.stderr" smoke_git ls-remote --heads origin || { smoke_call_failed "step_failed:supervisor"; return 1; }
+  printf '%s\n' "$SMOKE_CALL_OUT" > "$SMOKE_ART/remote-heads.before"
   sid="$(smoke_uuid)"; [ -n "$sid" ] || { smoke_fail "step_failed:supervisor"; return 1; }
   prompt="/loomwright:supervisor job: .supervisor/jobs/pending/smoke-routed-provider-fixture.md --non-interactive — When Supervisor finishes, write its SUPERVISOR_RESULT block verbatim (the whole block, nothing else) to $SMOKE_RESULT_REL."
   SMOKE_STARTED_SUP=1
@@ -373,17 +442,22 @@ smoke_step_supervisor() {
   elif grep -q 'SUPERVISOR_RESULT' "$SMOKE_ART/supervisor.stdout" 2>/dev/null; then
     awk '/SUPERVISOR_RESULT/ { buf = "" } { buf = buf $0 "\n" } END { printf "%s", buf }' "$SMOKE_ART/supervisor.stdout" > "$res"
   fi
-  SMOKE_PR_URL="$(smoke_sup_field pr_url "$res" | grep -E '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+$')"
+  url="$(smoke_sup_field pr_url "$res" | grep -E '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[0-9]+$')"
   SMOKE_SUP_BRANCH="$(smoke_sup_field branch "$res" | grep -E '^[A-Za-z0-9._/-]+$')"
   heal="$(smoke_sup_field heal_loop_ran "$res")"
-  if [ ! -s "$res" ] || [ -z "$SMOKE_PR_URL" ] || [ "$heal" != true ]; then
+  if [ ! -s "$res" ] || [ -z "$url" ] || [ "$heal" != true ]; then
     smoke_fail phase45_not_finished
     return 1
   fi
-  SMOKE_PR_HEAD="$(gh pr view "$SMOKE_PR_URL" --json headRefName 2>/dev/null </dev/null | jq -r '.headRefName // empty' 2>/dev/null | grep -E '^[A-Za-z0-9._/-]+$')"
-  [ -n "$SMOKE_PR_HEAD" ] || { smoke_fail "step_failed:supervisor"; return 1; }
+  # SMOKE_PR_URL is set only by smoke_adopt_pr, so clean-up never closes a PR it did not verify
+  smoke_adopt_pr "$url"; rc=$?
+  case "$rc" in
+    0) ;;
+    124) return 1 ;;
+    1) smoke_note "SUPERVISOR_RESULT names $url, which is not a PR this run opened on $SMOKE_SLUG"; smoke_fail pr_not_ours; return 1 ;;
+    *) smoke_fail "step_failed:supervisor"; return 1 ;;
+  esac
   [ "$SMOKE_PR_HEAD" = "$SMOKE_SUP_BRANCH" ] || smoke_note "the PR head '$SMOKE_PR_HEAD' differs from SUPERVISOR_RESULT branch '$SMOKE_SUP_BRANCH'; the PR head is used"
-  [ "$SMOKE_PR_HEAD" != "$SMOKE_BASE" ] || { smoke_note "the PR head is the base branch"; smoke_fail "step_failed:supervisor"; return 1; }
   return 0
 }
 
@@ -392,7 +466,7 @@ smoke_defect_at() {  # <rev> — 0 when the fixture at <rev> holds the defect li
 }
 
 smoke_step_check_absent() {
-  smoke_fetch_branch "$SMOKE_PR_HEAD" || { smoke_fail "step_failed:check_absent"; return 1; }
+  smoke_fetch_branch "$SMOKE_PR_HEAD" || { smoke_call_failed "step_failed:check_absent"; return 1; }
   if smoke_defect_at "refs/remotes/origin/$SMOKE_PR_HEAD"; then
     smoke_fail defect_present_before_plant
     return 1
@@ -403,6 +477,8 @@ smoke_step_check_absent() {
 
 smoke_step_plant() {
   local f="$SMOKE_CLONE/$SMOKE_FIXTURE"
+  # nothing is planted (and so nothing drained) on a branch this run did not create
+  [ "$SMOKE_HEAD_OURS" = 1 ] || { smoke_note "the PR head '$SMOKE_PR_HEAD' existed before this run"; smoke_fail pr_head_not_ours; return 1; }
   smoke_git checkout --quiet -B "$SMOKE_PR_HEAD" "refs/remotes/origin/$SMOKE_PR_HEAD" 2>/dev/null || { smoke_fail "plant_failed:checkout"; return 1; }
   [ -f "$f" ] || { smoke_fail "plant_failed:no_fixture"; return 1; }
   # replace the body of smoke_greet with the one defect line (lines around the function stay)
@@ -418,7 +494,7 @@ smoke_step_plant() {
          --author="$SMOKE_PLANT_NAME <$SMOKE_PLANT_EMAIL>" -m "$SMOKE_PLANT_SUBJECT" -- "$SMOKE_FIXTURE" \
     || { smoke_fail "plant_failed:commit"; return 1; }
   SMOKE_PLANTED="$(smoke_git rev-parse HEAD)"
-  smoke_push_branch "$SMOKE_PR_HEAD" "HEAD:refs/heads/$SMOKE_PR_HEAD" || { smoke_fail "plant_failed:push"; return 1; }
+  smoke_push_branch "$SMOKE_PR_HEAD" "HEAD:refs/heads/$SMOKE_PR_HEAD" || { smoke_call_failed "plant_failed:push"; return 1; }
   printf '%s\n' "$SMOKE_PLANTED" > "$SMOKE_ART/planted.sha"
   smoke_order defect_planted
   return 0
@@ -426,8 +502,9 @@ smoke_step_plant() {
 
 smoke_step_check_present() {
   local head
-  head="$(smoke_remote_sha "$SMOKE_PR_HEAD")"
-  smoke_fetch_branch "$SMOKE_PR_HEAD"
+  smoke_remote_sha "$SMOKE_PR_HEAD" || { smoke_call_failed defect_absent_after_plant; return 1; }
+  head="$SMOKE_SHA"
+  smoke_fetch_branch "$SMOKE_PR_HEAD" || [ "$SMOKE_CALL_RC" != 124 ] || return 1
   if [ -z "$head" ] || [ "$head" != "$SMOKE_PLANTED" ] || ! smoke_defect_at "$head"; then
     smoke_fail defect_absent_after_plant
     return 1
@@ -475,8 +552,7 @@ smoke_step_collect() {
   # the smoke branch: its remote head and every commit past the base, oldest first
   : > "$SMOKE_ART/commits.jsonl"
   if [ -n "$SMOKE_PR_HEAD" ]; then
-    smoke_remote_sha "$SMOKE_PR_HEAD" > "$SMOKE_ART/remote-head.sha"
-    [ -s "$SMOKE_ART/remote-head.sha" ] || rm -f "$SMOKE_ART/remote-head.sha"
+    smoke_remote_sha "$SMOKE_PR_HEAD" && [ -n "$SMOKE_SHA" ] && printf '%s\n' "$SMOKE_SHA" > "$SMOKE_ART/remote-head.sha"
     smoke_fetch_branch "$SMOKE_PR_HEAD"
     base_ref="refs/remotes/origin/$SMOKE_BASE"
     smoke_git rev-list --reverse "$base_ref..refs/remotes/origin/$SMOKE_PR_HEAD" 2>/dev/null | while IFS= read -r sha; do
@@ -505,34 +581,37 @@ smoke_branch_is_ours() {  # <branch> — the PR's head, created by this run, nev
   [ -n "$1" ] && [ "$1" != "$SMOKE_BASE" ] && [ -f "$SMOKE_ART/remote-heads.before" ] \
     && ! awk -v r="refs/heads/$1" '$2 == r { f = 1 } END { exit f ? 0 : 1 }' "$SMOKE_ART/remote-heads.before"
 }
-smoke_new_branches() {  # remote branches absent from the pre-Supervisor snapshot (never the base)
-  smoke_git ls-remote --heads origin 2>/dev/null | awk -v base="refs/heads/$SMOKE_BASE" '
+smoke_new_branches() {  # sets SMOKE_NEW: remote branches absent from the pre-Supervisor snapshot (never the base)
+  SMOKE_NEW=""
+  smoke_call "$SMOKE_ART/calls.stderr" smoke_git ls-remote --heads origin || return 1
+  SMOKE_NEW="$(printf '%s\n' "$SMOKE_CALL_OUT" | awk -v base="refs/heads/$SMOKE_BASE" '
     NR == FNR { seen[$2] = 1; next }
-    !($2 in seen) && $2 != base { sub(/^refs\/heads\//, "", $2); print $2 }' "$SMOKE_ART/remote-heads.before" -
+    NF >= 2 && !($2 in seen) && $2 != base { sub(/^refs\/heads\//, "", $2); print $2 }' "$SMOKE_ART/remote-heads.before" -)"
 }
 smoke_cleanup_failed() { smoke_fail "cleanup_failed:$1"; }
 smoke_cleanup() {
-  local b url view state head c
+  local b url state head c
   [ -n "$SMOKE_CLONE" ] && [ -d "$SMOKE_CLONE/.git" ] || { SMOKE_CLEANUP_NOTES="- PR: none opened (no clone)"; smoke_rm_tmp; return 0; }
-  # a run stopped before its SUPERVISOR_RESULT: find the PR whose head is a branch new since the snapshot
-  if [ -z "$SMOKE_PR_URL" ] && [ -f "$SMOKE_ART/remote-heads.before" ]; then
-    for b in $(smoke_new_branches); do
-      url="$(gh pr list --repo "$SMOKE_SLUG" --head "$b" --state open --json url,headRefName 2>/dev/null </dev/null \
-             | jq -r --arg b "$b" '[.[] | select(.headRefName == $b) | .url][0] // empty' 2>/dev/null)"
-      [ -n "$url" ] && { SMOKE_PR_URL="$url"; SMOKE_PR_HEAD="$b"; break; }
+  # no adopted PR (stopped before, or SUPERVISOR_RESULT named another): the open PR whose head is a
+  # branch new since the snapshot, adopted only through the same ownership check
+  if [ -z "$SMOKE_PR_URL" ] && [ -f "$SMOKE_ART/remote-heads.before" ] && smoke_new_branches; then
+    for b in $SMOKE_NEW; do
+      smoke_call "$SMOKE_ART/calls.stderr" gh pr list --repo "$SMOKE_SLUG" --head "$b" --state open --json url,headRefName || continue
+      url="$(printf '%s\n' "$SMOKE_CALL_OUT" | jq -r --arg b "$b" '[.[] | select(.headRefName == $b) | .url][0] // empty' 2>/dev/null)"
+      [ -n "$url" ] && smoke_adopt_pr "$url" && break
     done
   fi
   if [ -z "$SMOKE_PR_URL" ]; then
     SMOKE_CLEANUP_NOTES="- PR: none found for this run"
   else
-    view="$(gh pr view "$SMOKE_PR_URL" --json headRefName,state 2>/dev/null </dev/null)"
-    state="$(printf '%s' "$view" | jq -r '.state // empty' 2>/dev/null)"
-    head="$(printf '%s' "$view" | jq -r '.headRefName // empty' 2>/dev/null)"
-    [ -n "$head" ] || head="$SMOKE_PR_HEAD"
+    state=""
+    smoke_call "$SMOKE_ART/calls.stderr" gh pr view "$SMOKE_PR_URL" --json state \
+      && state="$(printf '%s\n' "$SMOKE_CALL_OUT" | jq -r '.state // empty' 2>/dev/null)"
+    head="$SMOKE_PR_HEAD"
     c="Closed by scripts/smoke-routed-provider.sh: a smoke run's PR is never merged."
     if [ "$state" != OPEN ] && [ -n "$state" ]; then
       SMOKE_CLEANUP_NOTES="- PR: $SMOKE_PR_URL was already $state"
-    elif gh pr close "$SMOKE_PR_URL" --comment "$c" >/dev/null 2>&1 </dev/null; then
+    elif smoke_call "$SMOKE_ART/calls.stderr" gh pr close "$SMOKE_PR_URL" --comment "$c"; then
       SMOKE_CLEANUP_NOTES="- PR: $SMOKE_PR_URL closed"
     else
       SMOKE_CLEANUP_NOTES="- PR: closing $SMOKE_PR_URL FAILED — close it by hand"
@@ -541,8 +620,8 @@ smoke_cleanup() {
     if [ -z "$head" ]; then
       SMOKE_CLEANUP_NOTES="$SMOKE_CLEANUP_NOTES
 - branch: the PR head is unknown, nothing deleted"
-    elif smoke_branch_is_ours "$head"; then
-      if [ -z "$(smoke_remote_sha "$head")" ]; then
+    elif [ "$SMOKE_HEAD_OURS" = 1 ]; then   # set by smoke_adopt_pr from smoke_branch_is_ours
+      if smoke_remote_sha "$head" && [ -z "$SMOKE_SHA" ]; then
         SMOKE_CLEANUP_NOTES="$SMOKE_CLEANUP_NOTES
 - branch: $head already gone"
       elif smoke_push_branch "$head" --delete "$head"; then
@@ -575,6 +654,8 @@ smoke_finish() {
   SMOKE_FINISHED=1
   trap '' INT TERM
   if [ -n "$SMOKE_ACTIVE_PID" ]; then smoke_stop_group "$SMOKE_ACTIVE_PID"; SMOKE_ACTIVE_PID=""; fi
+  # evidence and clean-up get their own budget, so a run that hit the time limit still cleans up
+  SMOKE_DEADLINE=$(( $(date +%s) + SMOKE_CLEANUP_S )) SMOKE_WAIT_STEP=cleanup
   [ "$SMOKE_STARTED_SUP" = 1 ] && [ "$SMOKE_COLLECTED" = 0 ] && smoke_step_collect
   ver="unknown"; commit="unknown"
   if [ -n "$SMOKE_CLONE" ] && [ -d "$SMOKE_CLONE/.git" ]; then
@@ -582,6 +663,7 @@ smoke_finish() {
     commit="$(smoke_git rev-parse "refs/remotes/origin/$SMOKE_BASE" 2>/dev/null)"
   fi
   smoke_cleanup
+  rm -f "$SMOKE_ART/.call.out" "$SMOKE_ART/.call.err"
   final="$SMOKE_JUDGE_REASONS${SMOKE_JUDGE_REASONS:+${SMOKE_FAILS:+ }}$SMOKE_FAILS"
   [ "$SMOKE_JUDGE_RC" = 0 ] || [ -n "$final" ] || final="step_failed:${SMOKE_STEP:-start}"
   rep="$SMOKE_ART/report.md"

@@ -11,8 +11,9 @@
 #
 # Driver legs (below the judge legs; their own banner says how the stubs are wired): the plan path
 # with zero stub calls, the terminal gate (no terminal, piped input, wrong phrase), confirmed runs
-# through a pseudo-terminal (PASS, a judge FAIL, each plant guard forced, the time limit, SIGTERM,
-# a failed close, a pre-existing PR branch, the preflight refusals), and the driver's pinned literals.
+# through a pseudo-terminal (PASS, a judge FAIL, each plant guard forced, the time limit on a session
+# and on a hung gh call, SIGTERM, a failed close, a pre-existing PR branch, a SUPERVISOR_RESULT naming
+# a PR the run did not open, the preflight refusals), and the driver's pinned literals.
 #
 # ISOLATION: fixtures live in a scratch dir; HOME is a scratch dir; nothing touches the network,
 # a provider CLI, a session or GitHub.
@@ -420,8 +421,15 @@ argval() { local n="$1"; shift; while [ "$#" -gt 0 ]; do [ "$1" = "$n" ] && { ec
 case "${1:-} ${2:-}" in
   "auth status") exit "${STUB_GH_AUTH_RC:-0}" ;;
   "pr create") jq -n --arg u "https://github.com/smoke-owner/smoke-repo/pull/7" --arg h "$(argval --head "$@")" \
-                 '{url: $u, headRefName: $h, state: "OPEN"}' > "$pr"; jq -r .url "$pr" ;;
-  "pr view") [ -f "$pr" ] || exit 1; cat "$pr" ;;
+                 --arg t "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                 '{url: $u, headRefName: $h, state: "OPEN", createdAt: $t, isCrossRepository: false}' > "$pr"; jq -r .url "$pr" ;;
+  "pr view") if [ "${STUB_GH_VIEW_HANG:-}" = 1 ] && [ ! -f "$SM_STATE/view-hung" ]; then
+               echo "$$" > "$SM_STATE/view-hung"; exec sleep 60; fi
+             [ -f "$pr" ] || exit 1
+             # any other PR URL is someone else's: opened long before this run, on their own branch
+             if [ "${3:-}" != "$(jq -r .url "$pr")" ]; then
+               jq -n --arg u "${3:-}" '{url: $u, headRefName: "someone-elses-branch", state: "OPEN", createdAt: "2020-01-01T00:00:00Z", isCrossRepository: false}'
+             else cat "$pr"; fi ;;
   "pr list") h="$(argval --head "$@")"
              if [ -f "$pr" ] && [ "$(jq -r '.headRefName + " " + .state' "$pr")" = "$h OPEN" ]; then jq -c '[.]' "$pr"; else echo '[]'; fi ;;
   "pr close") [ "${STUB_GH_CLOSE_RC:-0}" = 0 ] || exit "$STUB_GH_CLOSE_RC"
@@ -484,7 +492,7 @@ if [ -z "$agent" ]; then
   [ "${STUB_SUP_MODE:-}" = no_result ] && exit 0
   mkdir -p .supervisor
   printf 'SUPERVISOR_RESULT:\n  schema_version: 1\n  status: completed\n  pr_url: %s\n  branch: %s\n  heal_loop_ran: %s\n' \
-    "$url" "$br" "${STUB_HEAL:-true}" > .supervisor/smoke-supervisor-result.md
+    "${STUB_PR_URL:-$url}" "$br" "${STUB_HEAL:-true}" > .supervisor/smoke-supervisor-result.md
   echo "Supervisor finished."
   exit 0
 fi
@@ -808,9 +816,34 @@ assert_eq "failed close: cleanup_failed names the PR" "SMOKE_RESULT: FAIL cleanu
 assert_contains "failed close: the report gives the PR link" "closing $SM_PR_URL FAILED" "$OUT"
 assert_eq "failed close: the PR is still open (reported, not hidden)" OPEN "$(sm_pr_state)"
 sm_live - STUB_BRANCH=existing-branch --
+assert_eq "PR on a pre-existing branch: pr_head_not_ours alone" "SMOKE_RESULT: FAIL pr_head_not_ours" "$(sm_last)"
 assert_eq "PR on a pre-existing branch: the PR is closed" CLOSED "$(sm_pr_state)"
 assert_eq "PR on a pre-existing branch: that branch is kept" present "$(sm_branch existing-branch)"
 assert_contains "PR on a pre-existing branch: the report says why" "existing-branch kept — it existed before this run" "$OUT"
+assert_eq "PR on a pre-existing branch: nothing planted" absent "$([ -e "$SM_ART/planted.sha" ] && echo present || echo absent)"
+assert_eq "PR on a pre-existing branch: no script-authored commit landed on it" 0 \
+  "$(git -C "$SM_BARE" log --format=%ae refs/heads/existing-branch | grep -c '^smoke-routed-provider@invalid$')"
+assert_eq "PR on a pre-existing branch: no drain" 0 "$(sm_calls dispatch)"
+
+# ==== a PR the run did not open is never acted on ==================================================
+for c in "https://github.com/victim-owner/victim-repo/pull/9|another repo" "https://github.com/smoke-owner/smoke-repo/pull/9|an older PR on the origin repo"; do
+  sm_live - "STUB_PR_URL=${c%%|*}" --
+  assert_eq "foreign pr_url ($c): pr_not_ours alone" "SMOKE_RESULT: FAIL pr_not_ours" "$(sm_last)"
+  assert_eq "foreign pr_url ($c): zero gh pr close calls on it" 0 "$(grep -cF "gh pr close ${c%%|*} " "$SM_CALLS")"
+  assert_eq "foreign pr_url ($c): nothing planted" absent "$([ -e "$SM_ART/planted.sha" ] && echo present || echo absent)"
+  assert_eq "foreign pr_url ($c): no drain" 0 "$(sm_calls dispatch)"
+  assert_eq "foreign pr_url ($c): the run's own PR is still found and closed" CLOSED "$(sm_pr_state)"
+  assert_eq "foreign pr_url ($c): the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
+done
+
+# ==== AC3: a hung network call is bounded by the time limit too ===================================
+sm_live - STUB_GH_VIEW_HANG=1 -- --time-limit 0.1
+assert_eq "hung gh call: time_limit_hit names the step, alone" "SMOKE_RESULT: FAIL time_limit_hit:supervisor" "$(sm_last)"
+SM_VIEW_PID="$(cat "$SM_STATE/view-hung" 2>/dev/null)"
+assert_eq "hung gh call: the call's process group is stopped" stopped "$([ -n "$SM_VIEW_PID" ] && kill -0 "$SM_VIEW_PID" 2>/dev/null && echo running || echo stopped)"
+assert_eq "hung gh call: clean-up still closes the PR" CLOSED "$(sm_pr_state)"
+assert_eq "hung gh call: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
+assert_eq "hung gh call: the clone is removed" removed "$(sm_clone_gone)"
 
 # ==== AC3: preflight refusals stop before any session ==============================================
 sm_reset
@@ -831,11 +864,11 @@ done
 for lit in '[ -t 0 ] || smoke_refuse no_terminal' 'smoke_refuse not_confirmed' '[ "$SMOKE_SPEND" = 1 ] || exit 0' \
   'smoke_fail defect_present_before_plant' 'smoke_fail defect_absent_after_plant' 'smoke_fail phase45_not_finished' \
   'smoke_fail "time_limit_hit:' 'smoke_fail "cleanup_failed:' 'gh pr close' 'smoke_branch_is_ours "$' \
-  'check_absent plant check_present drain'; do
+  'check_absent plant check_present drain' 'smoke_fail pr_not_ours' 'smoke_fail pr_head_not_ours'; do
   assert_eq "the driver's pinned literal appears exactly once: $lit" 1 "$(grep -cF -- "$lit" "$DRIVER")"
 done
 DHEADER="$(awk 'NR > 1 && /^[^#]/ {exit} {print}' "$DRIVER")"
-for r in no_terminal not_confirmed phase45_not_finished defect_present_before_plant defect_absent_after_plant time_limit_hit cleanup_failed; do
+for r in no_terminal not_confirmed phase45_not_finished pr_not_ours pr_head_not_ours defect_present_before_plant defect_absent_after_plant time_limit_hit cleanup_failed; do
   assert_contains "the driver's header lists $r" "#   $r" "$DHEADER"
 done
 assert_not_contains "the driver's header uses bare reason names" "smoke_fail " "$DHEADER"
