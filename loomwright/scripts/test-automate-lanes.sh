@@ -170,6 +170,10 @@
 #      branch in the run file, the merged PR of the clone's checked-out branch closes the lane out, its Update-branch merged
 #      head fetched first; main / the base / a detached HEAD / another branch / a PR before the pick / an open PR stay
 #      stalled; a commit really left out still holds (AUT-MERGED) — two mutation controls
+#   PE a stopped lane's phase session ends with it (25-stop-ends-phase, run automate-2026-12-17-202218 L35): by
+#      lane-remove --stop (removed, or refused with the driver already gone) and by a TERM to the lane wrapper alone;
+#      the driver ends first, a refused stop of a running lane touches nothing, a crashed driver's phase runs on, a
+#      recycled pid or another lane's phase is never signalled, the lane is continuable — two mutation controls
 #   DS an AUT-DISMISS Fix selected answer's picks (21-dismiss-selection, card #243): lane-answer --selection / "selection"
 #     / a numbers-only note, checked against the lane driver's own pending draft list; a Fix selected with no picks, a
 #     pick out of range, a selection on another label, an unreadable draft list — each refused, nothing written; the
@@ -187,8 +191,8 @@ S="$HERE/automate-lanes.sh"
 # sources first; 03 and 05 were split so only the sections that read 01-create-to-wait's lanes (03b, 05's AJ)
 # stay in its group, and the rest run in groups 3-6 (03c split off 03 for the same reason).
 # usage: test-automate-lanes.sh [--group <g> | --all]
-TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode 19-run-sampler 20-lane-fill 21-dismiss-selection 22-one-item-one-lane 23-stop-question 24-outside-pr"
-TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question,23-stop-question 3=03-fixes-to-finalize,24-outside-pr 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode,19-run-sampler,20-lane-fill,21-dismiss-selection,22-one-item-one-lane"
+TAL_PARTS="01-create-to-wait 02-readiness-to-convert 03-fixes-to-finalize 03b-feed-and-policy 03c-closeout-sidecars 04-fleet-closeout-to-optout 05-timeline-and-gate 05b-validation-gate 06-phase-sessions 07-evidence-files 08-scope-regate 09-status-json 10-mcp-connectors 11-lane-host-state 12-lane-host-state-stable 13-owner-note 14-scope-question 15-closeout-settle 16-typed-answer 17-live-step-pr 18-per-pr-mode 19-run-sampler 20-lane-fill 21-dismiss-selection 22-one-item-one-lane 23-stop-question 24-outside-pr 25-stop-ends-phase"
+TAL_GROUPS="1=01-create-to-wait,02-readiness-to-convert,03b-feed-and-policy,05-timeline-and-gate 2=08-scope-regate,13-owner-note,14-scope-question,23-stop-question 3=03-fixes-to-finalize,24-outside-pr,25-stop-ends-phase 4=04-fleet-closeout-to-optout,06-phase-sessions 5=05b-validation-gate,07-evidence-files,09-status-json,10-mcp-connectors,11-lane-host-state,12-lane-host-state-stable 6=03c-closeout-sidecars,15-closeout-settle,16-typed-answer,17-live-step-pr,18-per-pr-mode,19-run-sampler,20-lane-fill,21-dismiss-selection,22-one-item-one-lane"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-automate-lanes.sh" "$TAL_PARTS" "$TAL_GROUPS" "$@" || exit 1
 set --
@@ -410,6 +414,7 @@ pg_want 21-dismiss-selection && tal_part 21-dismiss-selection && . "$HERE/test-a
 pg_want 22-one-item-one-lane && tal_part 22-one-item-one-lane && . "$HERE/test-automate-lanes.d/22-one-item-one-lane.sh"
 pg_want 23-stop-question && tal_part 23-stop-question && . "$HERE/test-automate-lanes.d/23-stop-question.sh"
 pg_want 24-outside-pr && tal_part 24-outside-pr && . "$HERE/test-automate-lanes.d/24-outside-pr.sh"
+pg_want 25-stop-ends-phase && tal_part 25-stop-ends-phase && . "$HERE/test-automate-lanes.d/25-stop-ends-phase.sh"
 pg_tick
 echo "passed: $PASS  failed: $FAIL"
 [ "$FAIL" -eq 0 ]

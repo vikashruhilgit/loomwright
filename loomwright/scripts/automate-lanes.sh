@@ -73,7 +73,9 @@
 #        defer, Drop ⇒ drop (stop-question.sh _lanes_stop_answer)
 #   lane-remove <lane_dir> [--stop] [--abandon]          guarded removal (salvages first); --abandon on a
 #        `gone` lane stamps ABANDONED and pushes the lane's metadata through trail-pr's evidence gate;
-#        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); on a single-lane
+#        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); --stop ends the driver, then
+#        the lane's phase session (phase.sh _lanes_phases_end; so does a TERM to the lane's _lane-run wrapper alone),
+#        and a plain lane-remove refuses while either runs; on a single-lane
 #        parent (`## Run Config` `- parallel: 1`) it first appends `fleet closeout: <lane> tokens TOTAL=<n>`
 #        to the parent `## Progress` unless that lane already has one
 #   lane-convert-ready <lane_dir> [--hand-merged]        wave end: ready_for_release → awaiting_merge, then
@@ -383,7 +385,7 @@
 # Test seams: LOOMWRIGHT_LANES_META_SYNC (meta-sync.sh path), LOOMWRIGHT_LANES_SETUP_MEMORY
 # (setup-memory.sh path), LOOMWRIGHT_LANES_HELPERS (automate-helpers.sh path),
 # LOOMWRIGHT_LANES_INIT_WAIT_S (default 15: wait for the session id), LOOMWRIGHT_LANES_STOP_GRACE_S
-# (default 60: TERM→KILL grace for --stop), LOOMWRIGHT_MACHINE_LOAD_CMD, LOOMWRIGHT_LANE_RECHECK_S,
+# (default 60: TERM→KILL grace for --stop, per process: the driver, then each phase), LOOMWRIGHT_MACHINE_LOAD_CMD, LOOMWRIGHT_LANE_RECHECK_S,
 # LOOMWRIGHT_GH_BIN, LOOMWRIGHT_LANES_CI_SLOT, LOOMWRIGHT_LANES_PGREP, LOOMWRIGHT_LANES_PS (the --leaks
 # claude-p process table), LOOMWRIGHT_LANES_LSOF / LOOMWRIGHT_LANES_PROC (its working-directory readers),
 # LOOMWRIGHT_LANES_CAFFEINATE,
@@ -407,7 +409,8 @@
 # - relay.sh: _lanes_hook_root … _lanes_deliver_pending — lanes_relay_hook (`relay-hook`), policy answers,
 #    answer validation, lanes_answer (`lane-answer`, `--deliver-pending`)
 # - remove.sh: _lanes_stop_pid … lanes_convert_ready — lanes_remove (`lane-remove`, its refusals,
-#    `--abandon`'s metadata push), lanes_convert_ready (`lane-convert-ready`)
+#    `--abandon`'s metadata push), _lanes_sg_remove (lane-scope-decide defer / drop: its refusals and lock),
+#    lanes_convert_ready (`lane-convert-ready`)
 # - notify-guards.sh: _lanes_click_action … lanes_branch_check — lanes_park_notify (`lane-park-notify`),
 #    lanes_info (`lane-info`), lanes_init_check (`init-check`), lanes_pick_guard (`pick-guard`),
 #    lanes_branch_check (`branch-check`)
