@@ -92,11 +92,14 @@ CI_EOF
 }
 
 # ---- SHA-256, self-contained (Design: the gate keeps its own hasher, as rules-check.sh does) ----------
-# The chain is shasum -a 256 -> sha256sum -> openssl dgst -sha256. No hasher ⇒ nothing printed + 1, and
-# the caller's item reads `unreadable`.
+# The chain is sha256sum -> shasum -a 256 -> openssl dgst -sha256: the same three tools as rules-check.sh,
+# the native binary first because `shasum` is a Perl script whose start-up, paid once per batch, was most
+# of the SessionStart `--report` time. The two print the same `<hex>  <path>` lines and the same digest
+# bytes, so the order changes no hash. No hasher ⇒ nothing printed + 1, and the caller's item reads
+# `unreadable`.
 _ci_sha_raw() {
-  if command -v shasum >/dev/null 2>&1; then shasum -a 256 2>/dev/null | awk '{print $1}'
-  elif command -v sha256sum >/dev/null 2>&1; then sha256sum 2>/dev/null | awk '{print $1}'
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum 2>/dev/null | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 2>/dev/null | awk '{print $1}'
   elif command -v openssl >/dev/null 2>&1; then openssl dgst -sha256 2>/dev/null | awk '{print $NF}'
   fi
 }
@@ -121,10 +124,10 @@ ci_sha256_file() {
 ci_sha256_list() {
   local list="$1" rc=0
   [ -s "$list" ] || return 0
-  if command -v shasum >/dev/null 2>&1; then
-    xargs -0 shasum -a 256 < "$list" 2>/dev/null || rc=1
-  elif command -v sha256sum >/dev/null 2>&1; then
+  if command -v sha256sum >/dev/null 2>&1; then
     xargs -0 sha256sum < "$list" 2>/dev/null || rc=1
+  elif command -v shasum >/dev/null 2>&1; then
+    xargs -0 shasum -a 256 < "$list" 2>/dev/null || rc=1
   elif command -v openssl >/dev/null 2>&1; then
     # `SHA256(<path>)= <hex>` (or `SHA2-256(...)`) -> `<hex>  <path>`
     { xargs -0 openssl dgst -sha256 < "$list" 2>/dev/null || rc=1; } \

@@ -503,7 +503,7 @@ CI_EOF
 ci_check() {
   local project="" sid="" sid_given=0 json=0 report=0 root="" floor="" cli_status=ok hooks_status=ok
   local d="" status="" sorted="" advisory="" message="" first_kind="" first_name="" first_why="" n_drift=0
-  local rr="" out="" bare=""
+  local rr="" out="" bare="" reread_pid=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --project) [ $# -ge 2 ] || { ci_usage; return 2; }; project="$2"; shift 2 ;;
@@ -558,14 +558,19 @@ ci_check() {
     ci_item hooks_not_loaded hooks_loaded "$CI_BARE_ENV" bare_session
     [ "$hooks_status" = ok ] && hooks_status=not_loaded
   elif [ "$hooks_status" = ok ]; then
-    if [ ! -f "$d/$sid" ]; then
-      sleep 1
-      if [ ! -f "$d/$sid" ]; then ci_item hooks_not_loaded hooks_loaded marker missing; hooks_status=not_loaded; fi
-    fi
+    # No marker yet: the ONE 1 s re-read. Its second is a background `sleep 1` that the opt-in legs run
+    # inside (it is waited for below, so the re-read still comes at least 1 s after this first read);
+    # the item it may add is the only hooks_not_loaded one, so appending it after the legs' items
+    # leaves the severity-sorted order unchanged.
+    [ -f "$d/$sid" ] || { sleep 1 & reread_pid=$!; }
   fi
 
   # ---- the opt-in legs (§LEGS) ----
   ci_legs_check "$root"
+  if [ -n "$reread_pid" ]; then
+    wait "$reread_pid" 2>/dev/null
+    if [ ! -f "$d/$sid" ]; then ci_item hooks_not_loaded hooks_loaded marker missing; hooks_status=not_loaded; fi
+  fi
 
   # ---- decision ----
   sorted="$(printf '%s' "$CI_ITEMS" | env LC_ALL=C sort -s -t "$CI_TAB" -k1,1nr)"
