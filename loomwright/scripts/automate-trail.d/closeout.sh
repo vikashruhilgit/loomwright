@@ -135,7 +135,7 @@ _co_stamped() {
     END { exit !f }' 2>/dev/null <<<"$(_unfenced_text "$1")"
 }
 
-# _co_wt_remove <wt> — closeout step 3a's salvage gate, the ONE copy of it: closeout's 3a and
+# _co_wt_remove <wt> <head> — closeout step 3a's salvage gate, the ONE copy of it: closeout's 3a and
 # closeout-settle (automate-trail.d/closeout-settle.sh) both remove a worktree only through here.
 # Runs from the checkout (the caller's cwd). worktree-salvage.sh <wt> --ignored --allow-unsalvaged
 # first; then `git worktree remove <wt>` (never --force) ONLY when the tree is clean after the
