@@ -412,12 +412,16 @@ SST="$(ps -o lstart= -p "$SPID")"
 out="$(run lane-remove "$L1")"; rc=$?
 check "M8 lane-remove refuses a live claude -p" "$rc" 1; has "M8b names the process" "$out" "live claude -p process"
 LP="$(tcol L1 5)"
+mkdir -p "$L1/.supervisor/inbox/owner-notes"   # an owner note the lane never read
+printf '{"schema_version":1,"id":"note-20261225T120000Z-00000001","run_id":"r","note":"a","at":"2026-12-25T12:00:00Z","caller_id":"m9"}\n' > "$L1/.supervisor/inbox/owner-notes/note-20261225T120000Z-00000001.json"
 out="$(run lane-remove "$L1" --stop)"; rc=$?
 check "M9 --stop TERMs then removes" "$rc" 0; has "M9b reports the stop" "$out" "stopped claude -p (pid $LP)"
 check "M10 process gone after --stop" "$(kill -0 "$LP" 2>/dev/null && echo alive || echo dead)" dead
 check "M11 lane dir removed, state removed" "$([ -e "$L1" ] && echo present || echo absent):$(tcol L1 8)" "absent:removed"
 check "M11b the end record (ended.sh): --stop of a live process reads stopped / owner_stop" \
   "$(jq -c '[.via, .outcome, .reason_code]' "$LR/L1.ended.json" 2>&1)" '["remove","stopped","owner_stop"]'
+check "M11c the owner note it never read is named closed unread, and kept beside the removed lane (never a leak)" \
+  "$(printf '%s\n' "$out" | grep -c '^lane-remove: L1 — owner note note-20261225T120000Z-00000001 closed unread')|$(jq -r '.notes[0] | .caller_id + " " + .state' "$LR/L1.notes.json" 2>&1)|$( . "$S" >/dev/null 2>&1; _lanes_leak_lanes_dir "$P" "$PARENT" | grep -c 'notes')" "1|m9 closed_unread|0"
 check "M12 pick-guard ok after the lane stopped (lock-independent)" "$(run pick-guard "$AD")" ok
 mkdir -p "$L2/.supervisor/inbox/questions"; echo '{}' > "$L2/.supervisor/inbox/questions/toolu_q2.json"
 check "M13 pick-guard refuses a lane holding an unanswered question" "$(run pick-guard "$AD")" "refuse: live_lane $PARENT-L2 L2"

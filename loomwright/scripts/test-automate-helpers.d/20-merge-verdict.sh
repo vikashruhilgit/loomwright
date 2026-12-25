@@ -63,7 +63,7 @@ mv_ac1() {  # mv_ac1 <gate dir> — 0 when the all-pass verdict is right; MV_WHY
   [ "$MV_RC" -eq 0 ] || MV_WHY="$MV_WHY rc=$MV_RC"
   [ "$(mvj '.would_merge')" = true ] || MV_WHY="$MV_WHY would_merge=$(mvj '.would_merge')"
   [ "$(mvj '.park_reason')" = null ] || MV_WHY="$MV_WHY park_reason=$(mvj '.park_reason')"
-  [ "$(mvj '[.conditions[] | select(.status != "pass") | "\(.id)=\(.status)"] | join(",")')" = "cond5_rubric=not_applicable" ] \
+  [ "$(mvj '[.conditions[] | select(.status != "pass") | "\(.id)=\(.status)"] | join(",")')" = "cond5_rubric=not_applicable,cond10_owner_notes=not_applicable" ] \
     || MV_WHY="$MV_WHY statuses=$(mvj '[.conditions[] | select(.status != "pass") | "\(.id)=\(.status)"] | join(",")')"
   [ "$(merges)" -eq 0 ] || MV_WHY="$MV_WHY merges=$(merges)"
   [ -s "$GH_STUB_DIR/gh-argv.log" ] && grep -q '^\["pr","view"' "$GH_STUB_DIR/gh-argv.log" && grep -q '^\["api","graphql"' "$GH_STUB_DIR/gh-argv.log" \
@@ -74,7 +74,7 @@ mv_ac1() {  # mv_ac1 <gate dir> — 0 when the all-pass verdict is right; MV_WHY
 # MV_WHY is set before any `&&` chain that may skip the function setting it: a failure branch reads it under `set -u`.
 reset_live; gate "$(pass_ctx)"; MV1_GATE="$RUN_OUT"; MV_WHY=""
 if [ "$MV1_GATE" = MERGE ] && mv_ac1 "$GWD"; then
-  ok "MV1 (AC1) all-pass fixture: gate-eval MERGEs; merge-verdict prints one object, would_merge true, park_reason null, every condition pass (rubric not_applicable), 0 merges, only read gh calls (logged)"
+  ok "MV1 (AC1) all-pass fixture: gate-eval MERGEs; merge-verdict prints one object, would_merge true, park_reason null, every condition pass (rubric, and owner notes of no lane, not_applicable), 0 merges, only read gh calls (logged)"
 else
   no "MV1 (AC1) wrong (gate='$MV1_GATE'):$MV_WHY"
 fi
@@ -127,7 +127,7 @@ mv_ac4() {  # mv_ac4 <gate dir> — no --ctx: drain-backed ids not_run naming th
     st="$(mv_st "$id")"
     case " $MV_CODE_DRAIN " in
       *" $id "*) case "$st|$(mv_rs "$id")" in "not_run|"*'owned drain'*) ;; *) MV_WHY="$MV_WHY $id=$st" ;; esac ;;
-      *) case "$id:$st" in ctx_refusal:not_applicable|*:pass) ;; *) MV_WHY="$MV_WHY $id=$st" ;; esac ;;
+      *) case "$id:$st" in ctx_refusal:not_applicable|cond10_owner_notes:not_applicable|*:pass) ;; *) MV_WHY="$MV_WHY $id=$st" ;; esac ;;
     esac
   done
   [ "$(mvj '.would_merge')" = false ] || MV_WHY="$MV_WHY would_merge=$(mvj '.would_merge')"

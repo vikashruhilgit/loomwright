@@ -36,8 +36,9 @@ _lanes_pr_hash() {
 #     <lane>/.supervisor/automate/<run_id>.config-backup.json exists (the auto_review toggle was never
 #     restored). A line is matched after one OPTIONAL timestamp token — the same `^([^ ]+ )?` convention
 #     as `picked`, _lanes_vg_has and progress-append's `current_not_set` guard: `owned drain started (fix-now`
-#     is a fix-now re-drain start (the pinned `… (fix-now re-drain) — …`); any other `owned drain started`
-#     followed by a space, `:` or the line end is a plain start (pinned `<ts> owned drain started — <drain
+#     is a fix-now re-drain start (the pinned `… (fix-now re-drain) — …`); a start tagged `(push retry)`,
+#     `(settle re-drain)`, `(base re-pass)`, `(validation run)`, `(lane catch-up)` or `(owner note)` is the same owned
+#     drain's next round and is not counted; any other `owned drain started` followed by a space, `:` or the line end is a plain start (pinned `<ts> owned drain started — <drain
 #     invocation> @ <head sha>`, per-item-loop.md §6 step 3; legacy `owned drain started: …` is tolerated);
 #   `drain-guard: ok — <n> owned drain(s), no dispatch marker, no config backup` otherwise;
 #   `drain-guard: unknown — <reason>` when the lane, its run file, its PR or its `picked` line cannot be
@@ -63,6 +64,8 @@ lanes_drain_check() {
       if (index(s, "owned drain started") != 1) return ""
       r = substr(s, length("owned drain started") + 1)
       if (index(r, " (fix-now") == 1) return "fix"
+      # the same owned drain going on with its next round (automate-next-step.sh ns_drain_start_line tags these)
+      if (r ~ /^ \((push retry|settle re-drain|base re-pass|validation run|lane catch-up|owner note)\)/) return ""
       if (r == "" || substr(r, 1, 1) == " " || substr(r, 1, 1) == ":") return "plain"
       return "" }
     { l = $0; if (sub(/^- /, "", l) == 0) next
@@ -84,7 +87,7 @@ lanes_drain_check() {
 # _lanes_leak_lanes_dir <primary> <parent> — the `## lanes-dir` section: one line per entry of
 # <primary>-lanes/, except that THIS run's own directory is listed by its contents minus the run's
 # kept artifacts, matched by EXACT name (never a glob): `salvage` (lane-create / lane-remove salvage)
-# and, for every lane in this run's table, `L<n>.stream.log`, `L<n>.stdin.json`, `L<n>.died`, `L<n>.live-pr`, `L<n>.continued`, `L<n>.ended.json` (ended.sh)
+# and, for every lane in this run's table, `L<n>.stream.log`, `L<n>.stdin.json`, `L<n>.died`, `L<n>.live-pr`, `L<n>.continued`, `L<n>.ended.json` (ended.sh), `L<n>.notes.json`, `L<n>.takes-notes` (notes.sh)
 # (lane-status's live-PR cache, phase.sh _lanes_live_pr), `L<n>.handmerge-hold` and `L<n>.handmerge-decision`
 # (the AUT-MERGED hold and the owner's answer, handmerge.sh — kept as the record of a hand-merged close). A lane
 # directory still present (`<parent>/L<n>`) or any other file there is listed, so it reads as a leak.
@@ -96,7 +99,7 @@ _lanes_leak_lanes_dir() {
   [ -d "$p-lanes" ] || return 0
   if [ -n "$parent" ] && [ -f "$p/.supervisor/automate/$parent.lanes" ]; then
     for l in $(awk -F'\t' '$1 ~ /^L[0-9][0-9]?$/ { print $1 }' "$p/.supervisor/automate/$parent.lanes"); do
-      keep="$keep$nl$l.stream.log$nl$l.stdin.json$nl$l.died$nl$l.live-pr$nl$l.handmerge-hold$nl$l.handmerge-decision$nl$l.continued$nl$l.ended.json"
+      keep="$keep$nl$l.stream.log$nl$l.stdin.json$nl$l.died$nl$l.live-pr$nl$l.handmerge-hold$nl$l.handmerge-decision$nl$l.continued$nl$l.ended.json$nl$l.notes.json$nl$l.takes-notes"
     done
   fi
   ls -1 "$p-lanes" 2>/dev/null | while IFS= read -r e; do

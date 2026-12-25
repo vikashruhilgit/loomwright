@@ -310,6 +310,7 @@ lanes_remove() {
   # (the whole-run ceiling's only record of a removed lane) — plain and --abandon alike, once per lane.
   local prf="$LN_PRIMARY/.supervisor/automate/$LN_PARENT.md"
   if _lanes_single_parent "$prf"; then _lanes_tokens_record "$prf" "$L" "$LN_DIR" "$LN_RUN" >/dev/null; fi
+  _lanes_notes_end lane-remove   # notes.sh: a note the lane never read is named, never dropped silently
   rm -rf "$LN_DIR" || { echo "lane-remove: could not remove $LN_DIR" >&2; _lanes_launch_unlock; return 1; }
   _lt_set "$LN_TABLE" "$L" 8 "$([ "$abandon" = 1 ] && echo abandoned || echo removed)"
   _lanes_launch_unlock
@@ -671,6 +672,7 @@ lanes_convert_ready() {
   else
     IFS="$(printf '\t')" read -r status pause _ <<<"$(_lanes_runfile_fields "$rf")"
     fdid="reads ${status:--} / ${pause:--} (a re-run converts nothing)"; did="$L $fdid"
+    [ "$status" != done ] || _lanes_notes_shut lane-convert-ready   # merged and closed out: an unread note is named (notes.sh)
   fi
   # A1 (parallel-automate/21): a re-run whose ## Current reads `done` (closeout's done / awaiting_go, or an
   # already-finalized lane) runs `finalize-empty <the lane's run file>` INSIDE the lane, under the launch

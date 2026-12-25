@@ -87,9 +87,13 @@ rm -f "$SGL/L2/nq-dirty.txt"
 
 # NQ8 — Defer: applied, recorded, and the same stop is never asked again
 printf 'refine it\n' > "$T/nq-note.txt"
+mkdir -p "$SGL/L2/.supervisor/inbox/owner-notes"   # … and an owner note the lane never read
+printf '{"schema_version":1,"id":"note-20261225T120000Z-00000002","run_id":"r","note":"a","at":"2026-12-25T12:00:00Z"}\n' > "$SGL/L2/.supervisor/inbox/owner-notes/note-20261225T120000Z-00000002.json"
 out="$(sq_env bash "$S" lane-answer "$SGL/L2" no_pr_stop --answer Defer --note-file "$T/nq-note.txt" --owner-command "$OWN" --via studio </dev/null 2>&1)"; rc=$?
 check "NQ8 Defer ⇒ lane-scope-decide defer: the lane removed, its Queue row left unchecked" \
   "$rc|$([ -d "$SGL/L2" ] && echo kept || echo removed)|$(awk -F'\t' '$1 == "L2" { print $8 }' "$SGT")|$(grep -cxF -- '- [ ] reqs/y.md' "$SGRF" | tr -d ' ')" "0|removed|abandoned|1"
+check "NQ8a the deferred lane's unread owner note is kept as closed unread" "$(jq -r '.notes[0].state' "$SGL/L2.notes.json" 2>&1)" "closed_unread"
+rm -f "$SGL/L2.notes.json"
 has "NQ8b a note is named as not carried" "$out" "lane-answer: note not delivered"
 has "NQ8c the parent records the answer and its client, claiming no owner nobody named" "$(cat "$SGRF")" "no-PR stop: L2 answered AUT-NOPR: Defer (via studio)"
 check "NQ8d the end record still reads deferred / no_pr_stop" "$(jq -c '[.via, .outcome, .reason_code]' "$SGL/L2.ended.json" 2>&1)" '["defer","deferred","no_pr_stop"]'

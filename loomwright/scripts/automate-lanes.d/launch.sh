@@ -435,7 +435,7 @@ lanes_launch() {
     # the note's own undeliverable states, under the launch lock (so no launch starts in between): a live session
     # (it reads no resume, so the note would wait unread) and a finished run (nothing left to act on)
     if lanes_proc_alive "$(_lt_get "$LN_TABLE" "$LN_LANE" 5)" "$(_lt_get "$LN_TABLE" "$LN_LANE" 6)" "$LN_DIR"; then
-      _lanes_note_undelivered "$LN_LANE" lane_running "a live session (pid $(_lt_get "$LN_TABLE" "$LN_LANE" 5)); answer its question, or send the note once it stops"
+      _lanes_note_undelivered "$LN_LANE" lane_running "a live session (pid $(_lt_get "$LN_TABLE" "$LN_LANE" 5)); lane-note $LN_DIR --note-file <path> leaves the note for it while it works"
       _lanes_launch_unlock; return 5
     fi
     if [ "$(sed -n 's/^## Status: //p' "$LN_DIR/.supervisor/automate/$LN_RUN.md" 2>/dev/null | head -n 1)" = done ]; then
@@ -463,59 +463,22 @@ lanes_launch() {
 
 # ---- owner note (lane-launch --resume-run --owner-note-file <path>) ---------------------------------------------
 # The one way to hand a lane that is not running a free-text instruction (an answer note reaches only a lane that
-# asked). A FILE argument, never stdin: a host may refuse pipes. The note is checked before the lock, queued into the
-# lane inbox (<lane>/.supervisor/inbox/owner-notes/<id>.json — the contract's Single-write list) only once the launch
+# asked; `lane-note`, notes.sh, one that is working). A FILE argument, never stdin: a host may refuse pipes. The note
+# is checked before the lock, queued into the lane inbox (<lane>/.supervisor/inbox/owner-notes/<id>.json — the contract's Single-write list) only once the launch
 # gate has passed, right before the spawn, and taken back when nothing started; the lane's own driver records it
-# verbatim and consumes it once (automate-next-step.sh ns_owner_notes_take). Never an owner command, never executed.
-LN_NOTE_FILE=""; LN_NOTE_ID=""; LN_NOTE_PATH=""
-LN_NOTE_MAX=8192
+# verbatim once and hands it over (automate-next-step.sh, "owner notes"). Never an owner command, never executed.
 # _lanes_note_undelivered <lane> <reason> <detail> — the caller-readable refusal line (exit 5 at the call site)
 _lanes_note_undelivered() { echo "lane-launch: NOTE_UNDELIVERED — $1 — $2 — $3 — nothing queued; the note file is untouched"; }
-# _lanes_note_check <path> — prints why it is not a note (return 1): unreadable, over the cap, a NUL byte, not UTF-8
-# (jq's lossless round trip: an invalid byte comes back as U+FFFD), blank
-_lanes_note_check() {
-  local f="$1" n
-  [ -n "$f" ] && [ -f "$f" ] && [ -r "$f" ] || { printf 'is not a readable file: %s' "${f:-<none>}"; return 1; }
-  n="$(wc -c < "$f" | tr -d ' ')"
-  case "$n" in ''|*[!0-9]*) printf 'could not be sized'; return 1 ;; esac
-  [ "$n" -le "$LN_NOTE_MAX" ] || { printf 'is %s bytes, over the %s-byte cap' "$n" "$LN_NOTE_MAX"; return 1; }
-  [ "$(tr -d '\000' < "$f" | wc -c | tr -d ' ')" = "$n" ] || { printf 'holds a NUL byte'; return 1; }
-  jq -Rsj . < "$f" 2>/dev/null | cmp -s - "$f" || { printf 'is not UTF-8 text'; return 1; }
-  grep -q '[^[:space:]]' "$f" 2>/dev/null || { printf 'is blank'; return 1; }
-  return 0
-}
-# _lanes_note_queue — writes LN_NOTE_FILE as one inbox note for LN_RUN (tmp + mv: the driver never reads half a
-# note; its glob skips the dot-named tmp); sets LN_NOTE_ID / LN_NOTE_PATH. Returns 1 when it cannot be written.
-# Then the metadata scrub over the queued file (meta-sync.sh scrub, the lane's own allowlist): the driver copies the
-# note verbatim into the run file, whose metadata push that scrub refuses whole (a home path, an e-mail, a token, a
-# foreign repo slug) — so a note it would refuse is taken back here: NOTE_UNDELIVERED note_invalid, return 5. A scrub
-# that cannot run (exit 1, no answer) refuses too: fail CLOSED.
+# _lanes_note_queue — LN_NOTE_FILE as one waiting note for LN_RUN (notes.sh _lanes_note_prepare: written aside, scrubbed;
+# then one mv, so the driver never reads half a note). Returns 1 when it cannot be written, 5 when the note is refused.
 _lanes_note_queue() {
-  local d="$LN_DIR/.supervisor/inbox/owner-notes" id t lst out src
-  id="note-$(date -u +%Y%m%dT%H%M%SZ)-$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')"
-  case "$id" in note-*Z-[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]) ;; *) return 1 ;; esac
-  mkdir -p "$d" 2>/dev/null || return 1
-  t="$d/.$id.json.tmp.$$"
-  { jq -n --rawfile n "$LN_NOTE_FILE" --arg id "$id" --arg r "$LN_RUN" --arg at "$(now_utc)" \
-      '{schema_version: 1, id: $id, run_id: $r, note: $n, at: $at, via: "lane-launch --resume-run"}' > "$t" \
-    && mv -f "$t" "$d/$id.json"; } 2>/dev/null || { rm -f "$t" 2>/dev/null; return 1; }
-  LN_NOTE_PATH="$d/$id.json"
-  lst="$LN_ROOT/$LN_LANE.note-scrub.$$"
-  printf '.supervisor/inbox/owner-notes/%s.json
-' "$id" > "$lst" 2>/dev/null || { rm -f "$LN_NOTE_PATH"; LN_NOTE_PATH=""; return 1; }
-  out="$(bash "$META_SYNC" scrub --root "$LN_DIR" --paths-from "$lst" 2>&1 </dev/null)"; src=$?
-  rm -f "$lst" 2>/dev/null
-  if [ "$src" != 0 ]; then
-    rm -f "$LN_NOTE_PATH" 2>/dev/null; LN_NOTE_PATH=""
-    if [ "$src" = 2 ]; then
-      _lanes_note_undelivered "$LN_LANE" note_invalid "the metadata scrub refuses its text ($(printf '%s
-' "$out" | sed -n 's/^meta_sync: scrub-hit [^:]*:[^:]*: //p' | head -n 1)); the lane's run file could not be pushed with it"
-    else
-      _lanes_note_undelivered "$LN_LANE" note_invalid "the metadata scrub could not check it (meta-sync.sh scrub exited $src)"
-    fi
-    return 5
-  fi
-  LN_NOTE_ID="$id"
+  local rc=0 d="$LN_DIR/.supervisor/inbox/owner-notes" p
+  _lanes_note_prepare "$LN_NOTE_FILE" "lane-launch --resume-run" || rc=$?
+  [ "$rc" != 5 ] || _lanes_note_undelivered "$LN_LANE" note_invalid "$LN_NOTE_WHY"
+  if [ "$rc" != 0 ]; then return "$rc"; fi
+  p="$d/$LN_NOTE_ID.json"
+  mv -f "$LN_NOTE_PATH" "$p" 2>/dev/null || { _lanes_note_discard; return 1; }
+  LN_NOTE_PATH="$p"
 }
 
 # _lanes_cheap_flag — ` --cheap` when the lane's lane.json carries `"cheap": true` (lane-create --cheap), else
@@ -554,7 +517,7 @@ _lanes_launch_go() {
   if [ -n "$resume_run" ]; then
     [ "$resume_run" = "$LN_RUN" ] || { echo "lane-launch: refused — $LN_LANE resumes only its own run ($LN_RUN), not '$resume_run'"; return 1; }
     [ -f "$LN_DIR/.supervisor/automate/$LN_RUN.md" ] || { echo "lane-launch: refused — no run file $LN_RUN.md in $LN_LANE"; return 1; }
-    _lanes_cheap_ready || return 1; ch="$LN_CH"
+    _lanes_cheap_ready || return 1; ch="$LN_CH"; _lanes_notes_mark
     # a resume after a --continue that left the step unrun: marked, so the same outcome again goes to the owner
     if _lanes_continue_unrun "$LN_DIR" "$LN_RUN" && [ "$(sed -n 2p "$LN_DIR.continued")" != resume-run ]; then
       printf 'resume-run\n' >> "$LN_DIR.continued"
@@ -608,7 +571,7 @@ _lanes_launch_go() {
       || { echo "lane-launch: refused — $LN_LANE has no relay hook (a lane never runs without its question channel)"; return 1; }
     _lanes_optout_record \
       || { echo "lane-launch: refused — $LN_LANE — cannot record the gate opt-out fact ($(_lanes_optout_file)); a resume could not detect it"; return 1; }
-    _lanes_cheap_ready || return 1; ch="$LN_CH"
+    _lanes_cheap_ready || return 1; ch="$LN_CH"; _lanes_notes_mark
     # repo-relative, never "$LN_DIR/…": the session runs with the lane dir as cwd (_lane-run cd's there), and the
     # argument is copied onto the run file's `## Source` line, which meta-sync's home_path scrub refuses absolute
     _lanes_spawn "/loomwright:automate --backlog .supervisor/lane-backlog.md$ch" "" "(launch)"
