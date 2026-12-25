@@ -57,7 +57,10 @@
 #     item that is not done is closed out again by the next RECONCILE / lane-convert-ready re-run.
 #   * the settle ends `complete` ⇒ an existing marker is removed.
 #   * run_lock_held rows ⇒ the marker is left as it is (nothing ran).
-# Fail CLOSED: no --pr, `gh pr view` failing, a merged head not in this clone, an unresolved base, a
+# Whether a tip is contained in the merged head is merged-head.sh's one answer (it fetches a merged head this
+# clone lacks, then asks GitHub's compare). A marker an older version wrote because the head was not in the
+# clone therefore clears itself on the next --cleanup auto settle.
+# Fail CLOSED: no --pr, `gh pr view` failing, a containment nobody could read, an unresolved base, a
 # missing run file or any probe that cannot read its state ⇒ that row is `unsafe`. Missing arguments ⇒
 # ONE `guard` row. Never asks, never notifies, always exits 0.
 # Never pushes, merges, resets, stashes or deletes a remote branch; every such command below is a
@@ -65,7 +68,8 @@
 # row under --cleanup auto: `git branch -D` of the PR's head branch, a worktree removal through
 # closeout's own salvage gate (_co_wt_remove, closeout.sh — never a second copy, never --force), and
 # `git branch -f <base> origin/<base>` (a pure fast-forward of a base checked out nowhere); plus the
-# `## Progress` lines, the marker, and `git fetch -q origin <base>` for the sync probe.
+# `## Progress` lines, the marker, `git fetch -q origin <base>` for the sync probe and merged-head.sh's
+# fetch of the PR's own ref (objects only).
 # Honest limit: the worktree salvage verdict (`ignored: ok`) is known only when the removal runs, so
 # under `ask` a worktree reads `safe` on its ancestry and clean tree alone; under `auto` a failed
 # salvage turns that row `unsafe` and keeps the worktree.
@@ -138,6 +142,28 @@ $SETTLE_TABLE
 EOF
   CS_RULE=unsafe; CS_WHY="no SETTLE_TABLE row"; CS_CMD="-"
 }
+# merged-head.sh (sourced) — a missing library answers unknown, so nothing is dropped.
+# shellcheck source=../merged-head.sh disable=SC1091
+. "$HERE/merged-head.sh" 2>/dev/null || merged_head_judge() { MH_STATE=unknown; MH_BY=""; }
+# _cs_contained <dir> <tip> — 0 when the merged head contains <tip>; else 1 with CS_LEFT the why and CS_LEFT_X
+# the command ("" when the tip holds commits of its own: the caller names its own salvage).
+CS_LEFT=""; CS_LEFT_X=""
+_cs_contained() {
+  local o="$CS_HEAD_OID" get="git -C $1 fetch origin refs/pull/${CS_PR##*/pull/}/head"
+  CS_LEFT=""; CS_LEFT_X=""
+  merged_head_judge "$1" "$2" "$o" "$CS_PR" "$GH"
+  case "$MH_STATE" in
+    contained) return 0 ;;
+    left) if [ "$MH_BY" = compare ]; then   # GitHub knows the tip, and this clone lacks the merged head: get it first
+        CS_LEFT="${2:0:12} holds commits the merged head ${o:0:12} lacks (GitHub's compare)"
+        CS_LEFT_X="$get && git -C $1 log --oneline ${o:0:12}..${2:0:12}"; return 1
+      fi
+      CS_LEFT="${2:0:12} is not reachable from the merged head ${o:0:12} (unpushed commits)" ;;
+    *) CS_LEFT="${2:0:12} could not be compared with the merged head ${o:0:12} (neither git nor GitHub's compare gave an answer)"
+       CS_LEFT_X="$get" ;;
+  esac
+  return 1
+}
 _cs_anc() { git merge-base --is-ancestor "$1" "$2" >/dev/null 2>&1; }
 _cs_unsafe() { CS_C=unsafe; CS_W="$1"; CS_X="$2"; }
 # The PR's head branch + merged head, read once (fail CLOSED into CS_PR_ERR).
@@ -151,8 +177,6 @@ _cs_pr_load() {
   CS_HEAD_REF="$CO_HEAD_REF"; CS_HEAD_OID="$CO_HEAD_OID"
   if [ -z "$CS_HEAD_REF" ] || [ -z "$CS_HEAD_OID" ]; then
     CS_PR_ERR="gh pr view gave no headRefName/headRefOid"; CS_HEAD_REF=""; CS_HEAD_OID=""
-  elif ! git cat-file -e "$CS_HEAD_OID^{commit}" 2>/dev/null; then
-    CS_PR_ERR="the merged head ${CS_HEAD_OID:0:12} is not in this clone"
   fi
 }
 _cs_base_load() {
@@ -168,14 +192,15 @@ _cs_base_load() {
 # The worktree lookups are closeout's _co_wts_on (closeout.sh): `_co_wts_on <b> "$CS_ROOT"` is every
 # linked worktree on <b> but this checkout (closeout step 3a's set, byte for byte); with `all` it is
 # every holder of <b>, the primary included.
-# _cs_wt_class <wt> — one worktree: CS_C/W/X (safe ⇒ the salvage-then-remove command).
+# _cs_wt_class <wt> — one worktree: CS_C/W/X (safe ⇒ the salvage-then-remove command) and CS_WT_HEAD, the HEAD judged.
+CS_WT_HEAD=""
 _cs_wt_class() {
   local wt="$1" h dirty o="$CS_HEAD_OID"
   h="$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)"
+  CS_WT_HEAD="$h"
   if [ -z "$h" ]; then _cs_unsafe "worktree $wt: HEAD unreadable" "git -C $wt status"; return 0; fi
-  if ! _cs_anc "$h" "$o"; then
-    _cs_unsafe "worktree $wt: HEAD ${h:0:12} is not reachable from the merged head ${o:0:12} (unpushed commits)" \
-      "git -C $wt log --oneline ${o:0:12}..HEAD && git -C $wt push origin HEAD:refs/heads/$CS_HEAD_REF"; return 0
+  if ! _cs_contained "$wt" "$h"; then
+    _cs_unsafe "worktree $wt: HEAD $CS_LEFT" "${CS_LEFT_X:-git -C $wt log --oneline ${o:0:12}..HEAD && git -C $wt push origin HEAD:refs/heads/$CS_HEAD_REF}"; return 0
   fi
   if ! dirty="$(git -C "$wt" status --porcelain 2>/dev/null)"; then
     _cs_unsafe "worktree $wt: git status failed" "git -C $wt status"; return 0
@@ -213,7 +238,7 @@ _cs_probe_worktree() {
     [ -n "$wt" ] || continue
     _cs_wt_class "$wt"
     if [ "$CS_C" = safe ] && [ "$CS_CLEAN" = 1 ]; then
-      if _co_wt_remove "$wt"; then _cs_cleaned worktree "$wt" "$CS_W, salvage ok"; continue; fi
+      if _co_wt_remove "$wt" "$CS_WT_HEAD"; then _cs_cleaned worktree "$wt" "$CS_W, salvage ok"; continue; fi
       _cs_unsafe "worktree $wt: the salvage gate kept it $CO_WT_WHY" "git -C $wt status --ignored"
     fi
     if [ "$CS_C" = safe ]; then
@@ -254,13 +279,16 @@ _cs_probe_branch() {
     fi
     return 0
   fi
-  if ! _cs_anc "$tip" "$o"; then
-    _cs_unsafe "tip ${tip:0:12} is not reachable from the merged head ${o:0:12} (unpushed commits)" \
-      "git log --oneline ${o:0:12}..$b && git push origin $b"; return 0
+  if ! _cs_contained "$CS_ROOT" "$tip"; then
+    _cs_unsafe "tip $CS_LEFT" "${CS_LEFT_X:-git log --oneline ${o:0:12}..$b && git push origin $b}"; return 0
   fi
   CS_C=safe; CS_X="git branch -D $b"
   CS_W="tip ${tip:0:12} is an ancestor of merged head ${o:0:12}, checked out nowhere"
   [ "$CS_CLEAN" = 1 ] || return 0
+  # the proof is for $tip: a branch that moved while GitHub was read is judged again, never dropped
+  if [ "$(git rev-parse -q --verify "refs/heads/$b" 2>/dev/null)" != "$tip" ]; then
+    _cs_unsafe "$b moved while it was being checked (it was at ${tip:0:12})" "git log --oneline ${tip:0:12}..$b"; return 0
+  fi
   if git branch -D "$b" >/dev/null 2>&1; then _cs_cleaned branch "$b" "$CS_W"; CS_RESOLVED=1; return 0; fi
   _cs_unsafe "git branch -D $b refused" "git -C $CS_ROOT worktree list"
 }

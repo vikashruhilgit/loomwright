@@ -143,7 +143,8 @@ _co_stamped() {
 # worktree; else 1 with CO_WT_WHY set to the kept reason closeout prints after the path:
 # `still dirty after salvage[ (salvaged to <dir>)]`, `(gitignored salvage not verified: <verdict>)`
 # or `(git worktree remove refused)`. The caller owns the tip check (closeout: HEAD == merged head;
-# settle: HEAD an ancestor of it) — this function never reads the PR.
+# settle: HEAD an ancestor of it) — this function never reads the PR — and passes the HEAD it judged:
+# re-read here after the salvage, a HEAD that moved since keeps the worktree (`(HEAD moved …)`).
 # --ignored (af/39a): gitignored runtime content (worktree-salvage.sh's salvage
 # list, ign_salvage_list — the drain's records among it) is copied and verified
 # too; ANY last line but `ignored: ok <n>` — a
@@ -154,7 +155,7 @@ _co_stamped() {
 # worktrees it did not just drive, fails closed on such content. Honest limit.
 CO_WT_WHY=""
 _co_wt_remove() {
-  local wt="$1" salv co_verdict dirty co_ign
+  local wt="$1" head="$2" salv co_verdict dirty co_ign
   CO_WT_WHY=""
   salv="$(bash "$HERE/worktree-salvage.sh" "$wt" --reason "automate closeout" --ignored --allow-unsalvaged 2>/dev/null)"
   co_verdict="$(printf '%s\n' "$salv" | tail -n1)"
@@ -167,6 +168,8 @@ _co_wt_remove() {
     CO_WT_WHY="still dirty after salvage${salv:+ (salvaged to $salv)}"; return 1
   elif [ "$co_ign" != ok ]; then
     CO_WT_WHY="(gitignored salvage not verified: ${co_verdict:-no verdict})"; return 1
+  elif [ -z "$head" ] || [ "$(git -C "$wt" rev-parse -q --verify HEAD 2>/dev/null)" != "$head" ]; then
+    CO_WT_WHY="(HEAD moved while it was being checked; it was at ${head:0:12})"; return 1
   elif git worktree remove "$wt" >/dev/null 2>&1; then
     return 0
   fi
@@ -322,7 +325,7 @@ closeout() {
         continue
       fi
       # The salvage gate (worktree-salvage.sh --ignored, clean, `ignored: ok`) is _co_wt_remove's.
-      if _co_wt_remove "$wt"; then
+      if _co_wt_remove "$wt" "$wtip"; then
         wrem="${wrem:+$wrem, }$wt"
       else
         wkeep="${wkeep:+$wkeep, }$wt $CO_WT_WHY"

@@ -173,8 +173,8 @@ _lanes_fc_finalize() {
 #                  `drain_died` park or a `died` / `stalled` / `lost_to_reset` lane — handmerge.sh's
 #                  _lanes_hm_gate, after every check above): the owner's `keep` ⇒ `waiting — <lane> kept open
 #                  by the owner (AUT-MERGED)`; the PR not re-reading MERGED / its head unreadable ⇒ `waiting —
-#                  <lane> hand-merged: <why>`; lane commits the merged head leaves out (or a head the lane
-#                  clone lacks and cannot fetch) not covered by the owner's `close` salvage ⇒ the hold marker `<lanes_root>/
+#                  <lane> hand-merged: <why>`; lane commits the merged head leaves out (or a head that
+#                  could not be compared with the lane branch) not covered by the owner's `close` salvage ⇒ the hold marker `<lanes_root>/
 #                  <lane>.handmerge-hold` + `human — <lane> AUT-MERGED: … — ask the owner: lane-handmerge-decide
 #                  <lane_dir> close|keep`, never closed out; else ONE `hand-merged — <lane> was <parked <park>|
 #                  <dead state>>; the owner merged <pr> outside the run — closing it out[; dismissed findings
