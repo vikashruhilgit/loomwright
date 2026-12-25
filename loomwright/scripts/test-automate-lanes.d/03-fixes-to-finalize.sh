@@ -368,9 +368,13 @@ has "AB7b … and the last line says closeout was not run" "$(printf '%s\n' "$ou
 RAB10=".supervisor/requirements/t/ab10.md"; PRAB10="https://github.com/o/r/pull/60"
 ab_lane 10 "$RAB10" "$PRAB10"; L510="$ABL"; RFAB10="$ABRF"
 ab_rf "$RFAB10" 10 "$RAB10" "$PRAB10" awaiting_merge awaiting_merge
+mkdir -p "$L510/.supervisor/inbox/owner-notes"   # an owner note the lane never read (13b-lane-note.sh LN10 is the helper alone)
+printf '{"schema_version":1,"id":"note-20261225T120000Z-00000001","run_id":"r","note":"a","at":"2026-12-25T12:00:00Z"}\n' > "$L510/.supervisor/inbox/owner-notes/note-20261225T120000Z-00000001.json"
 out="$(STUB_MODE_LINE=off STUB_PR_STATE=MERGED ab lane-convert-ready "$L510")"; rc=$?
 check "AB8 mode off: the merged re-run exits 0 with the mode-off line (naming the state it reads) + the closeout summary" "$rc:$(printf '%s\n' "$out" | tail -n1)" \
   "0:lane-convert-ready: L10 reads done / awaiting_go (a re-run converts nothing) (metadata mode off — no metadata branch to push); closeout complete"
+check "AB8c … and the owner note it never read is named closed unread and moved to closed/" \
+  "$(printf '%s\n' "$out" | grep -c '^lane-convert-ready: L10 — owner note note-20261225T120000Z-00000001 closed unread')|$(ls "$L510/.supervisor/inbox/owner-notes/closed" 2>/dev/null)" "1|note-20261225T120000Z-00000001.json"
 check "AB8b … and the lane requirement is stamped" "$(ab_blocks "$L510/$RAB10")" 1
 
 # ---- E890: a lane parked escalated / failed / drain_died whose PR was closed unmerged reads `gone` ----

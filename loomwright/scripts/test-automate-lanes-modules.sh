@@ -51,7 +51,7 @@ SPLIT_SHA=c7d4f9a770326e6b6ebb975c5ac544f167c4667a
 SPLIT_MODS="common create launch relay remove notify-guards status-read park-leaks status readiness wave"
 # The expected function arms (`<sub>:<function>`) and modules — the test's OWN copies, so a dropped
 # or added arm / module fails check 1 / 2 rather than silently changing what is checked.
-ARMS="lane-create:lanes_create lane-launch:lanes_launch relay-hook:lanes_relay_hook lane-answer:lanes_answer
+ARMS="lane-create:lanes_create lane-launch:lanes_launch lane-note:lanes_note relay-hook:lanes_relay_hook lane-answer:lanes_answer
 lane-remove:lanes_remove lane-convert-ready:lanes_convert_ready lane-info:lanes_info lane-park:lanes_park
 lane-drain-check:lanes_drain_check init-check:lanes_init_check pick-guard:lanes_pick_guard
 branch-check:lanes_branch_check lane-status:lanes_status lane-feed:lanes_feed lane-readiness:lanes_readiness
@@ -59,7 +59,7 @@ validation-gate:lanes_validation_gate validation-runnable:lanes_validation_runna
 fleet-closeout:lanes_fleet_closeout lane-base-check:lanes_base_check lane-fill:lanes_fill lane-parallel:lanes_parallel_set parallel-resolve:lanes_parallel_resolve lane-catchup:lanes_catchup lane-handmerge-decide:lanes_handmerge_decide wave-plan:lanes_wave_plan run-owner-note:lanes_run_owner_note run-owner-rulings:lanes_run_owner_rulings phase-check:lanes_phase_check
 phase-launch:lanes_phase_launch phase-wait:lanes_phase_wait phase-answer:lanes_phase_answer
 scope-outside:lanes_scope_outside scope-diff:lanes_scope_diff lane-scope-check:lanes_scope_check lane-append-files:lanes_append_files lane-scope-decide:lanes_scope_decide lane-req-drift:lanes_req_drift lane-req-version:lanes_req_version lane-req-carry:lanes_req_carry merge-overlap:lanes_merge_overlap merge-overlap-policy:lanes_merge_overlap_policy merge-overlap-index:lanes_merge_overlap_index merge-overlap-landed:lanes_merge_overlap_landed _lane-run:lanes_run_wrapper _merge-hooks:_lanes_merge_hooks"
-MODS_WANT="common create launch relay remove notify-guards status-read park-leaks status evidence readiness wave wave-mode fill handmerge phase drift scope overlap ended stop-question"
+MODS_WANT="common create launch notes relay remove notify-guards status-read park-leaks status evidence readiness wave wave-mode fill handmerge phase drift scope overlap ended stop-question"
 USAGE_HEAD='# Usage (standalone: `bash automate-lanes.sh <subcmd> ...`):'
 MISSING_MSG='automate-lanes: missing module file: automate-lanes.d/'
 

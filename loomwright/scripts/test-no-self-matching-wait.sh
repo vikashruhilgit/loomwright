@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# run-self-tests: early
 # test-no-self-matching-wait.sh — every prompt that tells a spawned agent to run tests also tells it
 # how to WAIT on a long run without writing a wait that never ends.
 #

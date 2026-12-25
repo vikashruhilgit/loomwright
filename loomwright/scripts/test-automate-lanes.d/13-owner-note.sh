@@ -46,7 +46,7 @@ if [ "$(on_plines)" = 1 ] && [ "$(printf '%s' "${on_pl#*: }" | jq -j . 2>/dev/nu
 else bad "ON2b Progress line" "$(on_plines) line(s): ${on_pl:0:300}"; fi
 check "ON2c … no column-0 heading or bullet gained from the note, nothing it quotes executed" \
   "$(on_heads)|$(grep -c '^- \*\*Decision:\*\* drop' "$NF_RF" | tr -d ' ')|$([ -e "$SGR/on-pwned" ] && echo pwned || echo clean)" "$h0|0|clean"
-check "ON2d the note is consumed: moved out of the inbox to consumed/" "$(on_notes)|$(find "$ON_INBOX/consumed" -name "$on_id.json" 2>/dev/null | grep -c . | tr -d ' ')" "0|1"
+check "ON2d the note is handed over: moved out of the inbox to handed/ (consumed/ once the lane reports back)" "$(on_notes)|$(find "$ON_INBOX/handed" -name "$on_id.json" 2>/dev/null | grep -c . | tr -d ' ')" "0|1"
 
 # ON3 — consumed exactly once: the next resume neither records nor hands it again
 out="$(nf_resume on-1)"   # the same session (its PICK lock is re-entrant)

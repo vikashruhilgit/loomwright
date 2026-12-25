@@ -39,6 +39,13 @@
 #        session, re-checked; unresolvable or failing the check ⇒ refused, never the shared dir. Each launch then
 #        seeds that dir's state.md (build-state.sh --seed) before the session starts
 #   lane-launch <lane_dir> --host-denied '<reason>'      record a host-refused spawn as blocked_launch
+#   lane-note <lane_dir> --note-file <path> [--id <caller id>]   the owner's note for a lane that is WORKING: queued without
+#        touching its session, handed to the lane when its current step ends; its PR does not merge through the gate
+#        before the lane has reported back. `lane-note: NOTE_QUEUED — <lane> — <id> — …` (exit 0; the same --id again
+#        answers with the first note) · `ALREADY_MERGED — <lane> — <pr>` (6) · `NOTE_UNDELIVERED — <lane> —
+#        no_such_lane|note_invalid|id_invalid|id_reused|run_done|question_pending|not_running|driver_too_old|
+#        lane_busy|merge_in_progress|merge_state_unreadable|inbox_unwritable|queue_failed — …` (5). Starts nothing, so no
+#        owner command (notes.sh)
 #   relay-hook                                           PreToolUse / PermissionRequest hook (stdin: hook JSON)
 #   lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>] [--answered-by owner] [--without-gate-optout]
 #        [--answer <label> [--note-file <path>] [--selection <n,m>] | --answers-file <path>]
@@ -73,7 +80,9 @@
 #        defer, Drop ⇒ drop (stop-question.sh _lanes_stop_answer)
 #   lane-remove <lane_dir> [--stop] [--abandon]          guarded removal (salvages first); --abandon on a
 #        `gone` lane stamps ABANDONED and pushes the lane's metadata through trail-pr's evidence gate;
-#        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); on a single-lane
+#        an unpushed-metadata refusal names the paths (`meta-sync.sh status --paths`); --stop ends the driver, then
+#        the lane's phase session (phase.sh _lanes_phases_end; so does a TERM to the lane's _lane-run wrapper alone),
+#        and a plain lane-remove refuses while either runs; on a single-lane
 #        parent (`## Run Config` `- parallel: 1`) it first appends `fleet closeout: <lane> tokens TOTAL=<n>`
 #        to the parent `## Progress` unless that lane already has one
 #   lane-convert-ready <lane_dir> [--hand-merged]        wave end: ready_for_release → awaiting_merge, then
@@ -253,9 +262,12 @@
 #   <lane>/.supervisor/inbox/questions/superseded/<tool_use_id>.json   an abandoned question, moved there by
 #                                       relay-hook when the lane asks a newer one (+ `superseded_by`,
 #                                       `superseded_at`); kept as the record, never pending, never answerable
-#   <lane>/.supervisor/inbox/owner-notes/<id>.json          written by lane-launch --resume-run --owner-note-file
-#                                       (the owner's note, verbatim; never an owner command); the lane's driver
-#                                       moves it to consumed/ (or rejected/) once it has recorded it
+#   <lane>/.supervisor/inbox/owner-notes/<id>.json          written by lane-launch --resume-run --owner-note-file or
+#                                       lane-note (the owner's note, verbatim; never an owner command); the lane's
+#                                       driver moves it to handed/, consumed/ or rejected/, a close-out to closed/
+#                                       (automate-helpers.d/owner-notes.sh names the folders)
+#   <lanes root>/<lane>.takes-notes     lane-launch: this lane's driver looks for notes while it works (lane-note)
+#   <lanes root>/<lane>.notes.json      a removed lane's notes, for lane-status and a repeated lane-note --id
 #   <lane>/.supervisor/inbox/answers/<tool_use_id>.json     written by lane-answer (`source: "human"`), or by
 #                                       relay-hook ITSELF — the lane's own hook, not the coordinator — for a
 #                                       policy answer (`source: "policy"`, `policy_sha`, `gate`, `via: "policy"`)
@@ -383,7 +395,7 @@
 # Test seams: LOOMWRIGHT_LANES_META_SYNC (meta-sync.sh path), LOOMWRIGHT_LANES_SETUP_MEMORY
 # (setup-memory.sh path), LOOMWRIGHT_LANES_HELPERS (automate-helpers.sh path),
 # LOOMWRIGHT_LANES_INIT_WAIT_S (default 15: wait for the session id), LOOMWRIGHT_LANES_STOP_GRACE_S
-# (default 60: TERM→KILL grace for --stop), LOOMWRIGHT_MACHINE_LOAD_CMD, LOOMWRIGHT_LANE_RECHECK_S,
+# (default 60: TERM→KILL grace for --stop, per process: the driver, then each phase), LOOMWRIGHT_MACHINE_LOAD_CMD, LOOMWRIGHT_LANE_RECHECK_S,
 # LOOMWRIGHT_GH_BIN, LOOMWRIGHT_LANES_CI_SLOT, LOOMWRIGHT_LANES_PGREP, LOOMWRIGHT_LANES_PS (the --leaks
 # claude-p process table), LOOMWRIGHT_LANES_LSOF / LOOMWRIGHT_LANES_PROC (its working-directory readers),
 # LOOMWRIGHT_LANES_CAFFEINATE,
@@ -404,10 +416,14 @@
 # - create.sh: lanes_create (`lane-create`)
 # - launch.sh: _lanes_regime_ok … _lanes_last_result — the launch contract: regime, admission, the
 #    launch lock, gate opt-out carry, spawn, the `_lane-run` wrapper, lanes_launch (`lane-launch`)
+# - notes.sh: _lanes_note_check, _lanes_note_prepare, _lanes_notes_mark, _lanes_notes_of / _lanes_notes_doc,
+#    _lanes_notes_end / _lanes_notes_shut, lanes_note — owner notes: written and scrubbed, `lane-note` for a working
+#    lane, each lane's `notes` in lane-status, and the ones a lane never read named when it ends.
 # - relay.sh: _lanes_hook_root … _lanes_deliver_pending — lanes_relay_hook (`relay-hook`), policy answers,
 #    answer validation, lanes_answer (`lane-answer`, `--deliver-pending`)
 # - remove.sh: _lanes_stop_pid … lanes_convert_ready — lanes_remove (`lane-remove`, its refusals,
-#    `--abandon`'s metadata push), lanes_convert_ready (`lane-convert-ready`)
+#    `--abandon`'s metadata push), _lanes_sg_remove (lane-scope-decide defer / drop: its refusals and lock),
+#    lanes_convert_ready (`lane-convert-ready`)
 # - notify-guards.sh: _lanes_click_action … lanes_branch_check — lanes_park_notify (`lane-park-notify`),
 #    lanes_info (`lane-info`), lanes_init_check (`init-check`), lanes_pick_guard (`pick-guard`),
 #    lanes_branch_check (`branch-check`)
@@ -547,6 +563,9 @@ _lanes_source create || { return 1 2>/dev/null || exit 1; }
 # >>> automate-lanes.d/launch.sh
 _lanes_source launch || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/launch.sh
+# >>> automate-lanes.d/notes.sh
+_lanes_source notes || { return 1 2>/dev/null || exit 1; }
+# <<< automate-lanes.d/notes.sh
 # >>> automate-lanes.d/relay.sh
 _lanes_source relay || { return 1 2>/dev/null || exit 1; }
 # <<< automate-lanes.d/relay.sh
@@ -608,6 +627,7 @@ lanes_main() {
   case "$sub" in
     lane-create) lanes_create "$@" ;;
     lane-launch) lanes_launch "$@" ;;
+    lane-note) lanes_note "$@" ;;
     relay-hook) lanes_relay_hook "$@" ;;
     lane-answer) lanes_answer "$@" ;;
     lane-remove) lanes_remove "$@" ;;

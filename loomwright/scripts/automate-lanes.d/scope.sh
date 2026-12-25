@@ -156,7 +156,7 @@ lanes_scope_diff() {
 #              (`current-wave`), the clone removed and its table state set `abandoned` — so no lane claims the item
 #              (backlog's in_flight, pick-guard) — and two parent lines. The parent Queue row stays `- [ ]`, so the
 #              next `plan-waves` plans it into a later wave. No ABANDONED stamp, no metadata push (nothing ran).
-#              Keeps lane-remove's process, question and merge-watcher refusals, not its metadata one: a held lane's
+#              Keeps lane-remove's process, phase-session, question and merge-watcher refusals, not its metadata one: a held lane's
 #              run file is always unpushed in branch mode (that refusal would block every defer); salvage keeps it.
 #   drop       `--gate LP-SCOPE` only (the owner's Stop): removed exactly like defer, then the parent Queue row is
 #              checked off `# skipped:` so no later wave re-plans it. Prints `remaining: <n>`; the coordinator then runs
@@ -487,14 +487,7 @@ lanes_scope_decide() {
       tail="(serialized after $after — merged PR #$num head ${sha:0:12})"
       line="$LN_LANE serialized after $after — merged $after's PR #$num exact head ${sha:0:12} into $br" ;;
     defer|drop)
-      m="$(_lanes_pending_question "$LN_INBOX")" && { _sgr "awaiting_input — unanswered question $m; nothing written"; return 1; }
-      m="$(_lanes_live_watchers "$LN_DIR")"; [ -z "$m" ] || { _sgr "live merge watcher (pid ${m%%"$tab"*}); nothing written"; return 1; }
-      [ -z "$(git -C "$LN_DIR" status --porcelain 2>/dev/null)" ] || { _lanes_remove_event "dirty working tree"; _sgr "dirty working tree — nothing written"; return 1; }
-      for br in $(git -C "$LN_DIR" for-each-ref --format='%(refname:short)' refs/heads 2>/dev/null); do
-        m="$(git -C "$LN_DIR" rev-list --count "$br" --not --remotes=origin 2>/dev/null)" || m=""
-        case "$m" in 0) ;; *) _lanes_remove_event "branch $br: ${m:-an unreadable count of} commit(s) not on origin"; _sgr "branch $br: ${m:-an unreadable count of} commit(s) not on origin — nothing written"; return 1 ;; esac
-      done
-      _lanes_sg_defer "$dec"; return $? ;;
+      _lanes_sg_remove "$dec"; return $? ;;   # remove.sh: the refusals and the removal, under the launch lock
   esac
   # a widening is accepted only by an answer that listed it: LP-SCOPE or AUT-OVERLAP (never AUT-DRIFT alone)
   wg=""; if _sg_gate LP-SCOPE; then wg=LP-SCOPE; elif _sg_gate AUT-OVERLAP; then wg=AUT-OVERLAP; fi
@@ -528,6 +521,7 @@ _lanes_sg_defer() {
     else out="$(bash "$HELPERS" current-wave "$prf" --wave null 2>&1 </dev/null)"; fi \
       || { _sgr "current-wave failed ($(printf '%s\n' "$out" | head -1)) — the lane is kept (salvage $sv)"; return 1; }
   fi
+  _lanes_notes_end lane-scope-decide   # notes.sh
   rm -rf "$LN_DIR" || { _sgr "could not remove $LN_DIR"; return 1; }
   _lt_set "$LN_TABLE" "$LN_LANE" 8 abandoned || echo "lane-scope-decide: WARNING — the lane table state could not be set" >&2
   bash "$HELPERS" progress-append "$prf" "lane abandoned: $LN_LANE ($LN_RUN) — deferred to the next wave by $by; salvage kept at <primary>-lanes/$LN_PARENT/salvage/${sv##*/}" >/dev/null 2>&1 </dev/null \

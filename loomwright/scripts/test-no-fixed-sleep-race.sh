@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# run-self-tests: early
 # test-no-fixed-sleep-race.sh — lint-as-self-test (iq02 T07): no NEW fixed `sleep <literal>` lands in a
 # self-test unnoticed. A fixed sleep followed by an assertion on async output is a race (S6: `sleep
 # 0.3` before reading a background stub's log failed under a loaded pool and cost a full suite run);

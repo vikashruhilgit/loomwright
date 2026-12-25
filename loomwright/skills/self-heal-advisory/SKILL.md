@@ -364,7 +364,8 @@ while heal_iterations < max_heal_iterations:
       heal_remaining_issues = len(unfixed after itemise_unfixed's description dedupe) + len(rule_findings) + len(ci_findings)
       itemise_unfixed(unfixed)
       post findings to PR as comment (gh pr comment)   # pending_human first under "Needs a human decision",
-                                                       # then the still-unfixed at-floor issues, rule_findings and ci_findings
+                                                       # then the still-unfixed at-floor issues, rule_findings and ci_findings;
+                                                       # a `file: environment` item opens it: the PR was not reviewed, and why (its description)
       break
     pending_human = human_issues
     record_decision(phase: SELF_HEAL, decision: "needs_human: fixing {len(other_fixable)} other at-floor finding(s) before escalating",

@@ -22,7 +22,9 @@
 #                      scripts/validate-version.sh line with its argument, and each
 #                      `loomwright/scripts/<x>.sh --check` line), plus (b) every planned self-test
 #                      carrying the exact line `# run-self-tests: early` (selected by
-#                      `run-self-tests.sh --select-marked early` — one marker parser). A red early
+#                      `run-self-tests.sh --select-marked early` — one marker parser). A test that
+#                      reads EVERY script or doc needs that line: no changed file's name maps to it, so
+#                      without it --affected skips it (test-ci-local.sh (RG) lists them). A red early
 #                      entry ends the run at once: every early failure is printed (all of them run),
 #                      the PASS stamp for the key is removed, the verdict is `ci-local: FAIL … early
 #                      gates failed; pool skipped`, exit 1 — in seconds instead of after the whole

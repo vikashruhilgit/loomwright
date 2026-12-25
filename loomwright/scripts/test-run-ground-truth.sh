@@ -48,7 +48,7 @@
 #       verdict mapping (B3, B8), plugin absent (B4), refusals and unreadable verdicts (B5),
 #       --no-cmd still runs verify: (B6), `plan --base` and `run` on the printed folder only (B7),
 #       no stamp needed (C2), the `Verify:` counts line + verify_counts (C4), and a verify: FAIL
-#       stays an advisory finding with gate-eval at nine conditions, the eighth merge overlap, the ninth base-current (C5).
+#       stays an advisory finding with gate-eval at ten conditions, the eighth merge overlap, the ninth base-current, the tenth owner notes (C5).
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -1116,7 +1116,7 @@ jV7f="$(gt_json "$( cd "$VP" && SELVEDGE_BIN="$STUB" STUB_LOG="$VP/stub.log" STU
   && ok "(v-B7f) plan prints a folder that does not exist => verify_refused, run never called" \
   || no "(v-B7f) got: $jV7f"
 
-echo "  -- (v-C5) a verify: FAIL stays advisory; gate-eval keeps its nine conditions (cond 8 merge overlap, Studio D80; cond 9 base-current)"
+echo "  -- (v-C5) a verify: FAIL stays advisory; gate-eval keeps its ten conditions (cond 8 merge overlap, Studio D80; cond 9 base-current; cond 10 owner notes)"
 VP="$(vproj c5)"
 oC5="$( cd "$VP" && SELVEDGE_BIN="$STUB" STUB_LOG="$VP/stub.log" STUB_VERDICTS=FAIL STUB_RUN_RC=1 bash "$RUN" --check 'verify: the total reads 6' 2>/dev/null )"
 nC5="$(gt_nested "$oC5")"
@@ -1140,14 +1140,15 @@ else
   ge_hits="$(printf '%s\n' "$ge_body" | grep -nE 'ground_truth|GROUND_TRUTH|verify_counts|selvedge|verify:' || true)"
   ge_last="$(head -n $((ge_start-1)) "$AH" | grep -E '^#   cond [0-9]+ ' | tail -n 1 | awk '{print $3}')"
   # cond 8 is merge overlap (Studio D80); cond 9 is base-current under the merge lock (rolling-pool item 2, a
-  # deliberate gate change); a tenth condition — e.g. a verify: input — still fails this pin
+  # deliberate gate change); cond 10 is the lane's open owner notes (lane-note, a deliberate gate change); an eleventh — e.g. a verify: input — still fails this pin
   ge_eight="$(head -n $((ge_start-1)) "$AH" | grep -E '^#   cond 8' | grep -c 'Studio D80.*live parallel wave' || true)"
   ge_ninth="$(head -n $((ge_start-1)) "$AH" | grep -E '^#   cond 9 ' | grep -c 'INSIDE the per-base merge lock' || true)"
   ge_ten="$(head -n $((ge_start-1)) "$AH" | grep -cE '^#   cond ([1-9][0-9])' || true)"
-  if [ -n "$ge_body" ] && [ -z "$ge_hits" ] && [ "$ge_last" = "9" ] && [ "$ge_eight" = "1" ] && [ "$ge_ninth" = "1" ] && [ "$ge_ten" = "0" ]; then
-    ok "(v-C5c) gate_eval names no ground_truth/verify input; its header's conditions end at cond 9, base-current (cond 8 merge overlap), and there is no cond 10"
+  ge_note="$(head -n $((ge_start-1)) "$AH" | grep -E '^#   cond 10 ' | grep -c 'owner note' || true)"
+  if [ -n "$ge_body" ] && [ -z "$ge_hits" ] && [ "$ge_last" = "10" ] && [ "$ge_eight" = "1" ] && [ "$ge_ninth" = "1" ] && [ "$ge_ten" = "1" ] && [ "$ge_note" = "1" ]; then
+    ok "(v-C5c) gate_eval names no ground_truth/verify input; its header's conditions end at cond 10, owner notes (cond 8 merge overlap, cond 9 base-current), and there is no cond 11"
   else
-    no "(v-C5c) gate_eval hits='$ge_hits' last-cond='$ge_last' cond8-merge-overlap-lines=$ge_eight cond9-base-current-lines=$ge_ninth cond10+-lines=$ge_ten"
+    no "(v-C5c) gate_eval hits='$ge_hits' last-cond='$ge_last' cond8-merge-overlap-lines=$ge_eight cond9-base-current-lines=$ge_ninth cond10+-lines=$ge_ten cond10-owner-note-lines=$ge_note"
   fi
 fi
 

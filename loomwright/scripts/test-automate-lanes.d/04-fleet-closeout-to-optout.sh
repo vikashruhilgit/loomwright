@@ -483,6 +483,9 @@ sl_drf "t2 picked reqs/a.md" "t3 owned drain started — a @ b" "t4 owned drain 
 has "SL8d two fix-now re-drains ⇒ violation" "$(sl lane-drain-check "$SLD")" "drain-guard: violation — 2 fix-now re-drains after the last picked line (at most 1)"
 sl_drf "t2 picked reqs/a.md" "t4 drain READY"
 has "SL8e no owned drain after the last picked ⇒ violation" "$(sl lane-drain-check "$SLD")" "drain-guard: violation — 0 owned drain(s) after the last picked line"
+sl_drf "t2 picked reqs/a.md" "t3 owned drain started — a @ b" "t4 owned drain started (owner note) — a @ c" "t5 owned drain started (lane catch-up) — a @ d" "t6 owned drain started (base re-pass) — a @ e"
+check "SL8e2 the same drain's next rounds (owner note, lane catch-up, base re-pass) are not second drains ⇒ ok" "$(sl lane-drain-check "$SLD")" \
+  "drain-guard: ok — 1 owned drain(s), no dispatch marker, no config backup"
 # SL8k-n the drain-start line is matched after one OPTIONAL timestamp token, colon form tolerated
 sl_drf "t2 picked reqs/a.md" "t3 owned drain started: /review-pr x --until-mergeable @ b"
 check "SL8k a colon-form drain start (legacy run files) ⇒ ok, 1 drain" "$(sl lane-drain-check "$SLD")" \

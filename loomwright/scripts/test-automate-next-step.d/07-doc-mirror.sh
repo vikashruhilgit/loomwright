@@ -11,8 +11,8 @@ docdos="$(grep -E '^\| `[a-z]+` \| ' "$DOC" | sed -n 's/^| `\([a-z]*\)` | .*/\1/
 # the spawn's `what` values (automate-speed/09 added "launch pad phase"): the driver's emitters vs the doc's spawn row
 whats="$(grep -oE 'what: "[^"]+"' "$DRIVER" | sed 's/^what: //' | tr -d '"' | env LC_ALL=C sort -u | tr '\n' '|')"
 docwhats="$(grep -E '^\| `spawn` \| ' "$DOC" | grep -oE '`"[^"`]+"`' | tr -d '`"' | env LC_ALL=C sort -u | tr '\n' '|')"
-[ "$whats" = "/autonomous run|base re-pass|fix-now re-drain|lane catch-up|launch pad phase|owned drain|push retry|settle re-drain|validation run|" ] && [ "$docwhats" = "$whats" ] \
-  && ok "D: the spawn's what values (/autonomous run | base re-pass | fix-now re-drain | lane catch-up | launch pad phase | owned drain | push retry | settle re-drain | validation run) — emitter and doc agree" \
+[ "$whats" = "/autonomous run|base re-pass|fix-now re-drain|lane catch-up|launch pad phase|owned drain|owner note|push retry|settle re-drain|validation run|" ] && [ "$docwhats" = "$whats" ] \
+  && ok "D: the spawn's what values (/autonomous run | base re-pass | fix-now re-drain | lane catch-up | launch pad phase | owned drain | owner note | push retry | settle re-drain | validation run) — emitter and doc agree" \
   || no "D: what values: driver '$whats' vs doc '$docwhats'"
 # the spawn row's last column (what each spawn reports back) names every `what` the driver emits, so a new spawn
 # cannot ship with its report shape undocumented there

@@ -258,17 +258,27 @@ _lanes_state_sup() (
 # ---- shared liveness helper (lane-remove, pick-guard; Subtask 2's lane-status reuses it) ------------
 # lanes_proc_alive <pid> <pid_start> <lane_dir> — 0 only for a VERIFIED live lane process.
 lanes_proc_alive() {
-  local pid="${1:-}" st="${2:-}" dir="${3:-}" cur cmd
+  local pid="${1:-}" st="${2:-}" dir="${3:-}" cur
   case "$pid" in ''|-|*[!0-9]*) return 1 ;; esac
   command -v ps >/dev/null 2>&1 || return 0   # cannot verify ⇒ treat as alive (callers are gates)
   cur="$(ps -o lstart= -p "$pid" 2>/dev/null | _trim_ws)"
   [ -n "$cur" ] || return 1
   [ "$cur" = "$(printf '%s' "$st" | _trim_ws)" ] || return 1
-  cmd="$(ps -ww -o command= -p "$pid" 2>/dev/null)"
-  case "$cmd" in
-    *"automate-lanes.sh _lane-run $dir "*|*"automate-lanes.sh _lane-run $dir") return 0 ;;
+  _lanes_proc_cmd "$pid" "$dir"
+}
+# _lanes_proc_cmd <pid> <lane_dir> — 0 when that process runs the lane's wrapper command line.
+_lanes_proc_cmd() {
+  case "$(ps -ww -o command= -p "$1" 2>/dev/null)" in
+    *"automate-lanes.sh _lane-run $2 "*|*"automate-lanes.sh _lane-run $2") return 0 ;;
   esac
   return 1
+}
+# _lanes_proc_unproven <pid> <pid_start> <lane_dir> — 0 when the recorded pid runs this lane's wrapper but its start time
+# reads differently (`ps` prints it in the caller's language and time zone). Not proven, so never signalled; a caller that
+# deletes the clone refuses on it.
+_lanes_proc_unproven() {
+  case "${1:-}" in ''|-|*[!0-9]*) return 1 ;; esac
+  ! lanes_proc_alive "$1" "$2" "$3" && _lanes_proc_cmd "$1" "$3"
 }
 
 # _lanes_trip_live <trip file> — 0 when the memory-guard trip file (lane-sampler.sh) holds new launches:
