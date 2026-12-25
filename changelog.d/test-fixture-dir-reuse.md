@@ -1,3 +1,0 @@
-<!-- bump: patch -->
-Two self-tests give every fixture its own directory, so a repeated random number can no longer fail CI
-`test-machine-load.sh` named each fixture `/proc` directory with `$RANDOM` and created it with `mkdir -p`. When a number repeated, a later call read an earlier call's `loadavg` and `meminfo`, so the "empty /proc" check saw a loaded machine and the required `ci` check failed at random. Every call now gets a new directory from `mktemp -d`. The ready files in `test-proc-registry.sh` had the same weakness, where a repeated name ended a wait before the fixture was ready, and got the same fix. Only tests changed.
