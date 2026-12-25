@@ -34,6 +34,13 @@
 #   R7  hooks.json gains no leaf calling config-integrity.sh
 #   plus: status precedence, usage errors (exit 2), the log never creates .supervisor/, --help
 #
+# The part-08b legs (config-integrity.d/) are covered by the parts in test-config-integrity.d/, sourced
+# by this file in TCI_PARTS order and sharing its helpers and counters (not separate suites). Each
+# part's header lists the acceptance ids of the 08b brief it covers:
+#   01-plugins-marketplaces  the plugin / marketplace legs, the approve sections, the content hash and
+#                            its schema-doc fixture tree, the leg framework (H1-H3/H5/H6 plugin halves,
+#                            E2, R1 plugin / marketplace / settings sources, R2 (a) (b) (f), D1 hash basis)
+#
 # THE SEVEN MUTATIONS of R6 and the suite that pins each:
 #   (a)  an unreadable version treated as `ok`           — this suite (R1 garbage / fail / hang / no claude)
 #   (b)  the floor leg skipped when the file is `absent` — this suite (E1)
@@ -489,6 +496,18 @@ ci "$FLOOR" check --project;               eq "--project with no value: exit 2" 
 ci "$FLOOR" --help;                        eq "--help exit 0" 0 "$RC"
 has "--help prints the header" "$OUT" "CONFIG_INTEGRITY_CHECK"
 ( . "$CI"; declare -F ci_check >/dev/null ) && ok "sourcing defines the functions and runs nothing" || no "sourcing failed"
+
+# ---- the part-08b legs: test-config-integrity.d/<part>.sh, listed by name (never globbed) ----
+TCI_D="$HERE/test-config-integrity.d"
+TCI_PARTS="01-plugins-marketplaces"
+for _tci_p in $TCI_PARTS; do
+  if [ -f "$TCI_D/$_tci_p.sh" ] && [ -r "$TCI_D/$_tci_p.sh" ]; then
+    # shellcheck source=/dev/null
+    . "$TCI_D/$_tci_p.sh"
+  else
+    no "missing test part: test-config-integrity.d/$_tci_p.sh"
+  fi
+done
 
 echo ""
 echo "test-config-integrity: $PASS passed, $FAIL failed"

@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "plugins": {
+    "fixplug@fixmkt": [
+      {
+        "scope": "user",
+        "installPath": "@FIXPLUG_ROOT@",
+        "version": "1.0.0",
+        "gitCommitSha": "0000000000000000000000000000000000000000",
+        "installedAt": "2026-12-25T00:00:00.000Z",
+        "lastUpdated": "2026-12-25T00:00:00.000Z"
+      }
+    ],
+    "other@fixmkt": [
+      {
+        "scope": "user",
+        "installPath": "@OTHER_ROOT@",
+        "version": "2.0.0",
+        "gitCommitSha": "1111111111111111111111111111111111111111",
+        "installedAt": "2026-12-25T00:00:00.000Z",
+        "lastUpdated": "2026-12-25T00:00:00.000Z"
+      }
+    ],
+    "disabled@fixmkt": [
+      {
+        "scope": "user",
+        "installPath": "@OTHER_ROOT@",
+        "version": "3.0.0",
+        "gitCommitSha": "2222222222222222222222222222222222222222",
+        "installedAt": "2026-12-25T00:00:00.000Z",
+        "lastUpdated": "2026-12-25T00:00:00.000Z"
+      }
+    ]
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "fixmkt": {
+    "source": {"source": "github", "repo": "example/fixmkt"},
+    "installLocation": "@MARKETPLACE_ROOT@",
+    "lastUpdated": "2026-12-25T00:00:00.000Z"
+  }
+}

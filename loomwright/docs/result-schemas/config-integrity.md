@@ -33,7 +33,40 @@ config-integrity.sh approve [--project <root>] [--confirm]
 | `approved_file` | string | `present` \| `absent` \| `malformed` \| `unreadable` \| `unset` (no `HOME`) \| `not_checked` |
 | `message` | string \| null | One line naming the first item and the fix (update Claude Code, start with the plugin and without `--bare`, or run `config-integrity.sh approve` in the owner's terminal); `null` on `match` / `absent` |
 
-When `jq` is missing the script prints a fixed `unreadable` document (`items: [{kind: "tool", name: "jq", why: "missing"}]`, both legs `not_checked`) without jq and exits 1.
+When `jq` is missing the script prints a fixed `unreadable` document (`items: [{kind: "tool", name: "jq", why: "missing"}]`, every leg `not_checked`, `hosts: {}`) without jq and exits 1.
+
+### The plugin content hash
+
+Every `plugin` item records `content_hash`: a SHA-256 over the plugin root's file tree, so one changed byte anywhere under the root (a hook script, a bundled `hooks/hooks.json` or `.mcp.json`, any nested file) is `changed`. The basis, computed by `config-integrity.d/plugins.sh` `ci_content_hash`:
+
+1. Under the root, list every **regular file** and every **symlink**, leaving out every entry named `.git` (a directory or a file, at any depth) and everything under it. Symlinks are never followed, so a link to a directory adds one line and nothing under its target. Other entry types (fifos, sockets, devices) add nothing.
+2. One line per entry: `<sha256>  <relpath>` — 64 lowercase hex digits, **two spaces**, the path relative to the root with no leading `./`. For a regular file `<sha256>` is the SHA-256 of its bytes; for a symlink it is the SHA-256 of its **target string** (the bytes `readlink` prints, no trailing newline), never of the file it points to.
+3. Sort the lines in **C byte order** (`LC_ALL=C sort`, whole lines) and end each line, the last included, with one newline.
+4. `content_hash` = the SHA-256 of those lines, as 64 lowercase hex digits.
+
+A root that cannot be listed, a file that cannot be read, a link whose target cannot be read, or a name holding a newline or a backslash (the line basis cannot carry it) makes the item `unreadable`, never `match`. Hashing runs one `find` per entry type and one batched hasher run per type, never one process per file, so the SessionStart `--report` call stays inside its budget.
+
+**Fixture tree.** `scripts/fixtures/config-integrity/hash-basis/` holds `a.txt` (`alpha` + newline), `Upper.txt` and `lower.txt` (both `same` + newline: equal hashes, so only C byte order puts `Upper.txt` first) and `dir with space/b.txt` (`beta` + newline). The self-test adds a symlink `link` → `a.txt` and a `.git/HEAD` file (left out), since git cannot commit a nested `.git/`. Its sorted lines:
+
+```
+18b7cb099a9ea3f50ba899b5ba81e0d377a5f3b16f8f6eeb8b3e58cd4692b993  link
+a6328afc76e9db71da297ebff4b0d3e7a7eb3b01d917c05a6573fef121b6ecb6  Upper.txt
+a6328afc76e9db71da297ebff4b0d3e7a7eb3b01d917c05a6573fef121b6ecb6  lower.txt
+b6a98d9ce9a2d9149288fa3df42d377c3e42737afdcdaf714e33c0a100b51060  a.txt
+f2c82decdd7181cf98945929a62598db7e6b477e11f6e0eb0ae97020eff151ad  dir with space/b.txt
+```
+
+Fixture-tree content_hash: `fe230e8fc516b003fc0933bae0ed6a21c30dae9048b09224a42588c8fef993dd`
+
+Recompute it by hand from inside the built tree (`shasum -a 256` or `sha256sum`):
+
+```
+{ find . -name .git -prune -o -type f -exec shasum -a 256 {} + | sed 's#  \./#  #'
+  printf '%s  %s\n' "$(printf '%s' "$(readlink link)" | shasum -a 256 | cut -d' ' -f1)" link
+} | LC_ALL=C sort | shasum -a 256 | cut -d' ' -f1
+```
+
+`test-config-integrity.sh` asserts that `ci_content_hash` and this recomputation both equal the hash above.
 
 ### The hooks-live marker
 
