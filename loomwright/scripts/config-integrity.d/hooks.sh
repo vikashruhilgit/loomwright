@@ -13,10 +13,18 @@
 #              (shell form), or the compact JSON array `[command, args…]` (exec form, `args` set); any
 #              other handler type, its compact JSON with keys sorted and `timeout` left out (the
 #              timeout is never identity)
-#   scriptword the file a command hook names: the first word, or for an interpreter (bash sh zsh dash
-#              ksh python python3 node ruby perl) its first non-flag argument. Words split as a shell
-#              would on blanks and quotes (never eval'd); `${CLAUDE_PROJECT_DIR}` / `$CLAUDE_PROJECT_DIR`
-#              read as the project root and a leading `~/` as HOME
+#   hwords     a command hook's words: exec form `[command, args…]`, else the shell form split as a
+#              shell would on blanks and quotes (never eval'd)
+#   expand     `${CLAUDE_PROJECT_DIR}` / `$CLAUDE_PROJECT_DIR` read as the project root, `${HOME}` /
+#              `$HOME` and a leading `~/` as HOME
+#   nameword   the word the item is named by: the command word, or for an interpreter (sources.sh
+#              `isinterp`) its first `scriptish` argument that expands to an absolute path, else its first
+#              `scriptish` argument, else the interpreter itself — never a flag's value
+#   scriptslot the `script` path: the command word, or an interpreter's first `scriptish` argument that
+#              expands to an absolute path, expanded ("" when not absolute)
+#   abswords   every OTHER word that expands to an absolute path (an interpreter word itself and the
+#              target of an output redirection `>` / `>>` / `2>` / `&>` excepted), in order, once each:
+#              the files the hook also runs or reads, hashed into `files`
 ci_hook_jq_defs() {
   printf '%s' '
 def hooksbad: (.doc | has("hooks")) and ((.doc.hooks | type) != "object"
@@ -31,13 +39,24 @@ def body: if (.type // "command") == "command"
   else (del(.timeout) | to_entries | sort_by(.key) | from_entries | tojson) end;
 def words: [scan("(?:\"[^\"]*\"|\u0027[^\u0027]*\u0027|[^\\s\"\u0027])+")
             | gsub("\"(?<a>[^\"]*)\"|\u0027(?<b>[^\u0027]*)\u0027"; "\(.a // .b // "")")];
+def hwords: if (.args | type) == "array" then [.command] + .args else (.command | words) end;
 def expand($root; $home): (if $root != "" then gsub("\\$\\{CLAUDE_PROJECT_DIR(:-[^}]*)?\\}|\\$CLAUDE_PROJECT_DIR"; $root) else . end)
-  | if startswith("~/") and $home != "" then $home + .[1:] else . end;
-def scriptword: (if (.args | type) == "array" then [.command] + .args else (.command | words) end) as $w
-  | ($w[0] // "") as $c
-  | if (["bash", "sh", "zsh", "dash", "ksh", "python", "python3", "node", "ruby", "perl"] | any(. == ($c | split("/") | last)))
-    then ([$w[1:][] | select(startswith("-") | not)] | .[0])
-    else $c end;
+  | if $home != "" then gsub("\\$\\{HOME\\}|\\$HOME(?![A-Za-z0-9_])"; $home) | (if startswith("~/") then $home + .[1:] else . end)
+    else . end;
+def absarg($root; $home): first(.[1:][] | select(scriptish and (expand($root; $home) | startswith("/"))));
+def nameword($root; $home): hwords as $w | ($w[0] // "") as $c
+  | if $c | isinterp then ($w | absarg($root; $home)) // first($w[1:][] | select(scriptish)) // $c else $c end;
+def scriptslot($root; $home): hwords as $w | ($w[0] // "") as $c
+  | (if $c | isinterp then ($w | absarg($root; $home)) // "" else $c end)
+  | expand($root; $home) | if startswith("/") then . else "" end;
+def abswords($root; $home): hwords as $w | ($w[0] // "" | isinterp) as $ip
+  | reduce range(0; $w | length) as $i ({o: [], skip: false};
+      if .skip then .skip = false
+      elif $w[$i] | test("^([0-9]*|&)>>?\\|?$") then .skip = true
+      elif $i == 0 and $ip then .
+      else ($w[$i] | expand($root; $home)) as $p
+        | if ($p | startswith("/")) and (.o | any(. == $p) | not) then .o += [$p] else . end end)
+  | .o;
 def basetok: if type == "string" and test("^[A-Za-z0-9._+-]{1,64}$") then . else "unprintable" end;
 '
 }
@@ -45,15 +64,20 @@ def basetok: if type == "string" and test("^[A-Za-z0-9._+-]{1,64}$") then . else
 # ------------------------------------------------------------------------------------------- hook leg
 # Every handler under `hooks.<event>[].hooks[]` in each settings file (config-integrity.sh
 # §SURFACE TABLE `source` rows: user, project, project-local, managed). Item name
-# `<event>:<script basename | handler type>:<12 hex of the handler key>`, the key being the SHA-256 of
+# `<event>:<nameword basename | handler type>:<12 hex of the handler key>`, the key being the SHA-256 of
 # source, event, matcher, type and body joined by US — so the name carries no command text and two
 # identical handlers in one file are one item. Record `{source, event, matcher, type, command_sha256,
-# script: {path, sha256} | null}`; `script` is filled when the named file is an absolute path to a
-# readable regular file (a symlink is resolved, then hashed); a path that names no file reads null, a
-# present but unreadable one `unreadable`. Identity compared: command_sha256 + script. A hook in project
-# or local settings, or whose script path comes from CLAUDE_PROJECT_DIR, is project-scoped
+# script: {path, sha256} | null[, files: [{path, sha256}…]]}`: `script` is the `scriptslot` file and
+# `files` every `abswords` path that names a regular file (the first CI_HOOK_NP - 1; the key left out
+# when none). A path is hashed when it is absolute and names a readable regular file (a symlink is
+# resolved, then hashed); a path that names no regular file is left out (`script` null), a present but
+# unreadable one makes the hook `unreadable`. Identity compared: command_sha256 + script + files. A
+# hook in project or local settings, or with a CLAUDE_PROJECT_DIR word, is project-scoped
 # (`repos.<repo-key>.hooks`). Plugin-bundled hooks are judged by their plugin's content hash, not here.
-# Honest limit: `disableAllHooks` is not applied (a superset: it can only add refusals).
+# Honest limits: `disableAllHooks` is not applied (a superset: it can only add refusals); a `-c`
+# string or a piped command is not parsed further (only its absolute words are hashed); a file a hook
+# writes through an argument (not a `>` redirection) is hashed like one it runs, so it reads changed.
+CI_HOOK_NP=8
 ci_leg_hooks_collect() {
   local root="$1" skip tmp rec out k n w r
   CI_LEG_ITEMS=""; CI_LEG_BAD=""
@@ -61,42 +85,48 @@ ci_leg_hooks_collect() {
   _ci_settings_bad "$(ci_jq_defs)$(ci_hook_jq_defs) hooksbad"; skip="$CI_SKIP"
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/ci-hook.XXXXXX" 2>/dev/null)" || { _ci_bad tool mktemp failed; return 0; }
   rec="$tmp/rec"
-  # One jq: the header record (the entries), then per entry its body, its key and its script path
+  # One jq: the header record (the entries), then per entry its body, its key and its CI_HOOK_NP paths
   # (CI_RS-terminated). A body holding CI_RS or NUL is never emitted: that entry reads unreadable.
   if ! jq -j -n --argjson s "$CI_SETTINGS" --argjson skip "$skip" --arg root "$root" --arg home "${HOME:-}" \
-      "$(ci_jq_defs)$(ci_hook_jq_defs)"'
+      --argjson np "$CI_HOOK_NP" "$(ci_jq_defs)$(ci_hook_jq_defs)"'
     ($s | map(select(.source as $x | ($skip | any(. == $x)) | not))) as $ok
     | [$ok[] | .source as $src | (.doc.hooks // {}) | to_entries[] | .key as $ev | .value[]
         | (.matcher // null) as $m | (.hooks // [])[]
+        | ((.type // "command") == "command") as $cmd
         | {src: $src, ev: $ev, m: $m, type: (.type // "command"), body: body,
-           sw: (if (.type // "command") == "command" then (scriptword // null) else null end)}]
+           nw: (if $cmd then nameword($root; $home) else null end),
+           sw: (if $cmd then scriptslot($root; $home) else "" end),
+           ab: (if $cmd then abswords($root; $home) else [] end),
+           pd: ($cmd and (hwords | any(test("CLAUDE_PROJECT_DIR"))))}]
     | map(. + {bad: (.body | explode | any(. == 0 or . == 30)),
                key: ([.src, .ev, (.m // ""), .type, .body] | join("\u001f"))})
     | unique_by(.key)
-    | map(. + {pd: ((.sw // "") | test("CLAUDE_PROJECT_DIR")),
-               path: (if .sw == null then "" else (.sw | expand($root; $home)) end)}
-             | . + {path: (if (.path | startswith("/")) | not then ""
-                           elif .path | unsafe then "!" else .path end),
-                    base: (if .sw == null then .type else (.sw | split("/") | last | basetok) end)})
+    | map(. + {paths: ([.sw] + (.ab - [.sw]) + [range(0; $np) | ""])[0:$np]
+                      | map(if . == "" then "" elif unsafe then "!" else . end),
+               base: (if .nw == null then .type else (.nw | split("/") | last | basetok) end)}
+          | del(.nw, .sw, .ab))
     | (map(del(.body, .key)) | tojson + "\u001e"),
       (.[] | (if .bad then "" else .body end) + "\u001e", (if .bad then "" else .key end) + "\u001e",
-             (if .bad then "" else .path end) + "\u001e")' > "$rec" 2>/dev/null; then
+             (.bad as $b | .paths[] | (if $b then "" else . end) + "\u001e"))' > "$rec" 2>/dev/null; then
     rm -rf "$tmp"; _ci_bad source hooks malformed; return 0
   fi
-  if ! ci_hash_stream "$rec" "$tmp" 3; then rm -rf "$tmp"; _ci_bad tool sha256 failed; return 0; fi
+  if ! ci_hash_stream "$rec" "$tmp" $((2 + CI_HOOK_NP)) "$CI_HOOK_NP"; then rm -rf "$tmp"; _ci_bad tool sha256 failed; return 0; fi
   rm -rf "$tmp"
-  out="$(jq -r -n --argjson e "$CI_HS_HEAD" --argjson th "$CI_HS_TEXT" --argjson fh "$CI_HS_FILE" "$(ci_jq_defs)"'
+  out="$(jq -r -n --argjson e "$CI_HS_HEAD" --argjson th "$CI_HS_TEXT" --argjson fh "$CI_HS_FILE" \
+      --argjson np "$CI_HOOK_NP" "$(ci_jq_defs)"'
     def evtok: if test("^[A-Za-z0-9._+-]{1,40}$") then . else "event" end;
     $e | to_entries[] | .key as $i | .value as $h
-    | ($th[2 * $i]) as $bh | ($th[2 * $i + 1]) as $kh
-    | if $h.bad or $fh[$i] == "!" then "B\thook\t" + ("\($h.ev | evtok):\($h.base)" | tok) + "\tunreadable"
-      else "I\t" + ({name: "\($h.ev | evtok):\($h.base):\($kh[0:12])",
+    | ($th[2 * $i]) as $bh | ($th[2 * $i + 1]) as $kh | ($fh[$i * $np:($i + 1) * $np]) as $f
+    | if $h.bad or ($f | any(. == "!")) then "B\thook\t" + ("\($h.ev | evtok):\($h.base)" | tok) + "\tunreadable"
+      else ([range(1; $np) as $j | select($f[$j] != null) | {path: $h.paths[$j], sha256: $f[$j]}]) as $more
+      | "I\t" + ({name: "\($h.ev | evtok):\($h.base):\($kh[0:12])",
                      scope: (if $h.src == "claude_project_settings" or $h.src == "claude_local_settings" or $h.pd
                              then "repo" else "global" end),
-                     cmp: ["command_sha256", "script"], hash_key: ["script", "sha256"],
+                     cmp: ["command_sha256", "script", "files"], hash_key: ["script", "sha256"],
                      out: {source: $h.src, command_sha256: $bh},
-                     record: {source: $h.src, event: $h.ev, matcher: $h.m, type: $h.type, command_sha256: $bh,
-                              script: (if $fh[$i] == null then null else {path: $h.path, sha256: $fh[$i]} end)}}
+                     record: ({source: $h.src, event: $h.ev, matcher: $h.m, type: $h.type, command_sha256: $bh,
+                               script: (if $f[0] == null then null else {path: $h.paths[0], sha256: $f[0]} end)}
+                              + (if ($more | length) > 0 then {files: $more} else {} end))}
                     | tojson) end' 2>/dev/null)" || { _ci_bad tool jq failed; return 0; }
   while IFS="$CI_TAB" read -r k n w r; do
     case "$k" in

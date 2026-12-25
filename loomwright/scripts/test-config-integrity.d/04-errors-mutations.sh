@@ -130,9 +130,9 @@ mutant f-store config-integrity.d/plugins.sh '    *) _ci_bad source "$1" malform
 mut_kill "(f) a malformed installed_plugins.json read as an empty plugin set" probe_unreadable_store unreadable
 
 echo "== 08b pin rows of the MCP / hook legs"
-mutant h4 config-integrity.d/mcp.sh 'cmp: ["transport", "command", "args", "url", "headers_helper", "command_file_sha256"]' 'cmp: []'
+mutant h4 config-integrity.d/mcp.sh 'cmp: ["transport", "command", "args", "url", "headers_helper", "command_file_sha256",' 'cmp: ['
 mut_kill "H4 MCP identity compared by name only" probe_mcp_args changed
-mutant h6 config-integrity.d/hooks.sh 'cmp: ["command_sha256", "script"]' 'cmp: ["command_sha256"]'
+mutant h6 config-integrity.d/hooks.sh 'cmp: ["command_sha256", "script", "files"]' 'cmp: ["command_sha256", "files"]'
 mut_kill "H6 script.sha256 left out of the hook compare" probe_hook_script changed
 mutant e3 config-integrity.sh '(if $key == "" then {} else ($doc.repos[$key][$leg] // {}) end)' '([$doc.repos[][$leg] // {}] | add // {})'
 mut_kill "E3 repos.* matched for every repo key" probe_repo_key unlisted

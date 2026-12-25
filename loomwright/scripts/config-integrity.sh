@@ -132,10 +132,14 @@
 #                 — a command file present but unreadable); every drift item adds `source`; `changed`
 #                 adds `approved_hash` / `actual_hash` (identity_sha256). approve token
 #                 `mcp_entry_unpinned` (mcp.sh `unpinned`, the pinned-launcher rule): never recorded, so
-#                 it stays `unlisted`
+#                 it stays `unlisted`. Honest limit: the rule reads the command and its argv only, so a
+#                 runner behind a shell wrapper (`sh -c "npx …"`) or a runner it does not name is not
+#                 judged (its identity and command file are still compared)
 #   hook          name `<event>:<script basename | handler type>:<12 hex>` (why `unlisted` | `changed` |
-#                 `unreadable`); every drift item adds `source` and `command_sha256`; `changed` adds
-#                 `approved_hash` / `actual_hash` (script.sha256). Never the command text
+#                 `unreadable`; the basename is the command word's, or an interpreter's script argument's
+#                 — never a flag's value: hooks.sh `nameword`); every drift item adds `source` and
+#                 `command_sha256`; `changed` adds `approved_hash` / `actual_hash` (script.sha256). Never
+#                 the command text
 #   source        name a settings source token (claude_user_settings | claude_project_settings |
 #                 claude_local_settings | claude_managed_settings) | `installed_plugins.json` |
 #                 `known_marketplaces.json` | `.mcp.json` | `claude.json` | `<plugin id>:<file>` (a

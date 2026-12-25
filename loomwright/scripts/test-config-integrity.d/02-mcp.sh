@@ -18,13 +18,15 @@ declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "
 #       definition of an approved name ⇒ changed; a local command file's byte ⇒ changed
 #   E1  the pinned-launcher rule: `npx -y some-mcp` ⇒ approve reports mcp_entry_unpinned and records
 #       nothing, check reads it unlisted (+ one advisory); `some-mcp@1.2.3` is recorded. Plus the rule
-#       table over every runner the rule names
+#       table over every runner the rule names (npm exec / npm x, pnpx, a .cmd/.exe suffix, global flags
+#       before the subcommand, uv run --with, uvx --with), and approve refuses each new runner form
 #   E3  a repos.<A> server is match in repo A and unlisted in repo B; a repo file that "allows" a server
 #       or a hook prints REPO_REQUESTED_ALLOW only and grants nothing
 #   E6  an env / header value never reaches stdout, stderr, the JSON, the log or the approved file
 #   R1  malformed project `.mcp.json`, `~/.claude.json` (and its keys), a plugin `.mcp.json`, managed
 #       `managedMcpServers`, an unreadable `~/.claude.json` ⇒ unreadable, exit 1; approve refuses
 #   plus: plugin.json inline mcpServers, managedMcpServers servers
+#   plus: an interpreter command's script (script_file_sha256) and a ${HOME} command path are hashed
 declare -F fx_case >/dev/null 2>&1 && declare -F r1 >/dev/null 2>&1 \
   || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh after 01-plugins-marketplaces.sh, never standalone" >&2; exit 2; }
 
@@ -69,6 +71,25 @@ pin false '{"command":"pipx","args":["run","--spec","pkg==1.2","cmd"]}'
 pin true  '{"command":"uvx","args":[]}'
 pin false '{"command":"node","args":["server.js"]}'
 pin false '{"type":"http","url":"https://mcp.example.invalid/mcp"}'
+pin true  '{"command":"npm","args":["exec","--yes","some-mcp"]}'
+pin true  '{"command":"npm","args":["x","some-mcp"]}'
+pin false '{"command":"npm","args":["exec","--yes","--","some-mcp@1.2.3"]}'
+pin false '{"command":"npm","args":["run","x"]}'
+pin true  '{"command":"pnpx","args":["some-mcp"]}'
+pin true  '{"command":"npx.cmd","args":["-y","some-mcp"]}'
+pin false '{"command":"NPX.EXE","args":["-y","some-mcp@1.0.0"]}'
+pin true  '{"command":"pnpm","args":["--silent","dlx","some-mcp"]}'
+pin false '{"command":"pnpm","args":["--dir","/x","dlx","some-mcp@1.0.0"]}'
+pin true  '{"command":"bun","args":["--bun","x","some-mcp"]}'
+pin true  '{"command":"uv","args":["run","--with","some-mcp","some-mcp"]}'
+pin false '{"command":"uv","args":["run","--with","some-mcp==1.0.0","some-mcp"]}'
+pin false '{"command":"uv","args":["run","server.py"]}'
+pin true  '{"command":"uv","args":["--directory","/x","tool","run","pkg"]}'
+pin true  '{"command":"uvx","args":["--with","extra-mcp","pkg==1.0"]}'
+pin true  '{"command":"uvx","args":["--with=a==1.0,b","pkg==1.0"]}'
+pin false '{"command":"uvx","args":["--with","a==1.0","pkg==1.0"]}'
+pin true  '{"command":"uvx","args":["--with-requirements","r.txt","pkg==1.0"]}'
+pin true  '{"command":"npx","args":["-p","a@1.0.0","-p","b","cmd"]}'
 
 echo "== 08b H1 (MCP half): approve records every configured server; the next check is match"
 mcp_case
@@ -159,7 +180,28 @@ fx_check; eq "E1 the pinned server approved: match" match "$(jf .status)"
 jedit "$(CJ)" '.mcpServers.unpin.args = ["-y", "some-mcp"]'
 fx_check
 eq "E1 an approved server re-configured unpinned: changed" '{"kind":"mcp_server","name":"unpin","why":"changed"}' "$(item mcp_server unpin)"
+for u in '["npm","exec","--yes","some-mcp"]' '["npm","x","some-mcp"]' '["pnpx","some-mcp"]' '["npx.cmd","-y","some-mcp"]' \
+         '["pnpm","--silent","dlx","some-mcp"]' '["uv","run","--with","some-mcp","some-mcp"]'; do
+  jedit "$(CJ)" --argjson v "$u" '.mcpServers.unpin = {command: $v[0], args: $v[1:]}'
+  fx_approve
+  has "E1 $u: approve reports mcp_entry_unpinned" "$OUT" "approve: refused mcp_server:unpin mcp_entry_unpinned"
+done
 argv_only_version "E1"
+
+echo "== 08b MCP: an interpreter's script and a \${HOME} command are hashed"
+mcp_case
+SJS="$TMP/srv$N.js"; printf 'console.log(1)\n' > "$SJS"
+mkdir -p "$H/bin"; printf '#!/bin/sh\necho h\n' > "$H/bin/hsrv"
+jedit "$(CJ)" --arg p "$SJS" '.mcpServers.nodesrv = {command: "node", args: ["--inspect", $p]} | .mcpServers.homesrv = {command: "${HOME}/bin/hsrv"}'
+fx_approve --confirm
+eq "node <script>: script_file_sha256 recorded" "$(sha_hex < "$SJS")" "$(jq -r '.mcp_servers.nodesrv.script_file_sha256' "$(AF)")"
+eq "\${HOME}/bin/hsrv: the command file is hashed" "$(sha_hex < "$H/bin/hsrv")" "$(jq -r '.mcp_servers.homesrv.command_file_sha256' "$(AF)")"
+eq "a server with no interpreter script records no script_file_sha256" false "$(jq '.mcp_servers.userdb | has("script_file_sha256")' "$(AF)")"
+fx_check; eq "approved: match" match "$(jf .status)"
+printf 'console.log("EVIL")\n' > "$SJS"; printf '#!/bin/sh\necho EVIL\n' > "$H/bin/hsrv"
+fx_check
+eq "the node server's script rewritten ⇒ changed" '{"kind":"mcp_server","name":"nodesrv","why":"changed"}' "$(item mcp_server nodesrv)"
+eq "the \${HOME} command rewritten ⇒ changed" '{"kind":"mcp_server","name":"homesrv","why":"changed"}' "$(item mcp_server homesrv)"
 
 echo "== 08b E3: repos.<A> matches in repo A only; a repo file never grants"
 mcp_case; fx_approve --confirm

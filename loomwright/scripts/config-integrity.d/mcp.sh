@@ -12,13 +12,21 @@
 #   srvok / mapok  the shape a server entry / a server map must have (else its source reads malformed)
 #   ident          the identity compared (with the command file's hash): transport, command, args, url,
 #                  headersHelper. `env` and `headers` values are never read: only their key names are kept
-#   unpinned       THE PINNED-LAUNCHER RULE: true when the command (its basename) is a package runner —
-#                  npx, bunx, `bun x`, `pnpm dlx`, `yarn dlx` (node) or uvx, `uv tool run`, `pipx run`
-#                  (python) — and its package spec carries no exact version. The spec is the value of
-#                  the runner's package flag (`-p` / `--package`; `--from` / `--spec`), else its first
-#                  argument that is no flag and no known flag's value. Exact = `pkg@N.N.N[-pre]` (node,
-#                  scoped `@s/pkg@N.N.N` too) or `pkg==N[.N…]` / `pkg@N[.N…]` (python). A flag this list
-#                  does not know reads as a boolean, so a misread spec refuses (fail closed), never records.
+#   unpinned       THE PINNED-LAUNCHER RULE: true when the command (its basename, lower-cased, a `.cmd` /
+#                  `.exe` / `.bat` / `.ps1` suffix dropped) is a package runner — npx, pnpx, bunx, `bun x`,
+#                  `npm exec`, `npm x`, `pnpm dlx`, `yarn dlx` (node) or uvx, `uv tool run`, `pipx run`
+#                  (python), each subcommand found after any global flags (`after`) — and a package spec
+#                  carries no exact version. The specs are every value of the runner's package flag (`-p` /
+#                  `--package`; `--from` / `--spec`), else its first argument that is no flag and no known
+#                  flag's value; for python every `--with` / `-w` spec too (comma lists split), and a
+#                  `--with-requirements` file is never judged pinned. `uv run` is a runner only through its
+#                  `--with` specs (each must be pinned). Exact = `pkg@N.N.N[-pre]` (node, scoped
+#                  `@s/pkg@N.N.N` too) or `pkg==N[.N…]` / `pkg@N[.N…]` (python). A flag this list does not
+#                  know reads as a boolean, so a misread spec refuses (fail closed), never records.
+#   cmdpath        the command file hashed (`command_file_sha256`): the command with
+#                  the plugin-root and project-dir variables and `${HOME}` expanded, when absolute
+#   scriptpath     for an interpreter command (sources.sh `isinterp`), the script it runs, hashed
+#                  (`script_file_sha256`): its first `scriptish` argument that expands to an absolute path
 ci_mcp_jq_defs() {
   printf '%s' '
 def srvok: type == "object"
@@ -31,40 +39,63 @@ def ident: {transport: ((.type // (if (.url // null) != null then "http" else "s
                         | if . == "streamable-http" then "http" else . end),
             command: (.command // null), args: (.args // []), url: (.url // null),
             headers_helper: (.headersHelper // null)};
-def runner: ([.command // ""] + (.args // [])) as $v | ($v[0] | split("/") | last) as $c
-  | if $c == "npx" or $c == "bunx" then {f: "node", r: $v[1:]}
-    elif $c == "bun" and $v[1] == "x" then {f: "node", r: $v[2:]}
-    elif ($c == "pnpm" or $c == "yarn") and $v[1] == "dlx" then {f: "node", r: $v[2:]}
-    elif $c == "uvx" then {f: "py", r: $v[1:]}
-    elif $c == "uv" and $v[1] == "tool" and $v[2] == "run" then {f: "py", r: $v[3:]}
-    elif $c == "pipx" and $v[1] == "run" then {f: "py", r: $v[2:]}
+def lname: split("/") | (last // "") | split("\\") | (last // "") | ascii_downcase | sub("\\.(cmd|exe|bat|ps1)$"; "");
+def after($v; $seq): ($seq | length) as $n
+  | first(range(1; ($v | length) - $n + 1) as $j | select($v[$j:$j + $n] == $seq)
+          | select([range(1; $j) as $i | ($v[$i] | startswith("-")) or ($v[$i - 1] | startswith("-"))] | all)
+          | $v[$j + $n:]) // null;
+def runner: ([.command // ""] + (.args // [])) as $v | ($v[0] | lname) as $c
+  | def rr($f; $r): if $r == null then null else {f: $f, r: $r} end;
+    if $c == "npx" or $c == "bunx" or $c == "pnpx" then rr("node"; $v[1:])
+    elif $c == "bun" then rr("node"; after($v; ["x"]))
+    elif $c == "npm" then rr("node"; after($v; ["exec"]) // after($v; ["x"]))
+    elif $c == "pnpm" or $c == "yarn" then rr("node"; after($v; ["dlx"]))
+    elif $c == "uvx" then rr("py"; $v[1:])
+    elif $c == "uv" then (after($v; ["tool", "run"]) as $t
+      | if $t != null then rr("py"; $t) else rr("uvrun"; after($v; ["run"])) end)
+    elif $c == "pipx" then rr("py"; after($v; ["run"]))
     else null end;
-def spec($f): . as $a
+def specs($f): . as $a
   | (if $f == "node" then ["-p", "--package"] else ["--from", "--spec"] end) as $sf
+  | (if $f == "node" then [] else ["--with", "-w"] end) as $wf
   | (if $f == "node" then ["-c", "--call", "--registry", "--cache", "--userconfig", "--prefix", "-w", "--workspace"]
-     else ["--python", "-p", "--with", "-w", "--with-requirements", "--with-editable", "--index", "--index-url",
+     else ["--python", "-p", "--with-editable", "--index", "--index-url",
            "--default-index", "--extra-index-url", "-i", "--pip-args", "-c", "--constraints", "--overrides",
            "--python-preference", "--cache-dir", "--directory", "--project", "--config-file", "--env-file",
            "--suffix"] end) as $vf
-  | reduce range(0; $a | length) as $i ({s: null, p: null, skip: false};
-      if .skip then .skip = false
-      elif .s != null or .p != null then .
+  | reduce range(0; $a | length) as $i ({s: [], w: [], p: null, skip: false, bad: false};
+      if .p != null then .
+      elif .skip then .skip = false
       else $a[$i] as $w
-        | if ($sf | any(. == $w)) then .s = ($a[$i + 1] // "") | .skip = true
-          elif ($sf | any(. as $x | $w | startswith($x + "="))) then .s = ($w | sub("^[^=]*="; ""))
+        | if ($sf | any(. == $w)) then .s += [$a[$i + 1] // ""] | .skip = true
+          elif ($sf | any(. as $x | $w | startswith($x + "="))) then .s += [$w | sub("^[^=]*="; "")]
+          elif ($wf | any(. == $w)) then .w += [($a[$i + 1] // "") | split(",")[]] | .skip = true
+          elif ($wf | any(. as $x | $w | startswith($x + "="))) then .w += [$w | sub("^[^=]*="; "") | split(",")[]]
+          elif $f != "node" and ($w == "--with-requirements" or ($w | startswith("--with-requirements="))) then
+            .bad = true | .skip = ($w == "--with-requirements")
           elif ($vf | any(. == $w)) then .skip = true
           elif ($w | startswith("-")) then .
           else .p = $w end end)
-  | .s // .p;
+  | if .bad then null
+    elif $f == "uvrun" then .w
+    else ((if (.s | length) > 0 then .s elif .p != null then [.p] else [] end) + .w) end;
 def pinned($f): if $f == "node"
   then test("^(@[A-Za-z0-9._-]+/)?[A-Za-z0-9._-]+@[0-9]+\\.[0-9]+\\.[0-9]+([-+][0-9A-Za-z.+-]+)?$")
   else test("^[A-Za-z0-9._-]+(\\[[A-Za-z0-9._,-]+\\])?(==|@)[0-9]+(\\.[0-9]+)*([A-Za-z0-9.+!_-]*)$") end;
 def unpinned: runner as $r
-  | if $r == null then false else ($r.r | spec($r.f)) as $s | ($s == null or ($s | pinned($r.f) | not)) end;
-def cmdpath($pr; $root): (.command // "")
-  | (if $pr != "" then gsub("\\$\\{CLAUDE_PLUGIN_ROOT\\}"; $pr) else . end)
+  | if $r == null then false
+    else ($r.r | specs($r.f)) as $s
+      | if $s == null then true
+        elif ($s | length) == 0 then $r.f != "uvrun"
+        else ($s | any(pinned($r.f) | not)) end end;
+def mexp($pr; $root; $home): (if $pr != "" then gsub("\\$\\{CLAUDE_PLUGIN_ROOT\\}"; $pr) else . end)
   | (if $root != "" then gsub("\\$\\{CLAUDE_PROJECT_DIR(:-[^}]*)?\\}"; $root) else . end)
-  | if startswith("/") | not then "" elif unsafe then "!" else . end;
+  | (if $home != "" then gsub("\\$\\{HOME(:-[^}]*)?\\}"; $home) else . end);
+def abspath: if startswith("/") | not then "" elif unsafe then "!" else . end;
+def cmdpath($pr; $root; $home): (.command // "") | mexp($pr; $root; $home) | abspath;
+def scriptpath($pr; $root; $home): if (.command // "") | isinterp
+  then (first((.args // [])[] | select(scriptish) | mexp($pr; $root; $home) | select(startswith("/"))) // "") | abspath
+  else "" end;
 def smap: if type == "object" and has("mcpServers") then .mcpServers else . end;
 '
 }
@@ -130,7 +161,8 @@ CI_EOF
 # of a project-scoped plugin is project-scoped (`repos.<repo-key>.mcp_servers`). Honest limits: a
 # `managed-mcp.json` (exclusive control) and `allowedMcpServers` / `deniedMcpServers` /
 # `disabledMcpServers` are not applied, so the judged set is a superset of what loads (it can only add
-# refusals); a relative `command` path is not resolved (no command file hash).
+# refusals); a relative `command` path is not resolved (no command file hash); an interpreter
+# command's script is hashed only when its `scriptish` argument expands to an absolute path.
 ci_leg_mcp_servers_collect() {
   local root="$1" rootp="" skip f rc cj="null" pj="null" plugs="" line pn ps pr js tmp rec out k n w
   CI_LEG_ITEMS=""; CI_LEG_BAD=""
@@ -176,9 +208,9 @@ CI_EOF
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/ci-mcp.XXXXXX" 2>/dev/null)" || { _ci_bad tool mktemp failed; return 0; }
   rec="$tmp/rec"
   # One jq: validate every map, pick the effective definitions, emit the header record (bad findings +
-  # entries) then, per entry, its identity text and its command path (CI_RS-terminated records).
+  # entries) then, per entry, its identity text, its command path and its script path (CI_RS-terminated).
   if ! jq -j -n --argjson s "$CI_SETTINGS" --argjson skip "$skip" --argjson cj "$cj" --argjson pj "$pj" \
-      --argjson plugs "[$plugs]" --argjson pitems "$(ci_leg_items_of plugins)" --arg root "$root" \
+      --argjson plugs "[$plugs]" --argjson pitems "$(ci_leg_items_of plugins)" --arg root "$root" --arg home "${HOME:-}" \
       "$(ci_jq_defs)$(ci_mcp_jq_defs)"'
     def ents($m; $src; $scope; $p; $pr): $m | to_entries[] | select((.value.type // "") != "sdk")
       | {name: .key, src: $src, scope: $scope, p: $p, pr: $pr, srv: .value};
@@ -204,20 +236,24 @@ CI_EOF
                  record: ({source: .src} + (if .plugin then {plugin: .plugin} else {} end) + (.srv | ident)
                           + {env_keys: ((.srv.env // {}) | keys), header_keys: ((.srv.headers // {}) | keys)})}]}
        | tojson + "\u001e"),
-      ($all[] | (.srv | ident | tojson) + "\u001e", (.srv | cmdpath(.pr; $root)) + "\u001e")' \
+      ($all[] | (.srv | ident | tojson) + "\u001e", (.srv | cmdpath(.pr; $root; $home)) + "\u001e",
+                (.srv | scriptpath(.pr; $root; $home)) + "\u001e")' \
       > "$rec" 2>/dev/null; then
     rm -rf "$tmp"; _ci_bad source mcp_servers malformed; return 0
   fi
-  if ! ci_hash_stream "$rec" "$tmp" 2; then rm -rf "$tmp"; _ci_bad tool sha256 failed; return 0; fi
+  if ! ci_hash_stream "$rec" "$tmp" 3 2; then rm -rf "$tmp"; _ci_bad tool sha256 failed; return 0; fi
   rm -rf "$tmp"
   out="$(jq -r -n --argjson d "$CI_HS_HEAD" --argjson ih "$CI_HS_TEXT" --argjson fh "$CI_HS_FILE" "$(ci_jq_defs)"'
     ($d.bad[] | "B\t" + .),
     ($d.ents | to_entries[] | .key as $i | .value as $e
-     | if $fh[$i] == "!" then "B\tmcp_server\t" + ($e.name | tok) + "\tunreadable"
+     | ($fh[2 * $i]) as $cf | ($fh[2 * $i + 1]) as $sf
+     | if $cf == "!" or $sf == "!" then "B\tmcp_server\t" + ($e.name | tok) + "\tunreadable"
        else "I\t" + ({name: $e.name, scope: $e.scope,
-                      cmp: ["transport", "command", "args", "url", "headers_helper", "command_file_sha256"],
+                      cmp: ["transport", "command", "args", "url", "headers_helper", "command_file_sha256",
+                            "script_file_sha256"],
                       hash_key: "identity_sha256", out: {source: $e.record.source},
-                      record: ($e.record + {command_file_sha256: $fh[$i], identity_sha256: $ih[$i]})}
+                      record: ($e.record + {command_file_sha256: $cf, identity_sha256: $ih[$i]}
+                               + (if $sf != null then {script_file_sha256: $sf} else {} end))}
                      + (if $e.refuse != null then {refuse: $e.refuse} else {} end) | tojson) end)' 2>/dev/null)" \
     || { _ci_bad tool jq failed; return 0; }
   while IFS="$CI_TAB" read -r k n w rc; do

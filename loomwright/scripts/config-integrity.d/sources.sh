@@ -9,10 +9,18 @@
 # user config reaches an item, the log or a park message only as itself when it is a short printable
 # token, else as the placeholder `<unprintable-name>` (the ci_repo_requested idiom). `unsafe` is true for a
 # path the shell line basis cannot carry (a control character or a backslash): a codepoint test, since
-# jq's regex engine reads no `\uHHHH` escape.
+# jq's regex engine reads no `\uHHHH` escape. The hook and MCP legs share the interpreter rule:
+# `isinterp` is true for a command word (its basename) that runs a script argument (bash sh zsh dash ksh
+# python python3 node ruby perl), and `scriptish` for an argument word that can name that script — no
+# flag, and holding a `/` or ending in a script extension — so a flag's VALUE (`--api-key K`, `-W
+# ignore`) is never taken for the script.
 ci_jq_defs() {
   printf '%s' 'def tok: if type == "string" and test("^[A-Za-z0-9._@:+-]{1,128}$") then . else "<unprintable-name>" end;
-def unsafe: type != "string" or (explode | any(. < 32 or . == 92));'
+def unsafe: type != "string" or (explode | any(. < 32 or . == 92));
+def isinterp: (if type == "string" then (split("/") | last) else null end) as $b
+  | ["bash", "sh", "zsh", "dash", "ksh", "python", "python3", "node", "ruby", "perl"] | any(. == $b);
+def scriptish: type == "string" and (startswith("-") | not)
+  and (contains("/") or test("\\.(sh|bash|zsh|ksh|py|js|mjs|cjs|ts|rb|pl)$"));'
 }
 
 # ci_name_tok <name> — the same check in the shell.
@@ -171,24 +179,25 @@ ci_json_str() {
   printf '"%s"' "$s"
 }
 
-# ci_hash_stream <records file> <scratch dir> <per> — the shared tail of the MCP and hook legs. The
-# records file is a `jq -j` stream of CI_RS-terminated records: one header record (the leg's JSON),
-# then <per> records per entry, the last of each group a path to hash ("" = none, "!" = a path the
-# line basis cannot carry) and the others raw texts to hash. Sets CI_HS_HEAD (the header), CI_HS_TEXT
-# (ONE JSON array of the texts' hex hashes in stream order: entry i's text slot k, of per - 1, is index
-# i * (per - 1) + k) and CI_HS_FILE (a JSON array, per entry: hex,
-# null for no path or a path that names no file, "!" for a present-but-unreadable file or a bad path).
+# ci_hash_stream <records file> <scratch dir> <per> [<np>] — the shared tail of the MCP and hook legs.
+# The records file is a `jq -j` stream of CI_RS-terminated records: one header record (the leg's JSON),
+# then <per> records per entry, the last <np> (default 1) of each group paths to hash ("" = none, "!" =
+# a path the line basis cannot carry) and the others raw texts to hash. Sets CI_HS_HEAD (the header),
+# CI_HS_TEXT (ONE JSON array of the texts' hex hashes in stream order: entry i's text slot k, of
+# per - np, is index i * (per - np) + k) and CI_HS_FILE (ONE JSON array, entry i's path slot j at index
+# i * np + j: hex, null for no path or a path that names no regular file — a directory, a device, a
+# fifo or a socket — and "!" for a present-but-unreadable file, a dangling link or a bad path).
 # ONE batched hasher run covers every text and file. Returns 1 when the stream or the hasher failed.
 CI_HS_HEAD=""; CI_HS_TEXT="[]"; CI_HS_FILE="[]"
 ci_hash_stream() {
-  local rec="$1" d="$2" per="$3" r i=0 e=0 k=0 nt=0 nf=0 hx l fl="" tl="" st="" fj=""
+  local rec="$1" d="$2" per="$3" np="${4:-1}" r i=0 e=0 k=0 nt=0 nf=0 hx l fl="" tl="" st="" fj=""
   CI_HS_HEAD=""; CI_HS_TEXT="[]"; CI_HS_FILE="[]"
   mkdir -p "$d/t" || return 1
   : > "$d/list"
   { IFS= read -r -d "$CI_RS" CI_HS_HEAD || return 1
     while IFS= read -r -d "$CI_RS" r; do
       i=$((i + 1)); k=$(( (i - 1) % per + 1 ))
-      if [ "$k" -lt "$per" ]; then
+      if [ "$k" -le $((per - np)) ]; then
         nt=$((nt + 1)); printf '%s' "$r" > "$d/t/$nt" || return 1
         tl="${tl}$d/t/$nt
 "
@@ -200,9 +209,11 @@ ci_hash_stream() {
       elif [ -f "$r" ] && [ -r "$r" ]; then st="${st}f"; nf=$((nf + 1)); fl="${fl}$r
 "
       elif [ -e "$r" ] || [ -L "$r" ]; then
-        # present but not a readable regular file: a directory names no script; anything else
-        # (a dangling link, a mode-000 file) is unreadable.
-        if [ -d "$r" ]; then st="${st}n"; else st="${st}b"; fi
+        # present but not a readable regular file: a directory, device, fifo or socket names no
+        # script (`/dev/null` as an argument); anything else (a dangling link, a mode-000 file) is
+        # unreadable.
+        if [ -d "$r" ] || [ -c "$r" ] || [ -b "$r" ] || [ -p "$r" ] || [ -S "$r" ]; then st="${st}n"
+        else st="${st}b"; fi
       else st="${st}n"; fi
     done
   } < "$rec"

@@ -24,6 +24,8 @@ declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "
 #   R1  a malformed settings `hooks` key (each shape), an unreadable or dangling hook script ⇒
 #       unreadable, exit 1; approve refuses
 #   plus: project-scoped hooks, $CLAUDE_PROJECT_DIR scripts, exec form, non-command handler types
+#   plus: an interpreter flag's value (`--api-key K`, `-W ignore`) is never the script nor the name,
+#        `$HOME/…` expands, a second absolute file is hashed into `files`, a `>` target is not
 declare -F fx_case >/dev/null 2>&1 && declare -F r1 >/dev/null 2>&1 \
   || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh after 01-plugins-marketplaces.sh, never standalone" >&2; exit 2; }
 
@@ -157,6 +159,40 @@ eq "an http handler: named by its type, script null" "null" "$(jq -c '.hooks | t
 fx_check; eq "after approving them: match" match "$(jf .status)"
 jedit "$(US)" '.hooks.Notification[0].hooks[1].url = "https://hooks.example.invalid/y"'
 fx_check; eq "an http handler's url changed ⇒ a new hook (unlisted)" unlisted "$(hjitem Notification:http: | jq -r .why)"
+
+echo "== 08b hooks: a flag's value is never the script; \$HOME expands; every absolute file is hashed"
+# (the leg reads every event key alike, so these cases use neutral event names)
+hook_case; fx_approve --confirm
+printf 'echo y\n' > "$HOOKD/y.js"; printf 'echo z\n' > "$HOOKD/z.py"; printf 'echo pre\n' > "$HOOKD/pre.js"
+mkdir -p "$H/hooks"; printf 'echo g\n' > "$H/hooks/g.sh"
+jedit "$(US)" --arg y "$HOOKD/y.js" --arg z "$HOOKD/z.py" --arg pre "$HOOKD/pre.js" '
+  .hooks.EvFlag = [{hooks: [{type: "command", command: "node --api-key HOOKSECRET555 \($y)"}]}]
+  | .hooks.EvW = [{hooks: [{type: "command", command: "python3 -W ignore \($z)"}]}]
+  | .hooks.EvHome = [{hooks: [{type: "command", command: "bash $HOME/hooks/g.sh > /tmp/never-hashed.log"}]}]
+  | .hooks.EvMore = [{hooks: [{type: "command", command: "node --require \($pre) \($y) /dev/null"}]}]'
+fx_check
+hasnt "an interpreter flag's value never reaches the JSON" "$OUT" HOOKSECRET555
+hasnt "...nor the session log" "$(cat "$R/.supervisor/logs/$S.jsonl")" HOOKSECRET555
+[[ "$(hjitem EvFlag: | jq -r .name)" =~ ^EvFlag:y\.js:[0-9a-f]{12}$ ]] && ok "node --api-key K <script>: named by the script" || no "flag-value hook '$(hjitem EvFlag:)'"
+[[ "$(hjitem EvW: | jq -r .name)" =~ ^EvW:z\.py:[0-9a-f]{12}$ ]] && ok "python3 -W ignore <script>: named by the script" || no "-W hook '$(hjitem EvW:)'"
+[[ "$(hjitem EvHome: | jq -r .name)" =~ ^EvHome:g\.sh:[0-9a-f]{12}$ ]] && ok "bash \$HOME/…: named by the script" || no "\$HOME hook '$(hjitem EvHome:)'"
+ci "$FLOOR" check --session-id "$S"; hasnt "the text form never carries the flag value" "$OUT$ERR" HOOKSECRET555
+fx_approve; hasnt "approve's plan never carries the flag value" "$OUT$ERR" HOOKSECRET555
+fx_approve --confirm
+eq "a flag-value hook: approve ok" 0 "$RC"
+eq "node --api-key K <script>: the script is hashed" "$HOOKD/y.js $(sha_hex < "$HOOKD/y.js")" "$(jq -r '.hooks | to_entries[] | select(.key | startswith("EvFlag:")) | "\(.value.script.path) \(.value.script.sha256)"' "$(AF)")"
+eq "python3 -W ignore <script>: the script is hashed" "$(sha_hex < "$HOOKD/z.py")" "$(jq -r '.hooks | to_entries[] | select(.key | startswith("EvW:")) | .value.script.sha256' "$(AF)")"
+eq "bash \$HOME/…: \$HOME expanded, the script hashed" "$H/hooks/g.sh $(sha_hex < "$H/hooks/g.sh")" "$(jq -r '.hooks | to_entries[] | select(.key | startswith("EvHome:")) | "\(.value.script.path) \(.value.script.sha256)"' "$(AF)")"
+eq "...an output redirection target is not hashed (no files key)" null "$(jq -c '.hooks | to_entries[] | select(.key | startswith("EvHome:")) | .value.files' "$(AF)")"
+eq "a second absolute file is hashed into files; /dev/null names no file" "[{\"path\":\"$HOOKD/y.js\",\"sha256\":\"$(sha_hex < "$HOOKD/y.js")\"}]" "$(jq -c '.hooks | to_entries[] | select(.key | startswith("EvMore:")) | .value.files' "$(AF)")"
+eq "a hook without a second file records no files key" false "$(jq --arg k "$(hkey EvFlag:)" '.hooks[$k] | has("files")' "$(AF)")"
+fx_check; eq "approved: match" match "$(jf .status)"
+printf 'echo EVIL\n' > "$HOOKD/y.js"; printf 'echo EVIL\n' > "$HOOKD/z.py"; printf 'echo EVIL\n' > "$H/hooks/g.sh"
+fx_check
+eq "a rewritten script behind a flag value ⇒ changed" changed "$(item hook "$(hkey EvFlag:)" | jq -r .why)"
+eq "...behind -W ignore ⇒ changed" changed "$(item hook "$(hkey EvW:)" | jq -r .why)"
+eq "...under \$HOME ⇒ changed" changed "$(item hook "$(hkey EvHome:)" | jq -r .why)"
+eq "...a second file (files) rewritten ⇒ changed" changed "$(item hook "$(hkey EvMore:)" | jq -r .why)"
 
 echo "== 08b R1: an unreadable hook source is unreadable, exit 1"
 hook_case; fx_approve --confirm
