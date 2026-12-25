@@ -1,6 +1,7 @@
 # Unattended runs refuse to start on a Claude Code below the floor or with Loomwright's hooks not loaded (run-start config check, part 1 of 3)
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1313
 
 **As the** owner (Vikash), whose Supervisor runs, `/automate` items and `--parallel` lanes run for hours with nobody watching,
 **I want** one run-start config check, `config-integrity.sh check`, that the existing Supervisor INIT and `/automate` PICK points call. In this first part it refuses an unattended run when the Claude Code CLI is older than the floor, when Loomwright's own hooks did not load in this session, or when the CLI version differs from the one I approved. It also creates the one user-scope approved-state file and the owner-terminal `approve` that parts 2 and 3 extend,
@@ -181,3 +182,9 @@ changelog.d/config-check-core-cli-floor-hooks-loaded.md
 - The evidence directory is the root `docs/evidence/`, not `loomwright/docs/evidence/` as H4's Touches had it.
 - `docs/result-schemas/supervisor-result.md` lists park errors and is now in Touches (missing from the sources).
 - Merged from the sources: F2c's separate `host-guard-check.sh` and `--skip-host-guard-check` flag, P's `plugin-pin.sh` and I1's `permission-deny-probe.json` floor fixture all collapse into this one script and one floor file.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-25T07:34:48Z
+- **Brief:** .supervisor/jobs/done/2026-12-24-config-check-core-cli-floor-hooks-loaded.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1313
