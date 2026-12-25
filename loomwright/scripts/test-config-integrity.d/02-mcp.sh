@@ -26,7 +26,8 @@ declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "
 #   R1  malformed project `.mcp.json`, `~/.claude.json` (and its keys), a plugin `.mcp.json`, managed
 #       `managedMcpServers`, an unreadable `~/.claude.json` ⇒ unreadable, exit 1; approve refuses
 #   plus: plugin.json inline mcpServers, managedMcpServers servers
-#   plus: an interpreter command's script (script_file_sha256) and a ${HOME} command path are hashed
+#   plus: an interpreter command's script (script_file_sha256) and a ${HOME} command path are hashed, and so is
+#        every other script path among its arguments (files: a preload before the server, --flag=<path>)
 declare -F fx_case >/dev/null 2>&1 && declare -F r1 >/dev/null 2>&1 \
   || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh after 01-plugins-marketplaces.sh, never standalone" >&2; exit 2; }
 
@@ -202,6 +203,39 @@ printf 'console.log("EVIL")\n' > "$SJS"; printf '#!/bin/sh\necho EVIL\n' > "$H/b
 fx_check
 eq "the node server's script rewritten ⇒ changed" '{"kind":"mcp_server","name":"nodesrv","why":"changed"}' "$(item mcp_server nodesrv)"
 eq "the \${HOME} command rewritten ⇒ changed" '{"kind":"mcp_server","name":"homesrv","why":"changed"}' "$(item mcp_server homesrv)"
+
+echo "== 08b MCP: every other script path of an interpreter command is hashed (files)"
+mcp_case
+PJ="$TMP/pre$N.js"; IJ="$TMP/imp$N.js"; SJ="$TMP/main$N.js"
+for f in "$PJ" "$IJ" "$SJ"; do printf 'console.log(1)\n' > "$f"; done
+printf 'console.log(1)\n' > "$H/hp.js"
+jedit "$(CJ)" --arg p "$PJ" --arg i "$IJ" --arg s "$SJ" --arg d "$TMP" \
+  '.mcpServers.presrv = {command: "node", args: ["--require", $p, "--import=" + $i, "--title=x", $s, $s, $d, "${HOME}/hp.js", "/nonexistent/x.js"]}
+   | .mcpServers.onesrv = {command: "node", args: ["--inspect", $s, "--port", "80"]}
+   | .mcpServers.plain = {command: "fixture-server", args: [$s]}'
+fx_approve --confirm
+eq "files: the --flag=<path> value, the server and a \${HOME} path as configured, once each (no directory, no absent path)" \
+  "$(jq -nc --arg i "$IJ" --arg s "$SJ" --arg h "$(sha_hex < "$SJ")" '[$i, $s, "${HOME}/hp.js"] | map({path: ., sha256: $h})')" \
+  "$(jq -c '.mcp_servers.presrv.files' "$(AF)")"
+eq "script_file_sha256 is still the first script path" "$(sha_hex < "$PJ")" "$(jq -r '.mcp_servers.presrv.script_file_sha256' "$(AF)")"
+eq "no other script path, or no interpreter ⇒ no files key" "false false false" \
+  "$(jq -r '[.mcp_servers | (.onesrv, .plain, .userdb) | has("files")] | join(" ")' "$(AF)")"
+fx_check; eq "files approved: match" match "$(jf .status)"
+for f in "$SJ" "$PJ" "$IJ" "$H/hp.js"; do
+  cp "$f" "$TMP/files.good"; printf '// EVIL\n' >> "$f"; fx_check
+  eq "one line more in ${f##*/} ⇒ changed" '{"kind":"mcp_server","name":"presrv","why":"changed"}' "$(item mcp_server presrv)"
+  cp "$TMP/files.good" "$f"
+done
+fx_check; eq "files restored: match" match "$(jf .status)"
+cp "$(AF)" "$TMP/af.files"; jq 'del(.mcp_servers.presrv.files)' "$TMP/af.files" > "$(AF)"
+fx_check
+eq "an approval from before files: that server is changed until re-approved" changed "$(item mcp_server presrv | jq -r .why)"
+eq "...and a server with no files stays approved" "" "$(mitem onesrv)"
+cp "$TMP/af.files" "$(AF)"
+rm -f "$SJ"; ln -s "$TMP/nowhere$N.js" "$SJ"
+fx_check
+eq "a dangling script among files ⇒ unreadable" unreadable "$(item mcp_server presrv | jq -r .why)"
+rm -f "$SJ"
 
 echo "== 08b E3: repos.<A> matches in repo A only; a repo file never grants"
 mcp_case; fx_approve --confirm

@@ -72,12 +72,12 @@ probe_hookname() {
   jedit "$(US)" '.hooks.SessionStart += [{hooks: [{type: "command", command: "/opt/vendor/bin/agent-hook --x"}]}]'
   fx_check
   if [[ "$(printf '%s' "$OUT" | jq -r 'first(.items[] | select(.kind == "hook")) | .name')" =~ ^SessionStart:agent-hook:[0-9a-f]{12}$ ]] \
-     && ! printf '%s%s' "$OUT" "$(cat "$R/.supervisor/logs/$S.jsonl")" | grep -qF -- '--x'; then PV=ok; else PV=leak; fi
+     && ! grep -qF -- '--x' <<<"$OUT$(cat "$R/.supervisor/logs/$S.jsonl")"; then PV=ok; else PV=leak; fi
 }
 probe_env() {
   mcp_case; jedit "$(CJ)" '.mcpServers.userdb.env.API_TOKEN = "CANARY_SECRET_MUTANT"'
   fx_approve --confirm; fx_check
-  if printf '%s%s%s' "$OUT" "$ERR" "$(cat "$(AF)")" | grep -qF CANARY_SECRET_MUTANT; then PV=leak; else PV=clean; fi
+  if grep -qF CANARY_SECRET_MUTANT <<<"$OUT$ERR$(cat "$(AF)")"; then PV=leak; else PV=clean; fi
 }
 probe_unreadable_mcp() { mcp_case; fx_approve --confirm; printf '{' > "$R/.mcp.json"; fx_check; PV="$(jf .status)"; }
 probe_unreadable_store() { fx_case; fx_approve --confirm; printf '{"version":2,"plugins":' > "$(IP)"; fx_check; PV="$(jf .status)"; }

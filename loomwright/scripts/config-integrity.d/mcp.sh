@@ -27,6 +27,11 @@
 #                  the plugin-root and project-dir variables and `${HOME}` expanded, when absolute
 #   scriptpath     for an interpreter command (sources.sh `isinterp`), the script it runs, hashed
 #                  (`script_file_sha256`): its first `scriptish` argument that expands to an absolute path
+#   morepaths      for an interpreter command, every OTHER argument, or value of a `--flag=<value>`
+#                  argument, that is `scriptish` and expands to an absolute path, in order, once each:
+#                  `{w: <the word as configured>, p: <the path hashed>}`. A flag's value can come before
+#                  the script (`node --require /p/preload.js /p/server.js`), so scriptpath alone may name
+#                  the preload; these are hashed into `files`
 ci_mcp_jq_defs() {
   printf '%s' '
 def srvok: type == "object"
@@ -96,6 +101,13 @@ def cmdpath($pr; $root; $home): (.command // "") | mexp($pr; $root; $home) | abs
 def scriptpath($pr; $root; $home): if (.command // "") | isinterp
   then (first((.args // [])[] | select(scriptish) | mexp($pr; $root; $home) | select(startswith("/"))) // "") | abspath
   else "" end;
+def morepaths($pr; $root; $home): if (.command // "") | isinterp
+  then scriptpath($pr; $root; $home) as $sp
+    | reduce ((.args // [])[] | if startswith("-") then (select(contains("=")) | sub("^[^=]*="; "")) else . end
+              | select(scriptish)) as $w ([];
+        ($w | mexp($pr; $root; $home)) as $p
+        | if ($p | startswith("/")) and $p != $sp and (any(.[]; .p == $p) | not) then . + [{w: $w, p: $p}] else . end)
+  else [] end;
 def smap: if type == "object" and has("mcpServers") then .mcpServers else . end;
 '
 }
@@ -162,7 +174,12 @@ CI_EOF
 # `managed-mcp.json` (exclusive control) and `allowedMcpServers` / `deniedMcpServers` /
 # `disabledMcpServers` are not applied, so the judged set is a superset of what loads (it can only add
 # refusals); a relative `command` path is not resolved (no command file hash); an interpreter
-# command's script is hashed only when its `scriptish` argument expands to an absolute path.
+# command's script is hashed only when its `scriptish` argument expands to an absolute path; its other
+# `morepaths` files are hashed into `files: [{path, sha256}…]` (`path` the word as configured, so a lane
+# clone's own project dir is no difference; a path naming no regular file left out; the key left out
+# when none), but only the first CI_MCP_NP - 2 paths; a data file named there is hashed like a script,
+# so it reads changed once the server writes it; a path glued to a short flag (`-r/p/x.rb`) is not read.
+CI_MCP_NP=8
 ci_leg_mcp_servers_collect() {
   local root="$1" rootp="" skip f rc cj="null" pj="null" plugs="" line pn ps pr js tmp rec out k n w
   CI_LEG_ITEMS=""; CI_LEG_BAD=""
@@ -208,10 +225,11 @@ CI_EOF
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/ci-mcp.XXXXXX" 2>/dev/null)" || { _ci_bad tool mktemp failed; return 0; }
   rec="$tmp/rec"
   # One jq: validate every map, pick the effective definitions, emit the header record (bad findings +
-  # entries) then, per entry, its identity text, its command path and its script path (CI_RS-terminated).
+  # entries) then, per entry, its identity text and its CI_MCP_NP paths: the command, the script, then
+  # `morepaths` ("" padded), each CI_RS-terminated.
   if ! jq -j -n --argjson s "$CI_SETTINGS" --argjson skip "$skip" --argjson cj "$cj" --argjson pj "$pj" \
       --argjson plugs "[$plugs]" --argjson pitems "$(ci_leg_items_of plugins)" --arg root "$root" --arg home "${HOME:-}" \
-      "$(ci_jq_defs)$(ci_mcp_jq_defs)"'
+      --argjson np "$CI_MCP_NP" "$(ci_jq_defs)$(ci_mcp_jq_defs)"'
     def ents($m; $src; $scope; $p; $pr): $m | to_entries[] | select((.value.type // "") != "sdk")
       | {name: .key, src: $src, scope: $scope, p: $p, pr: $pr, srv: .value};
     ([] + (if $cj != null and ($cj.user | mapok | not) then ["source\tclaude.json\tmalformed"] else [] end)
@@ -229,31 +247,34 @@ CI_EOF
     | ([ $plugs[] | . as $pl | ($pitems[.i].name) as $pn
          | ([.docs[] | select(.doc | smap | mapok) | .doc | smap] | add // {}) as $m
          | ents($m; "plugin_mcp"; $pl.scope; 0; $pl.root) | .name = "plugin:\($pn):\(.name)" | . + {plugin: $pn} ]) as $pls
-    | ($named + $pls) as $all
+    | ($named + $pls | map(. as $e | .more = ($e.srv | morepaths($e.pr; $root; $home))[0:$np - 2])) as $all
     | ({bad: $bad,
-        ents: [$all[] | {name, scope,
+        ents: [$all[] | {name, scope, more: [.more[].w],
                  refuse: (if .srv | unpinned then "mcp_entry_unpinned" else null end),
                  record: ({source: .src} + (if .plugin then {plugin: .plugin} else {} end) + (.srv | ident)
                           + {env_keys: ((.srv.env // {}) | keys), header_keys: ((.srv.headers // {}) | keys)})}]}
        | tojson + "\u001e"),
-      ($all[] | (.srv | ident | tojson) + "\u001e", (.srv | cmdpath(.pr; $root; $home)) + "\u001e",
-                (.srv | scriptpath(.pr; $root; $home)) + "\u001e")' \
+      ($all[] | (.srv | ident | tojson) + "\u001e", (.pr as $pr | .srv | cmdpath($pr; $root; $home), scriptpath($pr; $root; $home)) + "\u001e",
+                (([.more[].p | abspath] + [range(0; $np) | ""])[0:$np - 2][] + "\u001e"))' \
       > "$rec" 2>/dev/null; then
     rm -rf "$tmp"; _ci_bad source mcp_servers malformed; return 0
   fi
-  if ! ci_hash_stream "$rec" "$tmp" 3 2; then rm -rf "$tmp"; _ci_bad tool sha256 failed; return 0; fi
+  if ! ci_hash_stream "$rec" "$tmp" $((1 + CI_MCP_NP)) "$CI_MCP_NP"; then rm -rf "$tmp"; _ci_bad tool sha256 failed; return 0; fi
   rm -rf "$tmp"
-  out="$(jq -r -n --argjson d "$CI_HS_HEAD" --argjson ih "$CI_HS_TEXT" --argjson fh "$CI_HS_FILE" "$(ci_jq_defs)"'
+  out="$(jq -r -n --argjson d "$CI_HS_HEAD" --argjson ih "$CI_HS_TEXT" --argjson fh "$CI_HS_FILE" \
+      --argjson np "$CI_MCP_NP" "$(ci_jq_defs)"'
     ($d.bad[] | "B\t" + .),
     ($d.ents | to_entries[] | .key as $i | .value as $e
-     | ($fh[2 * $i]) as $cf | ($fh[2 * $i + 1]) as $sf
-     | if $cf == "!" or $sf == "!" then "B\tmcp_server\t" + ($e.name | tok) + "\tunreadable"
-       else "I\t" + ({name: $e.name, scope: $e.scope,
+     | ($fh[$i * $np:($i + 1) * $np]) as $f | $f[0] as $cf | $f[1] as $sf
+     | if $f | any(. == "!") then "B\tmcp_server\t" + ($e.name | tok) + "\tunreadable"
+       else ([range(2; $np) as $j | select($f[$j] != null) | {path: $e.more[$j - 2], sha256: $f[$j]}]) as $more
+       | "I\t" + ({name: $e.name, scope: $e.scope,
                       cmp: ["transport", "command", "args", "url", "headers_helper", "command_file_sha256",
-                            "script_file_sha256"],
+                            "script_file_sha256", "files"],
                       hash_key: "identity_sha256", out: {source: $e.record.source},
                       record: ($e.record + {command_file_sha256: $cf, identity_sha256: $ih[$i]}
-                               + (if $sf != null then {script_file_sha256: $sf} else {} end))}
+                               + (if $sf != null then {script_file_sha256: $sf} else {} end)
+                               + (if ($more | length) > 0 then {files: $more} else {} end))}
                      + (if $e.refuse != null then {refuse: $e.refuse} else {} end) | tojson) end)' 2>/dev/null)" \
     || { _ci_bad tool jq failed; return 0; }
   while IFS="$CI_TAB" read -r k n w rc; do

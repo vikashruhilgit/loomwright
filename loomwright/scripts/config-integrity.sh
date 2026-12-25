@@ -129,7 +129,7 @@
 #                 `approved_hash` / `actual_hash` (manifest_sha256)
 #   mcp_server    name `<server>` (user / local / project / managed: one per name, the highest scope's
 #                 definition) or `plugin:<plugin id>:<server>` (why `unlisted` | `changed` | `unreadable`
-#                 — a command file present but unreadable); every drift item adds `source`; `changed`
+#                 — a hashed file present but unreadable); every drift item adds `source`; `changed`
 #                 adds `approved_hash` / `actual_hash` (identity_sha256). approve token
 #                 `mcp_entry_unpinned` (mcp.sh `unpinned`, the pinned-launcher rule): never recorded, so
 #                 it stays `unlisted`. Honest limit: the rule reads the command and its argv only, so a
@@ -760,7 +760,7 @@ CI_EOF
     printf 'approve: dry run — nothing written; re-run `bash %s approve --confirm` in your own terminal to write it\n' "$CI_SELF"
     return 0
   fi
-  if ! printf '%s\n' "$plan" | grep -qE '^(new|changed|removed) '; then
+  if ! grep -qE '^(new|changed|removed) ' <<<"$plan"; then
     printf 'approve: nothing changed; nothing written\n'; return 0
   fi
   ts="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"
