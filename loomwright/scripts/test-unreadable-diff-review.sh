@@ -255,9 +255,16 @@ echo "D: --until-mergeable earned fallback review (review-heal-next-step.sh)"
 SEAMS="$(bash "$HERE/usage-budget.sh" seams)"
 SW_VAR="$(printf '%s\n' "$SEAMS" | sed -n 's/^env_switch=//p')"
 [ -n "$SW_VAR" ] || { echo "FAIL: usage-budget.sh seams names no env_switch — cannot keep the budget off"; exit 1; }
-d_setup() {
+# The gh and seq stubs below are CUT-DOWN copies of test-review-heal-next-step.sh's GH_STUB_BODY /
+# SEQ_STUB_BODY: no call logs, and the gh stub IGNORES the gh.table times column (per-row use counts).
+# That is equivalent only while every row of the case's gh.table is `*`, so the probe refuses any other.
+if awk -F'\t' '$1 != "" && $1 !~ /^#/ && $2 != "*" {bad = 1} END {exit !bad}' "$CASE_DIR/gh.table"; then
+  no "D: ${CASE_DIR#"$HERE"/}/gh.table has a row whose times column is not '*' — this probe's cut-down gh stub ignores use counts; share GH_STUB_BODY before using it"
+else ok "D: every gh.table row the cut-down gh stub reads has times '*' (the only form it supports)"; fi
+d_setup() { # [fix floor] — a fresh sandbox; a floor is written to the sandbox's .supervisor/config.json
   D="$(mktemp -d "$WORK/drain.XXXXXX")" || return 1
   mkdir -p "$D/root" "$D/bin" "$D/home" "$D/seq" "$D/seqstate"
+  if [ -n "${1:-}" ]; then mkdir -p "$D/root/.supervisor" && printf '{"fix_floor": "%s"}\n' "$1" > "$D/root/.supervisor/config.json"; fi
   cp "$CASE_DIR/gh.table" "$D/gh.table"; cp "$CASE_DIR/wait.lines" "$COMMON/rules.lines" "$COMMON/trusted-root.lines" "$D/seq/"
   cat > "$D/bin/gh" <<'GH'
 #!/usr/bin/env bash
@@ -293,11 +300,12 @@ d_call() { # <driver args…> — one driver call, a whitelisted env (no session
       bash "$DRIVER" "$PR" "$@" ) > "$D/out" 2> "$D/err"
   RCV=$?; OUT="$(cat "$D/out")"
 }
-# d_row <label> <report json> <want> — start the drain, check the fallback spawn, answer it, read the outcome
+# d_row <label> <report json> <want> [fix floor] — start the drain, check the fallback spawn, answer it,
+# read the outcome
 THEN=""
 d_row() {
   local lbl="$1" report="$2" want="$3" got
-  d_setup || { no "D: $lbl — sandbox setup failed"; return; }
+  d_setup "${4:-}" || { no "D: $lbl — sandbox setup failed"; return; }
   d_call --start drain
   if [ "$RCV" != 0 ] || [ "$(printf '%s' "$OUT" | jq -r '.what' 2>/dev/null)" != "fallback review" ]; then
     no "D: $lbl — the drain did not spawn the fallback review (rc $RCV): $(head -c 300 "$D/err")"; return
@@ -307,17 +315,43 @@ d_row() {
   got="$(printf '%s' "$OUT" | jq -r 'if .do == "done" then .decision else .do + ":" + (.what // .step) end' 2>/dev/null)"
   [ "$RCV" = 0 ] && [ "$got" = "$want" ] && ok "D: $lbl ⇒ $got" || no "D: $lbl ⇒ rc $RCV $got (want $want)"
 }
+ENV_FINDING='"finding":"git diff main...HEAD exited 1 (gh auth expired), so the diff could not be read"'
+env_report() { # <severity> <auto_fixable> [needs_human] — one confirmed environment finding
+  printf '{"findings":[{"verdict":"confirmed",%s,"severity":"%s","auto_fixable":%s%s}]}' \
+    "$ENV_FINDING" "$1" "$2" "${3:+,\"needs_human\":$3}"
+}
 # control (AC5): a review that read a non-empty diff and found nothing ⇒ [] ⇒ READY, as before
 d_row "clean_pass / empty_pass — report [] (the review found no new issue)" '{"findings":[]}' READY
-# env_nh after the change: the then: text makes each needs_human issue confirmed, not auto-fixable ⇒ ESCALATED
-d_row "env_nh — each needs_human issue confirmed, auto_fixable false" \
-  '{"findings":[{"verdict":"confirmed","finding":"git diff main...HEAD exited 1 (gh auth expired), so the diff could not be read","severity":"BLOCKING","auto_fixable":false}]}' ESCALATED
+# control (AC5): pass_low's LOW code finding, confirmed and auto-fixable, is below the MEDIUM floor ⇒ READY
+d_row "pass_low — its LOW finding confirmed, auto_fixable true (below the floor, as before)" \
+  '{"findings":[{"verdict":"confirmed","finding":"The config path is printed unquoted","severity":"LOW","auto_fixable":true}]}' READY
+# env_nh after the change: the then: text makes each needs_human issue confirmed, needs_human: true, not
+# auto-fixable ⇒ ESCALATED whatever its severity (rule q allows any severity under NEEDS_HUMAN) or the floor
+d_row "env_nh — each needs_human issue confirmed, needs_human true, auto_fixable false" "$(env_report BLOCKING false true)" ESCALATED
+d_row "env_nh at LOW — confirmed, needs_human true, auto_fixable false (never below_fix_floor)" "$(env_report LOW false true)" ESCALATED
+d_row "env_nh at MEDIUM under a project fix floor HIGH — confirmed, needs_human true, auto_fixable false" \
+  "$(env_report MEDIUM false true)" ESCALATED HIGH
+# the gap the needs_human key closes: the same LOW finding WITHOUT it is a case-3a below-floor dismissal ⇒
+# READY — unchanged for a review that read the diff (an owner-decision LOW finding), so the key is required
+d_row "a LOW confirmed auto_fixable false finding with no needs_human key (case 3a, unchanged)" "$(env_report LOW false)" READY
+d_row "env_nh — confirmed, no needs_human key, auto_fixable false (BLOCKING is above every floor)" "$(env_report BLOCKING false)" ESCALATED
+# needs_human: true is only legal on a confirmed, not-auto-fixable finding: anything else is refused (exit 2)
+d_setup && d_call --start drain && d_call --result "$(env_report LOW true true)"
+[ "$RCV" = 2 ] && grep -qF 'needs_human: true only on a confirmed auto_fixable: false' "$D/err" \
+  && ok "D: needs_human true on an auto_fixable true finding ⇒ refused (exit 2)" || no "D: needs_human true + auto_fixable true ⇒ rc $RCV: $(head -c 300 "$D/err")"
+# the inputs the validator now refuses never reach the drain; what the base then: text made of each
+# (each new issue confirmed with the template's auto_fixable: true) is still what the driver does with it
+for i in pass_env_nh pass_env pass_env_low fail_env; do
+  got="$(v_verdict "$i")"; want="$(v_expect "$i")"
+  [ "$got" = "$want" ] && ok "D: $i ⇒ not reached ($got)" || no "D: $i ⇒ $got (want not reached: $want)"
+done
+d_row "pass_env / fail_env read at base — BLOCKING env issue confirmed, auto_fixable true" "$(env_report BLOCKING true)" "spawn:fix worker"
+d_row "pass_env_low read at base — LOW env issue confirmed, auto_fixable true (below the floor)" "$(env_report LOW true)" READY
 # env_nh read before the change: the then: text's template marks a confirmed issue auto_fixable true ⇒ a fix
 # worker is spawned for an environment problem (recorded, not a READY)
-d_row "env_nh — the template's literal reading (confirmed, auto_fixable true)" \
-  '{"findings":[{"verdict":"confirmed","finding":"git diff main...HEAD exited 1 (gh auth expired), so the diff could not be read","severity":"BLOCKING","auto_fixable":true}]}' "spawn:fix worker"
-if printf '%s' "$THEN" | grep -qF 'NEEDS_HUMAN' && printf '%s' "$THEN" | grep -qF 'auto_fixable: false — never []'; then
-  ok "D: the fallback then: text tells a NEEDS_HUMAN review's needs_human issues to be reported confirmed, auto_fixable: false — never []"
+d_row "env_nh — the template's literal reading (confirmed, auto_fixable true)" "$(env_report BLOCKING true)" "spawn:fix worker"
+if printf '%s' "$THEN" | grep -qF 'NEEDS_HUMAN' && printf '%s' "$THEN" | grep -qF 'needs_human: true and auto_fixable: false — never []'; then
+  ok "D: the fallback then: text tells a NEEDS_HUMAN review's needs_human issues to be reported confirmed, needs_human: true, auto_fixable: false — never []"
 else no "D: the fallback then: text has no NEEDS_HUMAN instruction: $THEN"; fi
 [ "$(grep -cF 'auto_fixable: false — never []' "$DRIVER")" = 1 ] \
   && ok "D: 'auto_fixable: false — never []' is on exactly one line" || no "D: 'auto_fixable: false — never []' is not on exactly one line"
