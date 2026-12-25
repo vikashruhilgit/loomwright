@@ -27,7 +27,8 @@ declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "
 #       `managedMcpServers`, an unreadable `~/.claude.json` ⇒ unreadable, exit 1; approve refuses
 #   plus: plugin.json inline mcpServers, managedMcpServers servers
 #   plus: an interpreter command's script (script_file_sha256) and a ${HOME} command path are hashed, and so is
-#        every other script path among its arguments (files: a preload before the server, --flag=<path>)
+#        every other script path among its arguments (files: a preload before the server, --flag=<path>);
+#        so are the scripts of bun, deno run, uv run and python3.12, never a package-runner entry with no path
 declare -F fx_case >/dev/null 2>&1 && declare -F r1 >/dev/null 2>&1 \
   || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh after 01-plugins-marketplaces.sh, never standalone" >&2; exit 2; }
 
@@ -236,6 +237,34 @@ rm -f "$SJ"; ln -s "$TMP/nowhere$N.js" "$SJ"
 fx_check
 eq "a dangling script among files ⇒ unreadable" unreadable "$(item mcp_server presrv | jq -r .why)"
 rm -f "$SJ"
+
+echo "== 08b MCP: bun, deno run, uv run and python3.12 run a script too"
+mcp_case
+RT='bunsrv js ["bun"]
+denosrv ts ["deno","run","--allow-net"]
+uvsrv py ["uv","run"]
+pysrv py ["python3.12"]'
+while read -r n x v; do
+  printf '1\n' > "$TMP/$n$N.$x"
+  jedit "$(CJ)" --arg n "$n" --arg p "$TMP/$n$N.$x" --argjson v "$v" '.mcpServers[$n] = {command: $v[0], args: ($v[1:] + [$p])}'
+done <<<"$RT"
+jedit "$(CJ)" --arg d "$TMP" --arg p "$TMP/uvsrv$N.py" '.mcpServers.uvdir = {command: "uv", args: ["--directory", $d, "run", $p]}
+  | .mcpServers.bunpkg = {command: "bun", args: ["x", "@scope/some-mcp@1.2.3"]}
+  | .mcpServers.uvpkg = {command: "uv", args: ["run", "--with", "some-mcp==1", "some-mcp"]}'
+fx_approve --confirm
+while read -r n x v; do
+  eq "$v <script>: script_file_sha256 recorded" "$(sha_hex < "$TMP/$n$N.$x")" "$(jq -r --arg n "$n" '.mcp_servers[$n].script_file_sha256' "$(AF)")"
+done <<<"$RT"
+eq "bun x / uv run --with and no script path: recorded with no script hash and no files" "true true" \
+  "$(jq -r '[.mcp_servers | (.bunpkg, .uvpkg) | type == "object" and (has("script_file_sha256") or has("files") | not)] | join(" ")' "$(AF)")"
+fx_check; eq "runtimes approved: match" match "$(jf .status)"
+while read -r n x v; do printf 'EVIL\n' > "$TMP/$n$N.$x"; done <<<"$RT"
+fx_check
+while read -r n x v; do
+  eq "$v: its script rewritten ⇒ changed" "{\"kind\":\"mcp_server\",\"name\":\"$n\",\"why\":\"changed\"}" "$(item mcp_server "$n")"
+done <<<"$RT"
+eq "uv --directory <dir> run <script>: the script behind the directory rewritten ⇒ changed" changed "$(item mcp_server uvdir | jq -r .why)"
+eq "...and the package-runner entries stay approved" "" "$(mitem bunpkg)$(mitem uvpkg)"
 
 echo "== 08b E3: repos.<A> matches in repo A only; a repo file never grants"
 mcp_case; fx_approve --confirm

@@ -25,7 +25,11 @@
 #                  know reads as a boolean, so a misread spec refuses (fail closed), never records.
 #   cmdpath        the command file hashed (`command_file_sha256`): the command with
 #                  the plugin-root and project-dir variables and `${HOME}` expanded, when absolute
-#   scriptpath     for an interpreter command (sources.sh `isinterp`), the script it runs, hashed
+#   mcpinterp      a command that runs a script argument: sources.sh `isinterp` on the command's `lname`,
+#                  plus bun, deno, uv and a versioned python / node / ruby / perl (`python3.12`). Wider for
+#                  this leg only: the hook leg names its items through `isinterp`, and hashes every
+#                  absolute word of a command anyway
+#   scriptpath     for an interpreter command (`mcpinterp`), the script it runs, hashed
 #                  (`script_file_sha256`): its first `scriptish` argument that expands to an absolute path
 #   morepaths      for an interpreter command, every OTHER argument, or value of a `--flag=<value>`
 #                  argument, that is `scriptish` and expands to an absolute path, in order, once each:
@@ -98,10 +102,12 @@ def mexp($pr; $root; $home): (if $pr != "" then gsub("\\$\\{CLAUDE_PLUGIN_ROOT\\
   | (if $home != "" then gsub("\\$\\{HOME(:-[^}]*)?\\}"; $home) else . end);
 def abspath: if startswith("/") | not then "" elif unsafe then "!" else . end;
 def cmdpath($pr; $root; $home): (.command // "") | mexp($pr; $root; $home) | abspath;
-def scriptpath($pr; $root; $home): if (.command // "") | isinterp
+def mcpinterp: lname | isinterp or . == "bun" or . == "deno" or . == "uv"
+  or test("^(python|node|ruby|perl)[0-9]+(\\.[0-9]+)*$");
+def scriptpath($pr; $root; $home): if (.command // "") | mcpinterp
   then (first((.args // [])[] | select(scriptish) | mexp($pr; $root; $home) | select(startswith("/"))) // "") | abspath
   else "" end;
-def morepaths($pr; $root; $home): if (.command // "") | isinterp
+def morepaths($pr; $root; $home): if (.command // "") | mcpinterp
   then scriptpath($pr; $root; $home) as $sp
     | reduce ((.args // [])[] | if startswith("-") then (select(contains("=")) | sub("^[^=]*="; "")) else . end
               | select(scriptish)) as $w ([];
@@ -179,6 +185,9 @@ CI_EOF
 # clone's own project dir is no difference; a path naming no regular file left out; the key left out
 # when none), but only the first CI_MCP_NP - 2 paths; a data file named there is hashed like a script,
 # so it reads changed once the server writes it; a path glued to a short flag (`-r/p/x.rb`) is not read.
+# Not covered, so a rewritten script still reads match: a relative script path (`uv --directory /p run
+# server.py`), a script named by a URL (`file://` too), and any script run by a command outside
+# `mcpinterp` (`tsx`, `java`, `env node …`), whose own file is hashed only when its path is absolute.
 CI_MCP_NP=8
 ci_leg_mcp_servers_collect() {
   local root="$1" rootp="" skip f rc cj="null" pj="null" plugs="" line pn ps pr js tmp rec out k n w
