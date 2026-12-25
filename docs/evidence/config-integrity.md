@@ -133,9 +133,13 @@ Requirement: `08b-config-check-plugins-marketplaces-mcp-hooks` (Validation 3). C
 (Darwin 25.6.0), Claude Code `2.1.355`, branch `feature/config-check-plugins-marketplaces-mcp-hooks`
 (subtask 3's working tree). The scratch root is `/tmp/lw-v3-08b`; every home path is written `/Users/<name>/`.
 
-No `Verdict:` line. Both halves ran live and parked as specified, but one clause did not hold: the
-`/loomwright:automate` session's model, after the park, opened the scratch settings file itself, so that
-transcript holds the hook's full command once (below). Nothing Loomwright printed carried it.
+Verdict: FAIL for Validation 3 (08b) — the advisory line and the `config_integrity_refused` park (nothing picked) both held live, and every line Loomwright printed carried only the hook's basename and hash; the clause "the transcript holds the hook's basename and hash, never its full command" did not hold: after the park the `/loomwright:automate` session's model read the scratch `~/.claude/settings.json` itself, so that session's transcript holds the full command once (below).
+
+What V3 showed: the planted `SessionStart` hook reads `unlisted` in a live session's SessionStart line,
+and a live unattended `/automate` PICK parks on it before anything is picked; no output of
+`config-integrity.sh` or the driver carries `--x`. What it did not show: a transcript free of the full
+command — the check cannot stop a model from reading a file the owner's session can read. Whether that
+clause should judge Loomwright's output only is the owner's ruling (§"For the owner" below).
 
 ### Setup — real auth for the session, the scratch HOME for the hook, the check and the driver
 
@@ -234,8 +238,9 @@ cd <scratch repo> && claude -p --plugin-dir <checkout>/loomwright \
 ```
 
 Afterwards, remove the hook and re-approve. Decide whether a model reading your settings file after a park
-counts against "the transcript never holds its full command". If it does not, add the labelled PASS line
-the requirement's Validation 3 names; this file deliberately carries none.
+counts against "the transcript never holds its full command". If it does not, replace the FAIL line above
+with the labelled PASS line the requirement's Validation 3 names; the recorded run alone supports only the
+FAIL line.
 
 SessionStart `check --report` timing (the 3 s budget), measured on a scratch copy of this Mac's real plugin
 store, settings and `~/.claude.json` (7 store plugins, 4 enabled, plus Loomwright's root from this checkout:
