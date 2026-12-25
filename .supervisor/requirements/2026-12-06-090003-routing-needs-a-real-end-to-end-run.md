@@ -1,6 +1,7 @@
 # Build the end-to-end smoke test for routing code-writing to another AI
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1322
 
 Source: Claude-vs-Grok A/B, 2026-12-05. Five gaps in the routed write path surfaced on its first real use, although the unit tests and the readiness check were green. This is the "a claim no check backs" pattern. Tracker: `_BACKLOG-2026-12-06-090000-routing-and-ab-findings.md`.
 
@@ -70,3 +71,9 @@ loomwright/scripts/test-smoke-routed-provider.sh
 loomwright/docs/PROVIDER_ROUTING.md
 loomwright/docs/vendor-coupling-manifest.json
 changelog.d/routed-provider-smoke.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-25T15:17:01Z
+- **Brief:** .supervisor/jobs/done/2026-12-25-routed-provider-smoke-test.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1322
