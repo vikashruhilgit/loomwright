@@ -64,6 +64,7 @@ routed seat a failed validation falls back to the Claude Task.
 | Fallback review | `env_nh`, each `needs_human` issue confirmed, `auto_fixable: false` (BLOCKING) | ESCALATED (the driver's existing confirmed-not-auto-fixable branch), but nothing told the main thread to send it | ESCALATED, and the `then:` text now says to send it, with `needs_human: true` |
 | Fallback review | `env_nh` at LOW, confirmed, `needs_human: true`, `auto_fixable: false` | **READY** (dismissed `below_fix_floor` — the key was ignored) | ESCALATED (a `needs_human: true` finding skips the fix-floor split) |
 | Fallback review | `env_nh` at MEDIUM under a project fix floor HIGH, as above | **READY** (dismissed `below_fix_floor`) | ESCALATED |
+| Fallback review | `env_nh`'s BLOCKING issue confirmed, `needs_human: true`, `auto_fixable: false`, plus a HIGH auto-fixable code finding in the same report — answered through the fix worker's push to the next round | **READY**, `remaining_issues` 0 (the fix worker ran for the code finding, and the next round's cleared `needs_human` list dropped the held issue) | ESCALATED, `remaining_issues` 1 (the held issue stays for the whole run) |
 | Fallback review | a LOW confirmed `auto_fixable: false` finding with no `needs_human` key (an owner-decision finding of a review that read the diff) | READY (dismissed `below_fix_floor`, case 3a) | READY, unchanged (AC5) |
 | Fallback review | a finding with `needs_human: true` and `auto_fixable: true` | accepted (unknown key ignored) | refused, exit 2 |
 | Fallback review | `pass_low`, its LOW finding confirmed, `auto_fixable: true` | READY (below the floor) | READY |
@@ -92,8 +93,10 @@ Rows in bold could end green on a failed diff read.
   NEEDS_HUMAN review's `needs_human` issues are reported confirmed with `needs_human: true and auto_fixable: false — never []`.
   The four fallback golden cases' `expected.out` were regenerated, and each differs from base only by that sentence.
 - **Drain fold** (`rh_fold` in `review-heal-next-step.sh`): a confirmed finding reported `needs_human: true`
-  skips the fix-floor split and lands in `needs_human` at any severity and any floor, so the drain ends
-  ESCALATED. `--result` accepts `needs_human` only as a boolean, and `true` only on a confirmed
+  skips the fix-floor split and lands in `needs_human` at any severity and any floor. It is also kept in a
+  run-scoped `held_human` list that each round's `needs_human` starts from (the round reset clears only
+  findings without the key), so a fix round for the report's other findings does not drop it, and the drain
+  ends ESCALATED. `--result` accepts `needs_human` only as a boolean, and `true` only on a confirmed
   `auto_fixable: false` finding (exit 2 otherwise). `skills/review-heal/SKILL.md` case 3a names the exception.
   **Why this option:** the review found that a LOW (or, under a fix floor of HIGH, a MEDIUM) issue of a
   NEEDS_HUMAN review, reported as told, was dismissed `below_fix_floor` and the drain ended READY. Two other fixes
@@ -105,9 +108,9 @@ Rows in bold could end green on a failed diff read.
 - **Phase 4.5** (`loomwright/skills/self-heal-advisory/SKILL.md`, the NEEDS_HUMAN branch's escalation comment):
   a `file: environment` item opens the comment, saying the PR was not reviewed and why. The branch logic and
   the reviewer spawn prompt are unchanged, so `fixtures/phase45-reviewer-prompt-base.txt` stays byte-identical.
-- Not changed: `.github/workflows/claude-code-review.yml` (AC8), `loomwright/docs/RESULT_SCHEMAS.md` (no
-  decision or reason value changed), and `loomwright/skills/review-heal/SKILL.md` (the default loop already maps
-  NEEDS_HUMAN to ESCALATED, which the probe pins).
+- Not changed: `.github/workflows/claude-code-review.yml` (AC8) and `loomwright/docs/RESULT_SCHEMAS.md` (no
+  decision or reason value changed). `loomwright/skills/review-heal/SKILL.md` changed only in case 3a (above);
+  its default loop's NEEDS_HUMAN to ESCALATED mapping is unchanged, and the probe pins it.
 
 ## Limits
 
@@ -124,11 +127,11 @@ Rows in bold could end green on a failed diff read.
 ## Commands
 
 ```
-bash loomwright/scripts/test-unreadable-diff-review.sh              # after: PASS: 53 FAIL: 0
+bash loomwright/scripts/test-unreadable-diff-review.sh              # after: PASS: 54 FAIL: 0
 # before: the same test on a scratch copy of loomwright/ outside the working tree, with the six changed files
 #   (agents/code-reviewer.md, docs/result-schemas/code-review-result.md, scripts/review-heal-next-step.sh,
 #   scripts/validate-code-review-result.py, skills/self-heal-advisory/SKILL.md, skills/review-heal/SKILL.md) restored from base
-#   (git show 2a031d02:loomwright/<file> > <copy>/loomwright/<file>) — PASS: 29 FAIL: 24, the rows in bold above
+#   (git show 2a031d02:loomwright/<file> > <copy>/loomwright/<file>) — PASS: 29 FAIL: 25, the rows in bold above
 python3 loomwright/scripts/validate-code-review-result.py --raw < <block file>   # the validator rows
 bash loomwright/scripts/test-review-heal-next-step.sh --all         # leg G: the regenerated fallback goldens
 bash loomwright/scripts/test-validate-code-review-result.sh

@@ -1202,7 +1202,10 @@ EOF
 # fold a validated report into the round: below-floor confirmed ⇒ dismissed (below_fix_floor), then the
 # dismissed ones, then the confirmed split into auto_fixable / needs_human. A confirmed finding reported
 # needs_human: true (an issue of a NEEDS_HUMAN review, e.g. one that could not read the diff) skips the
-# fix-floor split: it lands in needs_human at any severity and any floor, so it can never end READY.
+# fix-floor split: it lands in needs_human at any severity and any floor, and in held_human, which (unlike
+# needs_human) rh_validate never clears — each round's needs_human starts from it, so a later round that fixed
+# the round's other findings still escalates with it, and the drain can never end READY while one is held.
+# A held finding already in held_human (same finding + source, a re-validated candidate) is not added twice.
 # <source> is the fixed source for the fallback review (code_reviewer), empty for the channel candidates.
 rh_fold() { # <report findings json> <candidates json> <fixed source|"">
   local conf held split fix pass dis
@@ -1212,7 +1215,9 @@ rh_fold() { # <report findings json> <candidates json> <fixed source|"">
          text: ($cand.text // null), fingerprint: (.fingerprint // null)}
         + (if .severity then {severity: .severity} else {} end)
         + (if .needs_human == true then {held: true} else {} end)]')"
-  held="$(printf '%s' "$conf" | "$JQ" -c '[.[] | select(.held == true) | del(.held)]')"
+  held="$(printf '%s' "$conf" | "$JQ" -c --argjson k "$(stj held_human)" '[.[] | select(.held == true) | del(.held)
+      | . as $f | select($k | map(select(.finding == $f.finding and .source == $f.source)) | length == 0)]
+      | unique_by([.finding, .source])')"
   split="$(printf '%s' "$conf" | "$JQ" -c '[.[] | select(.held != true)]' | bash "$HERE/fix-floor.sh" split "$(st fix_floor)" - 2>/dev/null)" \
     || { rh_err "fix-floor.sh split refused the round's confirmed findings"; RC=1; return 1; }
   fix="$(printf '%s' "$split" | "$JQ" -c --argjson h "$held" '.fix + $h')"; pass="$(printf '%s' "$split" | "$JQ" -c '.pass')"
@@ -1230,12 +1235,15 @@ rh_fold() { # <report findings json> <candidates json> <fixed source|"">
   st_add findings_validated "$(jlen "$fix")"
   st_setj auto_fixable "$(stj auto_fixable | "$JQ" -c --argjson f "$fix" '. + [$f[] | select(.auto_fixable == true)]')"
   st_setj needs_human "$(stj needs_human | "$JQ" -c --argjson f "$fix" '. + [$f[] | select(.auto_fixable != true)]')"
+  # written with needs_human, after the split succeeded: a refused fold leaves both untouched for the retry
+  st_setj held_human "$(stj held_human | "$JQ" -c --argjson h "$held" '. + $h')"
   return 0
 }
 
 rh_validate() {
   if [ -z "$ANSWER" ]; then
-    st_setj auto_fixable '[]'; st_setj needs_human '[]'
+    # a held needs_human: true finding (rh_fold) stays for the whole run: the round's list starts from it
+    st_setj auto_fixable '[]'; st_setj needs_human "$(stj held_human)"
     if [ "$(jlen "$(stj candidates)")" -eq 0 ]; then NEXT=rules; return 0; fi
     local then_v
     then_v='--result {"findings": [{"id": "<id>", "verdict": "confirmed|dismissed|rejected|clean", "finding": "<one-line description>", "auto_fixable": true, "severity": "<only when the finding states one>", "reason": "<dismissed: stale | invalid | already-addressed …>", "evidence": "<confirmed: file:line on the current branch; dismissed: one line citing a repo path:line, a commit sha, or a double-quoted span (12+ characters, two or more words) from the PR diff, PR body or brief>"}]} — every id exactly once.'

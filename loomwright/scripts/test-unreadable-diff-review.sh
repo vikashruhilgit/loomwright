@@ -335,6 +335,22 @@ d_row "env_nh at MEDIUM under a project fix floor HIGH — confirmed, needs_huma
 # READY — unchanged for a review that read the diff (an owner-decision LOW finding), so the key is required
 d_row "a LOW confirmed auto_fixable false finding with no needs_human key (case 3a, unchanged)" "$(env_report LOW false)" READY
 d_row "env_nh — confirmed, no needs_human key, auto_fixable false (BLOCKING is above every floor)" "$(env_report BLOCKING false)" ESCALATED
+# a mixed report: the held BLOCKING env finding plus a HIGH auto-fixable code finding ⇒ a fix worker for the
+# code finding; after its push the next round (head b, quiet, the fallback already ran) still holds the env
+# finding ⇒ ESCALATED, never READY (rh_validate clears needs_human each round; held_human is never cleared)
+MIXED="$(env_report BLOCKING false true | jq -c '.findings += [{"verdict":"confirmed","finding":"The retry loop never sleeps between attempts","severity":"HIGH","auto_fixable":true}]')"
+lbl="mixed — held env finding + HIGH auto-fixable finding, after the fix push"
+if d_setup && d_call --start drain && d_call --result "$MIXED" \
+   && [ "$(printf '%s' "$OUT" | jq -r '.what' 2>/dev/null)" = "fix worker" ]; then
+  # the push moves the head: the stubs now answer head b, and the next wait settles on it
+  sed 's#@../_common/head-a.json#@../_common/head-b.json#' "$D/gh.table" > "$D/gh.table.new" && mv "$D/gh.table.new" "$D/gh.table"
+  echo 'SETTLED sha=b2c3d4e5f60718293a4b5c6d7e8f901234567890 required=green review_producing=settled' >> "$D/seq/wait.lines"
+  d_call --result '{"pushed":true,"pushed_sha":"b2c3d4e5f60718293a4b5c6d7e8f901234567890","self_review":"self_review: state — clean"}'
+  got="$(printf '%s' "$OUT" | jq -r 'if .do == "done" then .decision + ":" + .termination_reason else .do + ":" + (.what // .step) end' 2>/dev/null)"
+  rem="$(jq -r '.remaining // empty' "$D/root/.supervisor/review-heal/"*.json 2>/dev/null | head -n 1)"
+  [ "$RCV" = 0 ] && [ "${got%%:*}" = ESCALATED ] && [ "$rem" = 1 ] && ok "D: $lbl ⇒ $got, remaining 1" \
+    || no "D: $lbl ⇒ rc $RCV $got remaining ${rem:-?} (want ESCALATED, remaining 1): $(head -c 300 "$D/err")"
+else no "D: $lbl — the mixed report did not spawn a fix worker (rc $RCV): $(head -c 300 "$D/out")"; fi
 # needs_human: true is only legal on a confirmed, not-auto-fixable finding: anything else is refused (exit 2)
 d_setup && d_call --start drain && d_call --result "$(env_report LOW true true)"
 [ "$RCV" = 2 ] && grep -qF 'needs_human: true only on a confirmed auto_fixable: false' "$D/err" \
