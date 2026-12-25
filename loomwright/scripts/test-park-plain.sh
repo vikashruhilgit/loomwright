@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# run-self-tests: early
 # test-park-plain.sh — self-test for park-plain.sh and its sentence list skills/plain-language/park-reasons.json.
 #
 # LEGS

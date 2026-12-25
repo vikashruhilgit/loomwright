@@ -81,6 +81,7 @@
 #        (AX) conflicting flags → exit 2
 #   (UV) the (M) run's tree restored (its touched file removed) → --last reads that run's "NOT
 #        cached" verdict as UNVERIFIED, exit 1 — never PASS
+#   (RG) in a copy of the real tree, a changed doc and a new script: --affected runs every repo-wide gate
 #   (PR) 25 seeded logs + one run → 20 remain, the run's own log survives, the oldest are gone;
 #        no logs at all → --last says so, exit 1
 #   (PA) 25 newer finished --affected logs never push the one full-run log out; --last still finds it
@@ -1234,6 +1235,27 @@ if grep -q 'bash scripts/test-ci-local.sh' "$REPO_ROOT/.github/workflows/ci.yml"
 else no "(W) .github/workflows/ci.yml does not run scripts/test-ci-local.sh"; fi
 if grep -q 'bash loomwright/scripts/build-capabilities.sh --check' "$REPO_ROOT/.github/workflows/ci.yml"; then ok "(W) ci.yml runs the capability-contract staleness gate (so ci-local does too)"
 else no "(W) .github/workflows/ci.yml does not run loomwright/scripts/build-capabilities.sh --check"; fi
+
+# (RG) — the real tree's repo-wide gates run under --affected: a changed doc plus a NEW untracked script (nothing maps
+# to either) in a copy of this checkout. Each gate reads every script or doc, so its own name never maps to the file
+# that breaks it: only the early set reaches it. A new gate of this kind carries the marker and joins this list.
+RG="$tmp/rg"; mkdir -p "$RG"
+( cd "$REPO_ROOT" && git ls-files -z -co --exclude-standard | while IFS= read -r -d '' f; do [ ! -f "$f" ] || printf '%s\0' "$f"; done \
+    | tar --null -T - -cf - ) | tar -xf - -C "$RG"
+( cd "$RG" && git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm base && git update-ref refs/remotes/origin/main HEAD \
+    && echo ': new' > loomwright/scripts/rg-new.sh && echo 'edited' >> loomwright/docs/HOOKS.md )
+rg_out="$(cd "$RG" && bash scripts/ci-local.sh --affected --list 2>&1)"; rg_rc=$?
+rg_miss=""
+for g in scripts/check-plain-language.sh scripts/test-check-plain-language.sh loomwright/scripts/test-no-pipefail-grep-q.sh \
+         loomwright/scripts/test-no-fixed-sleep-race.sh loomwright/scripts/test-no-junk-tracked-files.sh \
+         loomwright/scripts/test-no-self-matching-wait.sh loomwright/scripts/test-park-plain.sh loomwright/scripts/test-hook-payload-contract.sh \
+         loomwright/scripts/test-committed-twin-scrub.sh; do
+  grep -qxF "early: $g" <<<"$rg_out" || rg_miss="$rg_miss $g"
+done
+if [ "$rg_rc" -eq 0 ] && grep -qxF "  loomwright/scripts/rg-new.sh" <<<"$rg_out" && [ -z "$rg_miss" ]; then
+  ok "(RG) a changed doc and a new script: --affected runs every repo-wide gate"
+else no "(RG) rc=$rg_rc — --affected skips:$rg_miss"; fi
+rm -rf "$RG"
 
 echo
 echo "test-ci-local: $pass passed, $fail failed"

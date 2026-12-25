@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# run-self-tests: early
 # test-hook-payload-contract.sh — hook-payload FIELD CONTRACT gate
 # (red-team-hardening item 08, Fix 5).
 #
