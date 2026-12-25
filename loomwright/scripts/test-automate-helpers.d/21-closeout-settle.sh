@@ -236,7 +236,7 @@ done
 cs_state updated-no-fetch && {
   jq '.ahead_by = 1' "$CL_GH_DIR/compare.json" > "$CS_T/cmp.json" && mv "$CS_T/cmp.json" "$CL_GH_DIR/compare.json"
   ans="$(cs_rows "$(cs_settle "$(cs_closeout)" --pr "$CL_PR" --cleanup auto)" | cut -f7,8)"
-  case "$ans" in "unsafe — tip "*" holds commits the merged head "*" lacks (GitHub's compare)$tab"*" fetch origin refs/pull/7/head && git -C "*" log --oneline "*) ok "CS6e left by compare ⇒ kept, the salvage command fetches the head first" ;; *) no "CS6e: $ans" ;; esac
+  case "$ans" in "unsafe — tip "*" holds commits the merged head "*" lacks (GitHub's compare)${tab}git fetch origin refs/pull/7/head && git log --oneline "*) ok "CS6e left by compare ⇒ kept, the salvage command fetches the head first" ;; *) no "CS6e: $ans" ;; esac
 }
 # CS6f no merged-head.sh beside the scripts ⇒ nothing is proven, nothing dropped
 cs_state updated-squash && {

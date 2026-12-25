@@ -149,14 +149,15 @@ EOF
 # the command ("" when the tip holds commits of its own: the caller names its own salvage).
 CS_LEFT=""; CS_LEFT_X=""
 _cs_contained() {
-  local o="$CS_HEAD_OID" get="git -C $1 fetch origin refs/pull/${CS_PR##*/pull/}/head"
+  local o="$CS_HEAD_OID" get="git fetch origin refs/pull/${CS_PR##*/pull/}/head"
+  # no `-C <path>`: the watcher writes this command into the run file, whose push refuses a home path
   CS_LEFT=""; CS_LEFT_X=""
   merged_head_judge "$1" "$2" "$o" "$CS_PR" "$GH"
   case "$MH_STATE" in
     contained) return 0 ;;
     left) if [ "$MH_BY" = compare ]; then   # GitHub knows the tip, and this clone lacks the merged head: get it first
         CS_LEFT="${2:0:12} holds commits the merged head ${o:0:12} lacks (GitHub's compare)"
-        CS_LEFT_X="$get && git -C $1 log --oneline ${o:0:12}..${2:0:12}"; return 1
+        CS_LEFT_X="$get && git log --oneline ${o:0:12}..${2:0:12}"; return 1
       fi
       CS_LEFT="${2:0:12} is not reachable from the merged head ${o:0:12} (unpushed commits)" ;;
     *) CS_LEFT="${2:0:12} could not be compared with the merged head ${o:0:12} (neither git nor GitHub's compare gave an answer)"

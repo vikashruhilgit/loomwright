@@ -67,7 +67,7 @@ check "… gh never called" "$(grep -c . "$GH_LOG" | tr -d ' ')" 0
 
 echo "== one copy =="
 for f in automate-trail.d/closeout-settle.sh automate-lanes.d/handmerge.sh; do
-  if grep -q 'merged_head_judge "' "$HERE/$f" && ! grep -v '^[[:space:]]*#' "$HERE/$f" | grep -qE 'refs/pull/[^ ]*head" *>|api "repos/.*compare'; then
+  if grep -q 'merged_head_judge "' "$HERE/$f" && ! grep -qE 'refs/pull/[^ ]*head" *>|api "repos/.*compare' < <(grep -v '^[[:space:]]*#' "$HERE/$f"); then
     ok "$f reads merged-head.sh and keeps no fetch or compare of its own"
   else no "$f does not read merged-head.sh, or keeps its own copy"; fi
 done

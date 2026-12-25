@@ -30,4 +30,4 @@ updated-merge	branch	safe	cleaned	kept	git branch -D feature/x
 updated-squash	branch	safe	cleaned	kept	git branch -D feature/x
 updated-unpushed	branch	unsafe	kept	kept	git log --oneline *..feature/x && git push origin feature/x
 updated-no-fetch	branch	safe	cleaned	kept	git branch -D feature/x
-updated-no-read	branch	unsafe	kept	kept	git -C * fetch origin refs/pull/7/head
+updated-no-read	branch	unsafe	kept	kept	git fetch origin refs/pull/7/head
