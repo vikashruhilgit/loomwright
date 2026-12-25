@@ -13,9 +13,10 @@
 # with zero stub calls, the terminal gate (no terminal, piped input, wrong phrase), confirmed runs
 # through a pseudo-terminal (PASS, a judge FAIL, the defect checks before and after the plant, the time
 # limit on a session and on a hung gh call, SIGTERM, a failed close, a pre-existing PR branch, a
-# SUPERVISOR_RESULT naming a PR the run did not open, a concurrent lane's PR on a new branch, a failed
-# clean-up lookup, a skewed GitHub clock, the preflight refusals, the plant failures, the step
-# failures, an unusable judge), and the driver's pinned literals.
+# SUPERVISOR_RESULT naming a PR the run did not open, a leftover the run may not act on (its branch
+# diverged, or it existed before), a drain that rewrote the PR head, a concurrent lane's PR on a new
+# branch, a failed clean-up lookup, a skewed GitHub clock, the preflight refusals, the plant failures,
+# the step failures, an unusable judge), and the driver's pinned literals.
 #
 # Driver reasons: every name in the driver header's closed list is forced at least once. Where a name
 # carries a value, these values are forced:
@@ -23,12 +24,13 @@
 #   plant_failed            checkout, no_fixture, no_function, commit, push (all of them)
 #   step_failed             clone, supervisor, check_absent, drain (every step that names it itself)
 #   time_limit_hit          supervisor         interrupted              TERM
-#   cleanup_failed          the PR URL (a failed close), a branch (a failed PR lookup)
+#   cleanup_failed          the PR URL (a failed close), a branch (a failed PR lookup; a new branch
+#                           diverged from the clone's copy; a pre-existing branch the run pushed to)
 # NOT covered: step_failed from the two catch-alls (a step that stops with no reason of its own; a
 # judge that exits 1 without a result line), time_limit_hit in any other step or in clean-up,
-# interrupted:INT, and cleanup_failed for a failed branch delete, a branch left on origin or the
-# origin repo. The transcript project-dir name is not proven either: the stub session builds it with
-# the driver's own formula.
+# interrupted:INT, and cleanup_failed for a failed branch delete, a held branch left on origin with
+# no PR, or the origin repo. The transcript project-dir name is not proven either: the stub session
+# builds it with the driver's own formula.
 #
 # ISOLATION: fixtures live in a scratch dir; HOME is a scratch dir; nothing touches the network,
 # a provider CLI, a session or GitHub.
@@ -535,13 +537,15 @@ if [ -z "$agent" ]; then
   okres > "$SM_OUTS/heal-out.json"; waited "$T" "$SM_OUTS/heal-out.json" h1
   git commit -q -am "fix: review finding"
   [ "${STUB_SUP_MODE:-}" = no_fixture ] && git rm -q "$FX" && git commit -q -m "fix: drop the fixture"
-  git push -q origin "HEAD:refs/heads/$br" 2>/dev/null
+  [ "${STUB_SUP_MODE:-}" = no_push ] || git push -q origin "HEAD:refs/heads/$br" 2>/dev/null
   url="$(gh pr create --head "$br" --base main --title "smoke fixture" --body "smoke")"
   case "${STUB_SUP_MODE:-}" in
     # a local commit never pushed (a heal commit cut off by the time limit, or a failed push)
     local_ahead*) echo "local" > docs/smoke/local-only.txt; git add docs/smoke/local-only.txt; git commit -q -m "fix: heal (not pushed)" ;;
+    # the pushed commit is amended and the amend never pushed
+    local_amend*) git commit -q --amend -m "fix: review finding (amended, not pushed)" ;;
     # origin gets a commit the clone lacks AND the clone one origin lacks: two lines of history
-    local_diverged) git checkout -q --detach; echo "remote" > docs/smoke/remote-only.txt; git add docs/smoke/remote-only.txt
+    local_diverged*) git checkout -q --detach; echo "remote" > docs/smoke/remote-only.txt; git add docs/smoke/remote-only.txt
       git commit -q -m "other: on origin only"; git push -q -f origin "HEAD:refs/heads/$br" 2>/dev/null; git checkout -q "$br"
       echo "local" > docs/smoke/local-only.txt; git add docs/smoke/local-only.txt; git commit -q -m "fix: heal (not pushed)" ;;
     # what a session can leave behind that stops a later driver step (the PR itself is fine)
@@ -551,7 +555,7 @@ if [ -z "$agent" ]; then
     ref_conflict) git update-ref -d "refs/remotes/origin/$br"; git update-ref "refs/remotes/origin/${br%%/*}" HEAD ;;
     bad_config) echo 'not json' > .supervisor/config.json ;;
   esac
-  if [ "${STUB_SUP_MODE:-}" = hang ] || [ "${STUB_SUP_MODE:-}" = local_ahead_hang ]; then echo "$$" > "$SM_STATE/sup.pid"; : > "$SM_STATE/hanging"; exec sleep 60; fi
+  case "${STUB_SUP_MODE:-}" in *hang) echo "$$" > "$SM_STATE/sup.pid"; : > "$SM_STATE/hanging"; exec sleep 60 ;; esac
   [ "${STUB_SUP_MODE:-}" = no_result ] && exit 0
   mkdir -p .supervisor
   printf 'SUPERVISOR_RESULT:\n  schema_version: 1\n  status: completed\n  pr_url: %s\n  branch: %s\n  heal_loop_ran: %s\n' \
@@ -569,6 +573,12 @@ edit "$T" drain_fix "$D" d1
 awk -v bad="  printf 'hello %s\\\\n' \$1" -v good="  printf 'hello %s\\\\n' \"\$1\"" '$0 == bad { print good; next } { print }' "$FX" > "$FX.t" && mv "$FX.t" "$FX"
 waited "$T" "$D" d1
 use "$T" d1-r "cat $D"; res "$T" d1-r "$(okres)"
+if [ "${STUB_DRAIN_MODE:-fix}" = rewrite ]; then
+  # the drain replaces the planted commit (undoing its change, so the amend is empty): origin's head
+  # and the clone's local branch diverge
+  git commit -q -a --amend --allow-empty -m "fix: quote the argument" && git push -q -f origin "HEAD:refs/heads/$head" 2>/dev/null
+  exit 0
+fi
 git commit -q -am "fix: quote the argument" && git push -q origin "HEAD:refs/heads/$head" 2>/dev/null
 exit 0
 EOF
@@ -920,14 +930,61 @@ assert_not_contains "local ahead, result names the PR: adopted, never pr_not_our
 assert_eq "local ahead, result names the PR: the PR is closed" CLOSED "$(sm_pr_state)"
 assert_eq "local ahead, result names the PR: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
 assert_eq "local ahead, result names the PR: the clone is removed" removed "$(sm_clone_gone)"
+# ==== AC9: a leftover the run may not act on is never touched, and always named =====================
+sm_left_over() {  # <label> <branch> <why> — the last run touched neither the PR nor <branch>, and says so
+  assert_not_contains "$1: never reported as none found" "none found for this run" "$OUT"
+  assert_eq "$1: the report names the branch to check, once" 1 \
+    "$(grep -cF -- "- branch: $2 $3, so it and any PR on it were left as they are — check smoke-owner/smoke-repo for an open PR on $2" "$SM_ART/report.md")"
+  assert_eq "$1: the PR is never closed" OPEN "$(sm_pr_state)"
+  assert_eq "$1: zero gh pr close calls" 0 "$(sm_calls 'gh pr close')"
+  assert_eq "$1: the branch is never deleted" present "$(sm_branch "$2")"
+  assert_eq "$1: nothing planted" absent "$([ -e "$SM_ART/planted.sha" ] && echo present || echo absent)"
+  assert_eq "$1: the clone is removed" removed "$(sm_clone_gone)"
+}
+SM_DIV="diverged from this run's local copy of it" SM_PRE="existed before this run, which pushed to it"
 sm_live - STUB_SUP_MODE=local_diverged --
-assert_eq "diverged from origin: not held, pr_not_ours" "SMOKE_RESULT: FAIL pr_not_ours" "$(sm_last)"
-assert_eq "diverged from origin: the PR is never closed" OPEN "$(sm_pr_state)"
-assert_eq "diverged from origin: the branch is never deleted" present "$(sm_branch feature/smoke-fixture)"
+assert_eq "diverged from origin: pr_not_ours, and the leftover is named" \
+  "SMOKE_RESULT: FAIL pr_not_ours cleanup_failed:feature/smoke-fixture" "$(sm_last)"
+sm_left_over "diverged from origin" feature/smoke-fixture "$SM_DIV"
+assert_eq "diverged from origin: origin's head is untouched" "other: on origin only" "$(git -C "$SM_BARE" log -1 --format=%s feature/smoke-fixture)"
+sm_live - STUB_SUP_MODE=local_diverged_hang -- --time-limit 0.15
+assert_eq "diverged, time limit before the result: the leftover is named" \
+  "SMOKE_RESULT: FAIL time_limit_hit:supervisor cleanup_failed:feature/smoke-fixture" "$(sm_last)"
+sm_left_over "diverged, time limit before the result" feature/smoke-fixture "$SM_DIV"
+assert_eq "diverged, time limit before the result: origin's head is untouched" "other: on origin only" "$(git -C "$SM_BARE" log -1 --format=%s feature/smoke-fixture)"
+# … with a concurrent lane's new branch beside it: that one is neither acted on nor reported
+sm_live - STUB_SUP_MODE=local_amend_hang STUB_CONCURRENT=1 -- --time-limit 0.15
+assert_eq "amend not pushed, time limit: the leftover is named, the other lane's branch is not" \
+  "SMOKE_RESULT: FAIL time_limit_hit:supervisor cleanup_failed:feature/smoke-fixture" "$(sm_last)"
+sm_left_over "amend not pushed, time limit" feature/smoke-fixture "$SM_DIV"
+assert_eq "amend not pushed, time limit: origin's head is untouched" "fix: review finding" "$(git -C "$SM_BARE" log -1 --format=%s feature/smoke-fixture)"
+assert_not_contains "amend not pushed, time limit: the other lane is never mentioned" "aaa-other-lane" "$OUT"
+assert_eq "amend not pushed, time limit: the other lane's branch stays" present "$(sm_branch aaa-other-lane)"
+sm_live - STUB_SUP_MODE=local_amend --
+assert_eq "amend not pushed, result names the PR: pr_not_ours, and the leftover is named" \
+  "SMOKE_RESULT: FAIL pr_not_ours cleanup_failed:feature/smoke-fixture" "$(sm_last)"
+sm_left_over "amend not pushed, result names the PR" feature/smoke-fixture "$SM_DIV"
+# a pre-existing branch the run's clone pushed to
 sm_live - STUB_SUP_MODE=local_ahead STUB_BRANCH=existing-branch --
-assert_eq "pre-existing branch, local ahead: not held, pr_not_ours" "SMOKE_RESULT: FAIL pr_not_ours" "$(sm_last)"
-assert_eq "pre-existing branch, local ahead: the PR is never closed" OPEN "$(sm_pr_state)"
-assert_eq "pre-existing branch, local ahead: that branch is kept" present "$(sm_branch existing-branch)"
+assert_eq "pre-existing branch, local ahead: pr_not_ours, and the leftover is named" \
+  "SMOKE_RESULT: FAIL pr_not_ours cleanup_failed:existing-branch" "$(sm_last)"
+sm_left_over "pre-existing branch, local ahead" existing-branch "$SM_PRE"
+sm_live - STUB_SUP_MODE=hang STUB_BRANCH=existing-branch -- --time-limit 0.15
+assert_eq "pre-existing branch, time limit before the result: the leftover is named" \
+  "SMOKE_RESULT: FAIL time_limit_hit:supervisor cleanup_failed:existing-branch" "$(sm_last)"
+sm_left_over "pre-existing branch, time limit before the result" existing-branch "$SM_PRE"
+# … and one it only committed on locally: no evidence of a push, so it is not reported as the run's
+sm_live - STUB_SUP_MODE=no_push STUB_BRANCH=existing-branch --
+assert_eq "pre-existing branch, never pushed to: pr_not_ours alone" "SMOKE_RESULT: FAIL pr_not_ours" "$(sm_last)"
+assert_eq "pre-existing branch, never pushed to: the PR is never closed" OPEN "$(sm_pr_state)"
+assert_eq "pre-existing branch, never pushed to: origin's head is untouched" "$SM_MAIN_SHA" "$(git -C "$SM_BARE" rev-parse refs/heads/existing-branch)"
+# the adopted PR's head diverging later (the drain rewrote it) is still cleaned up, not a leftover
+sm_live - STUB_DRAIN_MODE=rewrite --
+assert_not_contains "drain rewrote the adopted head: no cleanup_failed" "cleanup_failed" "$(sm_last)"
+assert_eq "drain rewrote the adopted head: the rewrite reached origin" "fix: quote the argument" \
+  "$(git -C "$SM_BARE" log -1 --format=%s "$(cat "$SM_ART/remote-head.sha" 2>/dev/null)" 2>/dev/null)"
+assert_eq "drain rewrote the adopted head: the PR is closed" CLOSED "$(sm_pr_state)"
+assert_eq "drain rewrote the adopted head: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
 
 # ==== AC9: SIGTERM, a failed close, and a branch the run did not create ===========================
 sm_live "$SM/state/hanging" STUB_SUP_MODE=hang --
