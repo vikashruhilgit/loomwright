@@ -241,7 +241,7 @@ echo "R: the reviewer prompt (prose — agents/code-reviewer.md)"
 pin "$AGENT" "R: an unreadable diff is the environment-blocked NEEDS_HUMAN row" \
   '| Environment prevents a normal review (diff unreadable' '### Environment-Blocked Reviews (failure path)' \
   'returns empty while' '3. **Decision:** `NEEDS_HUMAN`'
-if grep -F 'returns empty while' "$AGENT" | grep -qF 'never `PASS`'; then
+if grep -qF 'never `PASS`' < <(grep -F 'returns empty while' "$AGENT"); then
   ok "R: the empty-diff sentence says never PASS"
 else no "R: the empty-diff sentence does not say never PASS"; fi
 [ "$(grep -cF 'returns empty while' "$AGENT")" = 1 ] \
@@ -366,7 +366,7 @@ d_row "pass_env_low read at base — LOW env issue confirmed, auto_fixable true 
 # env_nh read before the change: the then: text's template marks a confirmed issue auto_fixable true ⇒ a fix
 # worker is spawned for an environment problem (recorded, not a READY)
 d_row "env_nh — the template's literal reading (confirmed, auto_fixable true)" "$(env_report BLOCKING true)" "spawn:fix worker"
-if printf '%s' "$THEN" | grep -qF 'NEEDS_HUMAN' && printf '%s' "$THEN" | grep -qF 'needs_human: true and auto_fixable: false — never []'; then
+if grep -qF 'NEEDS_HUMAN' <<<"$THEN" && grep -qF 'needs_human: true and auto_fixable: false — never []' <<<"$THEN"; then
   ok "D: the fallback then: text tells a NEEDS_HUMAN review's needs_human issues to be reported confirmed, needs_human: true, auto_fixable: false — never []"
 else no "D: the fallback then: text has no NEEDS_HUMAN instruction: $THEN"; fi
 [ "$(grep -cF 'auto_fixable: false — never []' "$DRIVER")" = 1 ] \

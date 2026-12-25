@@ -92,6 +92,9 @@ Rows in bold could end green on a failed diff read.
 - **Drain fallback** (`review-heal-next-step.sh`, one more sentence on the fallback spawn's `then:` text): a
   NEEDS_HUMAN review's `needs_human` issues are reported confirmed with `needs_human: true and auto_fixable: false — never []`.
   The four fallback golden cases' `expected.out` were regenerated, and each differs from base only by that sentence.
+  Why they changed: each `expected.out` quotes the fallback spawn's `then:` text verbatim, so the new sentence lands
+  in it; the old assertion was not wrong about behaviour, only about that text. Checked with a word-level
+  `git diff origin/main` of each file: one pure insertion, the same in all four, and nothing else changed.
 - **Drain fold** (`rh_fold` in `review-heal-next-step.sh`): a confirmed finding reported `needs_human: true`
   skips the fix-floor split and lands in `needs_human` at any severity and any floor. It is also kept in a
   run-scoped `held_human` list that each round's `needs_human` starts from (the round reset clears only
