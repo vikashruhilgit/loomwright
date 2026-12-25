@@ -1,6 +1,7 @@
 # A review that could not read the diff never counts as a clean pass (probe first)
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1320
 
 **As the** owner who trusts `/review-pr` and Supervisor Phase 4.5 to say a PR is reviewed,
 **I want** to know whether a review that stopped because it couldn't read the PR's diff can come back as PASS, and if it can, for it to come back as not reviewed instead,
@@ -64,3 +65,9 @@ loomwright/scripts/test-review-heal-next-step.sh
 loomwright/docs/RESULT_SCHEMAS.md
 loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-25T13:08:25Z
+- **Brief:** .supervisor/jobs/done/2026-12-25-unreadable-diff-never-clean-pass.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1320
