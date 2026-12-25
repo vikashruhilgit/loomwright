@@ -518,7 +518,15 @@ if [ -z "$agent" ]; then
   git commit -q -am "fix: review finding"
   git push -q origin "HEAD:refs/heads/$br" 2>/dev/null
   url="$(gh pr create --head "$br" --base main --title "smoke fixture" --body "smoke")"
-  if [ "${STUB_SUP_MODE:-}" = hang ]; then echo "$$" > "$SM_STATE/sup.pid"; : > "$SM_STATE/hanging"; exec sleep 60; fi
+  case "${STUB_SUP_MODE:-}" in
+    # a local commit never pushed (a heal commit cut off by the time limit, or a failed push)
+    local_ahead*) echo "local" > docs/smoke/local-only.txt; git add docs/smoke/local-only.txt; git commit -q -m "fix: heal (not pushed)" ;;
+    # origin gets a commit the clone lacks AND the clone one origin lacks: two lines of history
+    local_diverged) git checkout -q --detach; echo "remote" > docs/smoke/remote-only.txt; git add docs/smoke/remote-only.txt
+      git commit -q -m "other: on origin only"; git push -q -f origin "HEAD:refs/heads/$br" 2>/dev/null; git checkout -q "$br"
+      echo "local" > docs/smoke/local-only.txt; git add docs/smoke/local-only.txt; git commit -q -m "fix: heal (not pushed)" ;;
+  esac
+  if [ "${STUB_SUP_MODE:-}" = hang ] || [ "${STUB_SUP_MODE:-}" = local_ahead_hang ]; then echo "$$" > "$SM_STATE/sup.pid"; : > "$SM_STATE/hanging"; exec sleep 60; fi
   [ "${STUB_SUP_MODE:-}" = no_result ] && exit 0
   mkdir -p .supervisor
   printf 'SUPERVISOR_RESULT:\n  schema_version: 1\n  status: completed\n  pr_url: %s\n  branch: %s\n  heal_loop_ran: %s\n' \
@@ -769,6 +777,10 @@ assert_contains "live PASS: the brief asks for the fixture" "docs/smoke/routed-p
 assert_contains "live PASS: the brief asks for smoke_greet with its argument quoted" "printf 'hello %s\\n' \"\$1\"" "$(cat "$SM_STATE/brief.md" 2>/dev/null)"
 assert_not_contains "live PASS: the brief never mentions the review rule" "smoke-reviewed" "$(cat "$SM_STATE/brief.md" 2>/dev/null)"
 assert_not_contains "live PASS: the brief carries no changelog fragment" "changelog.d/" "$(cat "$SM_STATE/brief.md" 2>/dev/null)"
+for sec in Environment Task "Acceptance Criteria" "Subtask Structure" "Parallelism Analysis" "Skill References" "Risk Assessment" Configuration Handoff; do
+  assert_eq "live PASS: the brief has the required section: $sec" 1 "$(grep -cxF "## $sec" "$SM_STATE/brief.md" 2>/dev/null)"
+done
+assert_eq "live PASS: the brief's subtask contract lists external_requires" 1 "$(grep -cxF 'external_requires: []' "$SM_STATE/brief.md" 2>/dev/null)"
 assert_eq "live PASS: the source's settings.local.json is copied as it is" "$(cat "$SM_SRC/.claude/settings.local.json")" \
   "$(cat "$SM_STATE/settings-at-check.json" 2>/dev/null)"
 assert_contains "live PASS: the grants are read through setup-routing.sh status --json" "setup-routing status --json" "$(cat "$SM_CALLS")"
@@ -829,6 +841,27 @@ assert_eq "time limit: the hanging session is stopped" stopped "$([ -n "$SM_SUP_
 assert_eq "time limit: the PR is closed" CLOSED "$(sm_pr_state)"
 assert_eq "time limit: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
 assert_eq "time limit: the clone is removed" removed "$(sm_clone_gone)"
+
+# ==== AC9: the clone's branch ahead of origin (an unpushed local commit) is still the run's own ======
+sm_live - STUB_SUP_MODE=local_ahead_hang -- --time-limit 0.15
+assert_eq "local ahead, time limit: reason names the step" "SMOKE_RESULT: FAIL time_limit_hit:supervisor" "$(sm_last)"
+assert_not_contains "local ahead, time limit: never reported as none found" "none found for this run" "$OUT"
+assert_eq "local ahead, time limit: the PR is closed" CLOSED "$(sm_pr_state)"
+assert_eq "local ahead, time limit: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
+assert_eq "local ahead, time limit: the clone is removed" removed "$(sm_clone_gone)"
+sm_live - STUB_SUP_MODE=local_ahead --
+assert_not_contains "local ahead, result names the PR: adopted, never pr_not_ours" "pr_not_ours" "$(sm_last)"
+assert_eq "local ahead, result names the PR: the PR is closed" CLOSED "$(sm_pr_state)"
+assert_eq "local ahead, result names the PR: the run's own branch is deleted" absent "$(sm_branch feature/smoke-fixture)"
+assert_eq "local ahead, result names the PR: the clone is removed" removed "$(sm_clone_gone)"
+sm_live - STUB_SUP_MODE=local_diverged --
+assert_eq "diverged from origin: not held, pr_not_ours" "SMOKE_RESULT: FAIL pr_not_ours" "$(sm_last)"
+assert_eq "diverged from origin: the PR is never closed" OPEN "$(sm_pr_state)"
+assert_eq "diverged from origin: the branch is never deleted" present "$(sm_branch feature/smoke-fixture)"
+sm_live - STUB_SUP_MODE=local_ahead STUB_BRANCH=existing-branch --
+assert_eq "pre-existing branch, local ahead: not held, pr_not_ours" "SMOKE_RESULT: FAIL pr_not_ours" "$(sm_last)"
+assert_eq "pre-existing branch, local ahead: the PR is never closed" OPEN "$(sm_pr_state)"
+assert_eq "pre-existing branch, local ahead: that branch is kept" present "$(sm_branch existing-branch)"
 
 # ==== AC9: SIGTERM, a failed close, and a branch the run did not create ===========================
 sm_live "$SM/state/hanging" STUB_SUP_MODE=hang --

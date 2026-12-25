@@ -41,9 +41,12 @@
 #
 # OWNERSHIP — the run acts only on what local evidence shows it made, never on a time window or the
 #   first match. A branch is HELD by the run when the run's own clone (a fresh clone of --base, so it
-#   starts with no other local branch) has it as a local branch whose commit is the origin's head of
-#   that branch or an ancestor of it — and, when the branch was already in remote-heads.before, the
-#   clone's branch carries a commit that snapshot head did not. A PR is the run's own only when its URL
+#   starts with no other local branch) has it as a local branch on one line of history with the
+#   origin's head of that branch: the same commit, an ancestor of it, or — only for a branch absent
+#   from remote-heads.before — a descendant of it (a local commit not yet pushed, e.g. a heal commit
+#   cut off by the time limit or a failed push); diverged histories are never held. When the branch
+#   was already in remote-heads.before, the clone's branch must be the origin's head or an ancestor
+#   of it AND carry a commit that snapshot head did not. A PR is the run's own only when its URL
 #   is on the origin repo (owner/repo equal to the origin's, case-insensitive), it is not cross-repo,
 #   and its head branch is held by the run. Its head branch is the run's own (the one it may delete)
 #   only when it was also absent from remote-heads.before and is not the base. The plant, the drain
@@ -313,13 +316,15 @@ smoke_sup_field() {  # <field> <file>
 }
 smoke_lower() { printf '%s' "$1" | tr 'A-Z' 'a-z'; }
 # Is <branch> HELD by the run (OWNERSHIP, header)? Local evidence only: the run's clone has it as a
-# local branch at the origin's head of it or an ancestor of that head; a branch already in
-# remote-heads.before also needs a clone commit its snapshot head lacked. Returns 0 = held, 1 = not,
+# local branch at the origin's head of it, an ancestor of that head, or (a branch new since
+# remote-heads.before only) a descendant of that head; a branch already in remote-heads.before also
+# needs a clone commit its snapshot head lacked. Returns 0 = held, 1 = not,
 # 2 = unreadable (a lookup failed), 124 = the time limit.
 smoke_head_held() {  # <branch>
-  local b="$1" loc rem before ahead
+  local b="$1" loc rem before ahead behind
   [ -f "$SMOKE_ART/remote-heads.before" ] || return 2
   loc="$(smoke_git rev-parse -q --verify "refs/heads/$b^{commit}" 2>/dev/null)" || return 1
+  before="$(awk -v r="refs/heads/$b" '$2 == r { print $1; exit }' "$SMOKE_ART/remote-heads.before")"
   smoke_remote_sha "$b"
   case "$SMOKE_CALL_RC" in 0) ;; 124) return 124 ;; *) return 2 ;; esac
   rem="$SMOKE_SHA"
@@ -329,9 +334,15 @@ smoke_head_held() {  # <branch>
     case "$SMOKE_CALL_RC" in 0) ;; 124) return 124 ;; *) return 2 ;; esac
     rem="$(smoke_git rev-parse -q --verify "refs/remotes/origin/$b^{commit}" 2>/dev/null)" || return 2
     ahead="$(smoke_git rev-list -n 1 "$loc" "^$rem" 2>/dev/null)" || return 2
-    [ -z "$ahead" ] || return 1     # the clone's branch is not on the origin's line of it
+    if [ -n "$ahead" ]; then
+      # the clone's branch carries commits origin lacks (an unpushed local commit): held only for a
+      # branch new since the snapshot, and only when origin's head is an ancestor of it (one line of
+      # history); a diverged branch, or a pre-existing one, is not
+      [ -z "$before" ] || return 1
+      behind="$(smoke_git rev-list -n 1 "$rem" "^$loc" 2>/dev/null)" || return 2
+      [ -z "$behind" ] || return 1
+    fi
   fi
-  before="$(awk -v r="refs/heads/$b" '$2 == r { print $1; exit }' "$SMOKE_ART/remote-heads.before")"
   [ -n "$before" ] || return 0
   ahead="$(smoke_git rev-list -n 1 "$loc" "^$before" 2>/dev/null)" || return 2
   [ -n "$ahead" ]
@@ -375,9 +386,19 @@ smoke_write_review_md() {
 REVIEW
 }
 
+# The fixed brief carries every section the Supervisor-Ready Brief template marks required
+# (skills/supervisor-readiness/SKILL.md §"Section Requirements"; Supervisor skips Phases 0-2 on it).
 smoke_write_brief() {  # <file>
+  local base_sha
+  base_sha="$(smoke_git rev-parse HEAD 2>/dev/null)" || return 1
   cat > "$1" <<BRIEF
 # Supervisor Job: Add the routed-provider smoke fixture
+
+## Environment
+- **Project:** a throwaway smoke-run clone of ${SMOKE_SLUG:-the origin repo}
+- **Git:** clean, branch: $SMOKE_BASE
+- **Blockers:** 0 | **Warnings:** 0
+- **Base commit:** $base_sha
 
 ## Task
 **Goal:** Add one tiny shell fixture file, \`$SMOKE_FIXTURE\`, holding one function \`smoke_greet\` that prints \`hello <arg>\` for its first argument.
@@ -407,14 +428,39 @@ smoke_greet() {
 provides:
   - {kind: "file", path: "$SMOKE_FIXTURE"}
 requires: []
+external_requires: []
 lanes:
   - "$SMOKE_FIXTURE"
 \`\`\`
+
+## Parallelism Analysis
+
+single-agent (no fan-out)
+
+### Batch Plan
+- **Recommended workers:** 1
+
+## Skill References
+
+| Subtask | Skills |
+|---------|--------|
+| 1 | — |
+
+## Risk Assessment
+
+| Risk | Impact | Mitigation |
+|------|--------|------------|
+| an unquoted argument would be split into two words | LOW | AC2 runs the function with an argument holding a space |
 
 ## Configuration
 - **Workers:** 1
 - **Mode:** single-agent
 - **Base Branch:** $SMOKE_BASE
+
+## Handoff
+\`\`\`
+/supervisor job: .supervisor/jobs/pending/smoke-routed-provider-fixture.md
+\`\`\`
 BRIEF
 }
 
