@@ -3,7 +3,7 @@
 > One resolver, one consent rule, one procedure per seat kind. A "seat" is a pipeline step that can run on a chosen AI CLI instead of Claude. A **read seat** is a read-only step (a reviewer, a grader, an analysis pass); a **write seat** is the code-edit step of a Claude task, with its own rules in §"Write seats". Every seat paragraph in an agent, skill or command points here and restates none of it.
 
 - **Seat lists:** `scripts/resolve-routing.sh seats` is the only home of the read-seat ids (each line `<id> <home-file> <role-marker> <validator|->`), and `scripts/resolve-routing.sh write-seats` the only home of the write-seat ids (each line `<id> <home-file>`). This file never restates either list or a count of it; read the script.
-- **Provider list:** the `provider-*.sh` files in `scripts/adapters/providers/` are the provider table. Nothing here names the providers.
+- **Provider list:** the `provider-*.sh` files in `scripts/adapters/providers/` are the provider table. This file never lists the providers; it names one only where it cites recorded evidence about that provider (a probe, a fixture or a smoke run).
 - **Default:** every seat runs on Claude, exactly as before, unless a `routing` entry, a per-run flag or the `voter_provider` alias names another provider **and** the user has granted that provider for this repo.
 
 ## What routes, and what never does
@@ -181,6 +181,16 @@ The `seat_routing <seat> provider=<p> reason=<write_status|post_edit_gate>` line
 - A repo-level `.grok/config.toml` in the checkout is **not** refused by `write-run.sh`. The vendor guide says project allow rules merge with the launch's own, so such a file could widen the pin. This is unrefused and unprobed.
 - Who wrote the code is enforced only in part. `write-run.sh` sees the worktree and the prompt file's text, not a scratch folder outside the worktree or a file the prompt points to. `routed_edit.worker_wrote_code: false` is the worker's self-report. The `write_prompt_carries_code` check is a pattern check: code pasted unfenced as prose is not caught. The worker's own Write/Edit tools are not blocked before the launch, but a file they leave in the worktree makes `write_tree_dirty` refuse that launch.
 - A drain stopped by a drain fix-seat failure reports `termination_reason: push_failed`, a misnomer; the reason text carries `write_seat_failed:<write_status>` or `write_seat_tampered`.
+
+## Supported providers for write seats
+
+A provider counts as **supported for write seats** only when a passing smoke run of `bash scripts/smoke-routed-provider.sh <provider>[:<model>]` is recorded under `docs/evidence/`, with the run's date and the provider CLI's version. A probe verdict of `usable for write seats`, green unit tests or a single routed edit is not enough: the smoke run takes one fixed item through every write seat (the ids `scripts/resolve-routing.sh write-seats` prints) — the worker edit, the Phase 4.5 fix and the drain fix — and checks that each edit was the requested provider's.
+
+- **No provider is supported yet.** Grok has no recorded passing run. Its write-seat evidence so far is single `worker`-seat edits through `write-run.sh` (for example `docs/evidence/routed-edit-background-wait.md` §3); none went through Phase 4.5 or the drain.
+- **It spends nothing by default.** Without `--spend` the script prints its plan (the steps in order, the one branch and one PR it would open on the origin repo and remove, the time limit and an estimated cost) and starts nothing. With `--spend` it asks for a typed confirmation phrase, read only from a terminal; piped input or no terminal is refused. A live run works in a throwaway clone, closes its own PR, deletes only the branch it created, and never merges. A leftover it cannot clean up, or cannot safely tell is its own, stays as it is and fails the run as `cleanup_failed:<pr-url|branch>`, to be checked by hand.
+- **Hand-run only, never in CI.** The owner runs it. Its self-test, `loomwright/scripts/test-smoke-routed-provider.sh`, uses stub commands only and makes no provider, Claude or GitHub call.
+- **Reading the result.** The run ends with one `SMOKE_RESULT: PASS` or `SMOKE_RESULT: FAIL <reason>…` line. The judge's reasons are the closed list in the header of `scripts/smoke-routed-provider-judge.sh`, and the driver's own are in the header of `scripts/smoke-routed-provider.sh`; this file restates neither.
+- **Honest limits.** Both fix-seat findings are found by a model. A clone-local review rule forces the Phase 4.5 finding, and a planted defect the drain's, but a reviewer that misses one leaves that fix seat idle: the run then FAILs because the seat never ran, never a false PASS. The drain sees the planted defect only through a review lens (the CI review on the push, or the drain's own fallback review). An account-side stop (an Actions billing block, a subscription cap) also ends in a FAIL that says nothing about the provider; the report's driver section copies the drain's `termination_reason`, so such a stop reads as what it is.
 
 ## Cost and honesty
 
