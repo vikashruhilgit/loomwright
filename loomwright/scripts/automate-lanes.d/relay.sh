@@ -435,7 +435,7 @@ lanes_answer() {
   local note; note="$(jq -r '.note // ""' <<<"$in")"
   # authority + admission BEFORE the answer is written into the lane, so a refused resume leaves
   # nothing half-written there; under the launch lock, so an overlapping answer sees it answered.
-  _lanes_launch_lock || die "lane-answer: refused — $LN_LANE — launch lock busy (another launch of this lane is in flight)"
+  _lanes_launch_lock || die "lane-answer: refused — $LN_LANE — $LN_LOCK_WHY"
   if [ -e "$af" ]; then _lanes_launch_unlock; die "lane-answer: refused — $id already answered"; fi
   _lanes_gate "$owner" 1; rc=$?
   if [ "$rc" = 4 ] || { [ "$rc" = 3 ] && [ "$LN_GATE_OPTOUT_BLOCKED" = 1 ]; }; then
@@ -485,7 +485,7 @@ _lanes_deliver_pending() {
   _lanes_optout_check "$qf" "$in" owner 0
   sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_session_id)"
   [ -n "$sid" ] || die "lane-answer: refused — no session id to resume"
-  _lanes_launch_lock || die "lane-answer: refused — $LN_LANE — launch lock busy (another launch of this lane is in flight)"
+  _lanes_launch_lock || die "lane-answer: refused — $LN_LANE — $LN_LOCK_WHY"
   if [ -e "$af" ]; then _lanes_launch_unlock; _discard "$id already answered"; fi
   _lanes_gate "$owner" 1; rc=$?
   if [ "$rc" != 0 ]; then

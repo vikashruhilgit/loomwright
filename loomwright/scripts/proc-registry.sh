@@ -43,7 +43,7 @@
 #   that carry an owner_pid after the rest, so a session whose wrapper the same pass stopped already
 #   reads orphaned and takes the ordinary TERM / KILL path.
 #   A wrapper's own teardown (the drain's salvage, worktree removal, lock release and death marker;
-#   a lane / phase wrapper's death marker) runs only AFTER its session exits, so the wrapper entry
+#   a lane / phase wrapper's death marker, a TERMed lane wrapper's end of its phase session) runs only AFTER its session exits, so the wrapper entry
 #   defaults to the longer WRAPPER grace (see GRACE): a KILL inside that teardown would leave no
 #   death marker (and a drain's lock and worktree behind), so a dead session would read as completed.
 #   Honest limits: a session that ignores TERM keeps its wrapper waiting, so the wrapper is KILLed
