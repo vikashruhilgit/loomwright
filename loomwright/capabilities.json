@@ -2359,7 +2359,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "19.1.0",
+  "plugin_version": "19.2.0",
   "reports": [
     {
       "args": [
