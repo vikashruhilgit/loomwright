@@ -1295,6 +1295,7 @@ rh_fallback() {
       local then_f
       then_f='validate each category new issue on the current branch (§U3.5), then --result {"findings": [{"verdict": "confirmed|dismissed", "finding": "<one-line description>", "severity": "BLOCKING|HIGH|MEDIUM|LOW", "auto_fixable": true, "reason": "<dismissed only>", "evidence": "<dismissed only: one line citing a repo path:line, a commit sha, or a double-quoted span (12+ characters, two or more words) from the PR diff, PR body or brief>"}]} — [] when the review found no new issue.'
       then_f="$then_f"' A dismissed finding without that evidence is refused.'
+      then_f="$then_f"' When the review returned decision NEEDS_HUMAN (e.g. it could not read the diff), report each needs_human issue (every issue when none is marked) as confirmed with auto_fixable: false — never [].'
       then_f="$then_f"' When its proof is outside the repo (an owner decision, a convention), report it confirmed with auto_fixable: false so it reaches the owner'
       rh_emit spawn fallback "$("$JQ" -cn --arg base "$(st base)" --arg then "$then_f" --argjson m "$(rh_model)" '{what: "fallback review", agent: "loomwright:code-reviewer"} + $m + {prompt: ("Review the PR-branch diff (git diff " + $base + "...HEAD). Schema: CODE_REVIEW_RESULT v3, review_mode: diff_review."), contract: "skills/review-heal/SKILL.md §\"Earned Fallback Review — `no_review_lens_posted`\"", then: $then}')"
       NEXT=fallback; return 0
