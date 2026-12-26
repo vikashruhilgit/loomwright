@@ -44,6 +44,11 @@ mk_repo() {  # mk_repo <dir> — protected: .husky/pre-commit (x), jest.config.j
       && git add -A && git commit -qm init
   ) >/dev/null 2>&1
 }
+# arm_in <plugin dir> <dir> [env...] — arm SID from <dir>, as that session's Bash tool would
+arm_in() {
+  local p="$1" d="$2"; shift 2
+  ( cd "$d" && env "$@" CLAUDE_PROJECT_DIR="$d" CLAUDE_CODE_SESSION_ID="$SID" bash "$p/guard-arm.sh" arm test ) >/dev/null 2>&1
+}
 # fresh <plugin dir> [arm|payload] — R: a new scratch repo, SID: its session, armed through <plugin dir>
 # (FRESH_SETUP: a command run in R before the arm)
 FRESH_SETUP=""
@@ -55,7 +60,7 @@ fresh() {
     ( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$1/guard-arm.sh" arm-from-payload \
         <<<"$(jq -nc --arg s "$SID" '{session_id:$s, tool_input:{subagent_type:"loomwright:worker"}}')" ) >/dev/null 2>&1
   else
-    ( cd "$R" && CLAUDE_PROJECT_DIR="$R" CLAUDE_CODE_SESSION_ID="$SID" bash "$1/guard-arm.sh" arm test ) >/dev/null 2>&1
+    arm_in "$1" "$R"
   fi
 }
 in_r() { ( cd "${2:-$R}" && bash -c "$1" ) >/dev/null 2>&1; }
@@ -177,7 +182,7 @@ rp_case() {  # rp_case <plugin dir> <hook env> <arm dir: main|wt> <work dir: mai
   CNT=$((CNT + 1)); R="$TMP/r$CNT"; SID="sess-$CNT"; mk_repo "$R"; wt="$TMP/link $CNT"
   git -C "$R" worktree add -q "$wt" -b "link$CNT" >/dev/null 2>&1 || return 1
   a="$R"; d="$R"; [ "$3" = wt ] && a="$wt"; [ "$4" = wt ] && d="$wt"
-  ( cd "$a" && env $2 CLAUDE_PROJECT_DIR="$a" CLAUDE_CODE_SESSION_ID="$SID" bash "$1/guard-arm.sh" arm test ) >/dev/null 2>&1
+  arm_in "$1" "$a" $2
   PRE_ENV="$2"; pre "$1" Bash ls "$d"; PRE_ENV=""
   orig="$(cat "$d/jest.config.js")"; printf 'x' >> "$d/jest.config.js"
   POST_ENV="$2"; post "$1" "$d"; POST_ENV=""
