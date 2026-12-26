@@ -373,6 +373,24 @@
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/set-otel-resource-attrs.sh\" || true"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/machine-care-rule.sh\" || true"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/machine-care-rule.sh\" || true"
+          }
+        ]
       }
     ]
   }
