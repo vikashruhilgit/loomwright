@@ -33,7 +33,7 @@ cs_state_sum() {  # the live git state a cleanup could touch: local branches + t
   && ok "CS0a SETTLE_TABLE is defined once, in automate-trail.d/closeout-settle.sh" || no "CS0a SETTLE_TABLE definitions: $(grep -rn '^SETTLE_TABLE=' "$HERE/automate-trail.d" | tr '\n' '|')"
 cs_salv="$(grep -rn 'worktree-salvage.sh" "$wt" --reason "automate closeout"' "$HERE/automate-trail.d" | wc -l | tr -d ' ')"
 [ "$cs_salv" = 1 ] && grep -q '^_co_wt_remove() {$' "$HERE/automate-trail.d/closeout.sh" \
-  && grep -q 'if _co_wt_remove "\$wt"; then$' "$HERE/automate-trail.d/closeout.sh" && grep -q '_co_wt_remove "\$wt"; then _cs_cleaned' "$CS_MOD" \
+  && grep -q 'if _co_wt_remove "\$wt" "\$wtip"; then$' "$HERE/automate-trail.d/closeout.sh" && grep -q '_co_wt_remove "\$wt" "\$CS_WT_HEAD"; then _cs_cleaned' "$CS_MOD" \
   && ! grep -q 'git worktree remove "' "$CS_MOD" \
   && ok "CS0b one salvage gate: _co_wt_remove (closeout.sh) is the only salvage-then-remove; closeout 3a and settle both call it" \
   || no "CS0b salvage gate copies: $cs_salv salvage calls; _co_wt_remove callers: $(grep -rn '_co_wt_remove' "$HERE/automate-trail.d" | wc -l | tr -d ' ')"
@@ -185,5 +185,65 @@ cs_state stale-branch && {
   a1="$(cs_settle "$co" --pr "$CL_PR" --cleanup auto --only-step "")"
   [ "$(cs_state_sum)" = "$before" ] && [ "$(cs_rows "$a1" | cut -f7)" = safe ] \
     && ok "CS5b --only-step with an empty list cleans nothing" || no "CS5b: $(printf '%s' "$a1" | tr '\n\t' '|~')"
+}
+
+# --- CS6 the owner's "Update branch" (run automate-2026-12-17-202218 lanes L29, L34) -------------------------
+# CS6a a marker an older version wrote ("the merged head … is not in this clone") clears itself on the next auto settle
+cs_state updated-squash && {
+  MK="$CL_ROOT/.supervisor/automate/$CL_RUN_ID.closeout-leftover"; co="$(cs_closeout)"
+  printf 'branch %s — the merged head %s is not in this clone; to salvage: gh pr view %s\nleftover\t%s\t%s\t%s\tbranch\tskipped\tunsafe — the merged head %s is not in this clone\tgh pr view %s\n' \
+    "$CL_HEAD_REF" "${CL_HEAD_OID:0:12}" "$CL_PR" "$CL_RUN_ID" "$CL_ITEM" "$CL_PR" "${CL_HEAD_OID:0:12}" "$CL_PR" > "$MK"
+  git -C "$CL_ROOT" cat-file -e "$CL_HEAD_OID^{commit}" 2>/dev/null && no "CS6a fixture: the clone already holds the merged head"
+  refs="$(git -C "$CL_ROOT" for-each-ref | grep -v "refs/heads/$CL_HEAD_REF$")"
+  ans="$(cs_settle "$co" --pr "$CL_PR" --cleanup auto --record-marker)"
+  [ ! -f "$MK" ] && grep -qxF "closeout-settle: marker removed — $MK" <<<"$ans" && [ "$(printf '%s\n' "$ans" | tail -n1)" = complete ] \
+    && [ "$(git -C "$CL_ROOT" for-each-ref)" = "$refs" ] \
+    && ok "CS6a an older version's 'not in this clone' marker clears itself; the fetch adds no ref, only the branch goes" \
+    || no "CS6a: $(printf '%s' "$ans" | tr '\n\t' '|~')"
+}
+# CS6b a commit made on the branch while GitHub is being read is never dropped
+cs_state updated-no-fetch && {
+  co="$(cs_closeout)"; b0="$(git -C "$CL_ROOT" rev-parse "refs/heads/$CL_HEAD_REF")"
+  c1="$(git -C "$CL_ROOT" -c user.name=t -c user.email=t@example.invalid commit-tree "$b0^{tree}" -p "$b0" -m late)"
+  printf '#!/usr/bin/env bash\ncase "$1 $2" in "api "*/compare/*) git -C "%s" update-ref "refs/heads/%s" %s ;; esac\nexec "%s" "$@"\n' \
+    "$CL_ROOT" "$CL_HEAD_REF" "$c1" "$CL_GH" > "$CS_T/gh-late"; chmod +x "$CS_T/gh-late"
+  ans="$(LOOMWRIGHT_GH_BIN="$CS_T/gh-late" cs_settle "$co" --pr "$CL_PR" --cleanup auto)"
+  [ "$(git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF")" = "$c1" ] && case "$(cs_rows "$ans" | cut -f7)" in "unsafe — $CL_HEAD_REF moved while"*) true ;; *) false ;; esac \
+    && ok "CS6b a branch that moved during the check is kept, unsafe" || no "CS6b: $(printf '%s' "$ans" | tr '\n\t' '|~')"
+}
+# CS6c the worktree twin: a commit made in it (HEAD detached, so no branch holds it) while GitHub is read keeps it
+cs_state updated-no-fetch && {
+  CS_W="$CS_D/wt-late"; git -C "$CL_ROOT" worktree add -q "$CS_W" "$CL_HEAD_REF" 2>/dev/null
+  co="$(cs_closeout)"
+  printf '#!/usr/bin/env bash\ncase "$1 $2" in "api "*/compare/*) [ -e "%s.once" ] || { : > "%s.once"; git -C "%s" checkout -q --detach; git -C "%s" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m late; } ;; esac\nexec "%s" "$@"\n' \
+    "$CS_W" "$CS_W" "$CS_W" "$CS_W" "$CL_GH" > "$CS_T/gh-late"; chmod +x "$CS_T/gh-late"
+  ans="$(LOOMWRIGHT_GH_BIN="$CS_T/gh-late" cs_settle "$co" --pr "$CL_PR" --cleanup auto)"
+  [ "$(git -C "$CS_W" log -1 --format=%s 2>/dev/null)" = late ] && grep -q 'HEAD moved while it was being checked' <<<"$ans" \
+    && ok "CS6c a worktree that gained a commit during the check is kept, unsafe" || no "CS6c: $(printf '%s' "$ans" | tr '\n\t' '|~')"
+}
+# CS6d a linked worktree after Update branch: clean and contained ⇒ cleared with its branch; with its own commit ⇒ kept
+for own in 0 1; do
+  cs_state updated-squash && {
+    CS_W="$CS_D/wt-up"; git -C "$CL_ROOT" worktree add -q "$CS_W" "$CL_HEAD_REF" 2>/dev/null
+    [ "$own" = 0 ] || git -C "$CS_W" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m own
+    ans="$(cs_settle "$(cs_closeout)" --pr "$CL_PR" --cleanup auto)"
+    have="$([ -d "$CS_W" ] && echo kept || echo gone):$(printf '%s\n' "$ans" | tail -n1 | cut -c1-8)"
+    want=gone:complete; [ "$own" = 0 ] || want=kept:leftover
+    [ "$have" = "$want" ] && ok "CS6d worktree after Update branch, own commits $own ⇒ $want" || no "CS6d own=$own: $have $(printf '%s' "$ans" | tr '\n\t' '|~')"
+  }
+done
+# CS6e only GitHub's compare answers, and says commits are left out: kept, and the command first gets the merged head
+cs_state updated-no-fetch && {
+  jq '.ahead_by = 1' "$CL_GH_DIR/compare.json" > "$CS_T/cmp.json" && mv "$CS_T/cmp.json" "$CL_GH_DIR/compare.json"
+  ans="$(cs_rows "$(cs_settle "$(cs_closeout)" --pr "$CL_PR" --cleanup auto)" | cut -f7,8)"
+  case "$ans" in "unsafe — tip "*" holds commits the merged head "*" lacks (GitHub's compare)${tab}git fetch origin refs/pull/7/head && git log --oneline "*) ok "CS6e left by compare ⇒ kept, the salvage command fetches the head first" ;; *) no "CS6e: $ans" ;; esac
+}
+# CS6f no merged-head.sh beside the scripts ⇒ nothing is proven, nothing dropped
+cs_state updated-squash && {
+  co="$(cs_closeout)"; mkdir -p "$CS_T/nolib"
+  for f in "$HERE"/*; do [ "${f##*/}" = merged-head.sh ] || ln -sfn "$f" "$CS_T/nolib/${f##*/}"; done
+  ans="$(printf '%s\n' "$co" | bash "$CS_T/nolib/automate-trail.sh" closeout-settle "$CL_RF" "$CL_ITEM" --pr "$CL_PR" --cleanup auto 2>/dev/null)"
+  git -C "$CL_ROOT" rev-parse -q --verify "refs/heads/$CL_HEAD_REF" >/dev/null && case "$(cs_rows "$ans" | cut -f7)" in "unsafe — tip "*"could not be compared"*) true ;; *) false ;; esac \
+    && ok "CS6f a missing merged-head.sh ⇒ kept, unsafe" || no "CS6f: $(printf '%s' "$ans" | tr '\n\t' '|~')"
 }
 rm -rf "$CS_T"

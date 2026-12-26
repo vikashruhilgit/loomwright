@@ -26,3 +26,8 @@ unpushed-branch	branch	unsafe	kept	kept	git log --oneline *..feature/x && git pu
 dirty-worktree	worktree,branch	unsafe	kept	kept	git -C *wt-pr status
 base-ahead	sync	unsafe	kept	kept	git log --oneline origin/main..main && git branch salvage/main main
 stamp-no-done-brief	stamp	unsafe	kept	kept	bash automate-helpers.sh closeout *
+updated-merge	branch	safe	cleaned	kept	git branch -D feature/x
+updated-squash	branch	safe	cleaned	kept	git branch -D feature/x
+updated-unpushed	branch	unsafe	kept	kept	git log --oneline *..feature/x && git push origin feature/x
+updated-no-fetch	branch	safe	cleaned	kept	git branch -D feature/x
+updated-no-read	branch	unsafe	kept	kept	git fetch origin refs/pull/7/head

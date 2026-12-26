@@ -88,6 +88,11 @@
 #      `grep -icwF` rows), plus QM18/QM19 for the British `authoris*` / `unauthoris*` forms and
 #      QM20-QM33 for every remaining CONTENT_WORD_FORMS form, each gated on
 #      the literal occurring once + non-empty + differs + `bash -n`
+#   R. `--trusted-root-list` (brief 2026-12-26-config-check-instruction-files H1): one `anydepth <name>` /
+#      `rootonly <path>` line per entry of the script's two trusted-root lists, exit 0 (R1); same answer with
+#      nothing on PATH, outside a git repo, from a cwd seeded with files (R2); a name added to either list of a
+#      COPY is printed with no other edit (R3 / R4); mutation controls RM1 (the rootonly print line deleted ⇒ R1 red) and RM2
+#      (the any-depth read replaced by the literal names ⇒ R3 red while R1 stays green)
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -1528,6 +1533,50 @@ if q_mutant qm-tokens flip '*token*=token tokens' '*token*=token'; then q_red_mu
 if q_mutant qm-payment-one flip '*payment*=payment payments' '*payment*=payments'; then q_red_must QM31 q-m-payment; else no "QM31 mutant not gated"; fi
 if q_mutant qm-migration-one flip '*migration*=migration migrations' '*migration*=migrations'; then q_red_must QM32 q-m-migration; else no "QM32 mutant not gated"; fi
 if q_mutant qm-migrations flip '*migration*=migration migrations' '*migration*=migration'; then q_red_must QM33 q-m-migrations; else no "QM33 mutant not gated"; fi
+}
+
+# =============================================================================
+echo "== R. --trusted-root-list — the trusted-root names, printed from the script's own data lists =="
+r_want() {  # r_want <script> — the listing its two list assignments call for, read from the script text
+  local list kind w
+  for list in TRUSTED_ROOT_ANYDEPTH:anydepth TRUSTED_ROOT_ROOTONLY:rootonly; do
+    kind="${list#*:}"
+    sed -n "s/^${list%%:*}='\(.*\)'\$/\1/p" "$1" | tr ' ' '\n' | while IFS= read -r w; do printf '%s %s\n' "$kind" "$w"; done
+  done
+}
+r_listing_ok() {  # r_listing_ok <script> — 0 iff it prints exactly r_want's lines, both kinds present, exit 0, silent stderr
+  local want
+  want="$(r_want "$1")"
+  OUT="$(cd "$ELSEWHERE" && bash "$1" --trusted-root-list 2>"$TMP/r-err")" || return 1
+  [ "$OUT" = "$want" ] && [ ! -s "$TMP/r-err" ] \
+    && grep -q '^anydepth .' <<<"$want" && grep -q '^rootonly .' <<<"$want"
+}
+r_added() {  # r_added <script> <list var> <kind> — a name added to <list var> of a copy of <script> is the listing's one new line
+  local copy="$TMP/r-added.sh" want
+  [ "$(q_count "$2='" "$1")" = 1 ] || return 2
+  q_flip "$2='" "$2='zz-added.md " "$1" > "$copy"
+  bash -n "$copy" 2>/dev/null || return 2
+  want="$( { bash "$1" --trusted-root-list; echo "$3 zz-added.md"; } | sort)"
+  OUT="$(bash "$copy" --trusted-root-list)"
+  [ "$(printf '%s\n' "$OUT" | sort)" = "$want" ]
+}
+r_listing_ok "$S" && ok "R1 one 'anydepth <name>' / 'rootonly <path>' line per list entry, in list order, exit 0" || no "R1 listing wrong ($OUT)"
+R_CWD="$TMP/r-cwd"; mkdir -p "$R_CWD/.agent/rules"; : > "$R_CWD/selvedge.json"
+OUT="$(cd "$R_CWD" && PATH=/nonexistent "$BASH_BIN" "$S" --trusted-root-list 2>&1)"; RC=$?
+[ "$RC" -eq 0 ] && [ -n "$OUT" ] && [ "$OUT" = "$(r_want "$S")" ] \
+  && ok "R2 nothing on PATH (no git, no jq), not a git repo, seeded cwd ⇒ the same listing" || no "R2 wrong (rc=$RC out='$OUT')"
+r_added "$S" TRUSTED_ROOT_ANYDEPTH anydepth && ok "R3 a name added to TRUSTED_ROOT_ANYDEPTH is listed with no other edit" || no "R3 added any-depth name not listed ($OUT)"
+r_added "$S" TRUSTED_ROOT_ROOTONLY rootonly && ok "R4 a path added to TRUSTED_ROOT_ROOTONLY is listed with no other edit" || no "R4 added root-only path not listed ($OUT)"
+# shellcheck disable=SC2016  # the literals are the script's own text, matched verbatim
+{
+if q_mutant r-no-rootonly del "printf 'rootonly %s"; then
+  r_listing_ok "$MS" && no "RM1 (mutant) R1 still green ($OUT)" || ok "RM1 (mutant) the rootonly print line deleted ⇒ R1 goes red — live"
+else no "RM1 mutant not gated"; fi
+if q_mutant r-literal flip 'for w in $TRUSTED_ROOT_ANYDEPTH; do printf' "for w in $(r_want "$S" | sed -n 's/^anydepth //p' | tr '\n' ' '); do printf"; then
+  r_listing_ok "$MS" && ok "RM2 (mutant) a typed copy of today's names still passes R1 — only R3 can catch it" || no "RM2 mutant fails R1, so it does not isolate R3 ($OUT)"
+  r_added "$MS" TRUSTED_ROOT_ANYDEPTH anydepth; RC=$?
+  [ "$RC" -eq 1 ] && ok "RM2 (mutant) the any-depth read replaced by the literal names ⇒ R3 goes red — live" || no "RM2 (mutant) R3 not discriminated (rc=$RC $OUT)"
+else no "RM2 mutant not gated"; fi
 }
 
 echo

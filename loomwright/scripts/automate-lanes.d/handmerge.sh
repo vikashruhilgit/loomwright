@@ -6,11 +6,10 @@
 # --hand-merged` (remove.sh), whose hand-merged phase runs _lanes_hm_prepare before closeout.
 #
 # The merged-head check (_lanes_hm_check) is closeout's own read: `gh pr view <pr> --json
-# headRefName,headRefOid` (the shape closeout.sh's _co_pr_head reads) and the ancestor test closeout-settle's
-# branch probe makes (the lane branch tip reachable from the merged headRefOid), as `git rev-list
-# <headRefOid>..<tip>` in the lane clone. A merged head the clone does not hold (the owner clicked "Update
-# branch", so it is a merge commit past the lane's tip) is first fetched by the PR's own ref (_lanes_hm_fetch).
-# Commits left out, or a merged head still not in the clone ⇒
+# headRefName,headRefOid` (the shape closeout.sh's _co_pr_head reads) and merged-head.sh's one containment answer,
+# the same one closeout-settle's branch probe reads (is the lane branch tip in the merged headRefOid, which it
+# fetches when the clone lacks it, or asks GitHub's compare about). The left-out commits are then listed with
+# `git rev-list <headRefOid>..<tip>`. Commits left out, or a containment that cannot be read ⇒
 # the lane is HELD, never closed: the hold marker `<lanes_root>/<lane>.handmerge-hold` (line 1 the reason
 # lane-status and fleet-closeout name; then `<key>\t<value>` rows) and the owner question AUT-MERGED, answered
 # by `lane-handmerge-decide <lane_dir> close|keep`, which records `<lanes_root>/<lane>.handmerge-decision`.
@@ -70,21 +69,11 @@ _lanes_hm_pr() {
   case "$row" in https://*) printf '%s' "${row%%"$(printf '\t')"*}" ;; esac
 }
 
-# _lanes_hm_fetch <lane_dir> <pr> — bring the PR's head commit into the lane clone: `git fetch origin
-# refs/pull/<n>/head`, which moves no branch and no remote-tracking ref and still answers once the head branch is
-# deleted. closeout and closeout-settle read the same clone, so they can then judge the branch too. Best effort:
-# the caller re-checks for the exact merged head, so a failed fetch or another repository's PR <n> proves nothing.
-_lanes_hm_fetch() {
-  local n="${2##*/pull/}"
-  case "$2" in */pull/*) ;; *) return 0 ;; esac
-  case "$n" in ''|*[!0-9]*) return 0 ;; esac
-  GIT_TERMINAL_PROMPT=0 git -C "$1" fetch -q --no-tags origin "refs/pull/$n/head" >/dev/null 2>&1 </dev/null || true
-}
-
 # _lanes_hm_check <lane_dir> <pr> — the merged-head check. Sets HM_STATE: `wait` (the PR does not re-read
 # MERGED, or its head is unreadable — HM_WHY says which), `ok` (nothing of the head branch is left out; also
 # when the lane holds no local head branch), `left` (HM_LEFT: the left-out shas, HM_N of them) or `unreadable`
-# (the merged head is not a commit of the lane clone, even after _lanes_hm_fetch, so the left-out commits cannot be counted). HM_REF /
+# (the merged head is not a commit of the lane clone, even after merged-head.sh's fetch, and GitHub's compare does not
+# prove the tip contained, so the left-out commits cannot be counted). HM_REF /
 # HM_OID: the PR's head branch / merged head; HM_TIP: the lane's local tip of HM_REF.
 _lanes_hm_check() {
   local path="$1" pr="$2" st view
@@ -97,13 +86,16 @@ _lanes_hm_check() {
   [ -n "$HM_REF" ] && [ -n "$HM_OID" ] || { HM_WHY="gh pr view $pr gave no head branch / merged head"; return 0; }
   case "$HM_OID" in *[!0-9a-f]*) HM_WHY="gh pr view $pr gave a malformed merged head"; return 0 ;; esac
   HM_TIP="$(git -C "$path" rev-parse -q --verify "refs/heads/$HM_REF^{commit}" 2>/dev/null)" || { HM_TIP=""; HM_STATE=ok; return 0; }
-  git -C "$path" cat-file -e "$HM_OID^{commit}" 2>/dev/null ||
-    _lanes_hm_fetch "$path" "$pr"
+  # merged-head.sh, the one containment check; a missing library proves nothing (unreadable, never ok)
+  # shellcheck source=../merged-head.sh disable=SC1091
+  declare -F merged_head_judge >/dev/null 2>&1 || . "${HERE:-.}/merged-head.sh" 2>/dev/null || merged_head_judge() { MH_STATE=unknown; }
+  merged_head_judge "$path" "$HM_TIP" "$HM_OID" "$pr" "$LANES_GH"
+  [ "$MH_STATE" != contained ] || { HM_STATE=ok; return 0; }
   git -C "$path" cat-file -e "$HM_OID^{commit}" 2>/dev/null || { HM_STATE=unreadable; return 0; }
   HM_LEFT="$(git -C "$path" rev-list "$HM_OID..$HM_TIP" 2>/dev/null)" || { HM_STATE=unreadable; return 0; }
   HM_LEFT="$(printf '%s\n' "$HM_LEFT" | sed '/^$/d' | tr '\n' ' ' | sed 's/ $//')"
   HM_N="$(printf '%s\n' $HM_LEFT | grep -c .)"
-  if [ -z "$HM_LEFT" ]; then HM_STATE=ok; else HM_STATE=left; fi
+  if [ -z "$HM_LEFT" ]; then HM_STATE=unreadable; else HM_STATE=left; fi   # not contained, yet nothing listed: never ok
 }
 
 # _lanes_hm_covered <decision marker> <lane_dir> — 0 when the owner's recorded `close` covers what
@@ -150,7 +142,7 @@ _lanes_hm_line() {
     printf 'AUT-MERGED: %s merged at %s leaves out %s commit(s) of %s (%s) — ask the owner: lane-handmerge-decide %s close|keep' \
       "$2" "${HM_OID:0:12}" "$HM_N" "$HM_REF" "$s" "$1"
   else
-    printf 'AUT-MERGED: %s merged at %s, which the lane clone does not hold, so the commits of %s it leaves out cannot be counted — ask the owner: lane-handmerge-decide %s close|keep' \
+    printf 'AUT-MERGED: %s merged at %s, which could not be compared with the lane branch, so the commits of %s it leaves out cannot be counted — ask the owner: lane-handmerge-decide %s close|keep' \
       "$2" "${HM_OID:0:12}" "$HM_REF" "$1"
   fi
 }
@@ -254,7 +246,7 @@ _lanes_hm_drop() {
 }
 
 # lane-handmerge-decide <lane_dir> close|keep — the owner's AUT-MERGED answer for a lane HELD because its
-# hand-merged PR leaves lane commits out (or its merged head is not in the lane clone). Refused (exit 1,
+# hand-merged PR leaves lane commits out (or whose merged head could not be compared with the lane branch). Refused (exit 1,
 # nothing written) with no hold or `keep` to answer, or a live lane process. `keep` ⇒ the decision marker
 # reads keep; fleet-closeout then waits (`kept open by the owner (AUT-MERGED)`) until a later `close`.
 # `close` ⇒ re-reads the PR and the merged-head check, then FIRST writes a `git bundle` of the left-out

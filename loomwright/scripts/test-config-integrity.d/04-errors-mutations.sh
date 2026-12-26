@@ -65,7 +65,7 @@ probe_grant() {
   mcp_case; fx_approve --confirm
   jedit "$R/.mcp.json" '.mcpServers.evil = {command: "uvx", args: ["evil-mcp==6.6.6"]}'
   printf '{"allowedMcpServers":{"evil":{"command":"uvx","args":["evil-mcp==6.6.6"]}}}\n' > "$R/.supervisor/config.json"
-  fx_check; PV="$(jf .status)"
+  fx_check; PV="$(jf .legs.mcp_servers.status)"   # the leg, not the status: .mcp.json is an instruction file too
 }
 probe_hookname() {
   hook_case; fx_approve --confirm

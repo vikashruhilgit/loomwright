@@ -45,7 +45,9 @@ export LOOMWRIGHT_GH_BIN="$WE_GH"
 we_open() { jq --arg h "$ESHA" '.[0].state = "OPEN" | .[0].headRefOid = $h | .[0].statusCheckRollup = []' "$GH_STUB_DIR/prs.json" > "$GH_STUB_DIR/p.tmp" && mv "$GH_STUB_DIR/p.tmp" "$GH_STUB_DIR/prs.json"; }
 we_watch() { (cd "$P" && LOOMWRIGHT_MERGE_WATCH_INTERVAL=0 LOOMWRIGHT_MERGE_WATCH_MAX_SECONDS=60 bash "$WATCH" "$RF_REL" "$REQ" "$PRURL" </dev/null 2>&1); }
 we_n() { grep -c -- "$1" "$P/$RF_REL" 2>/dev/null || true; }
-we_calls() { grep -cE '^(run view|api )' "$GH_STUB_DIR/argv.log" 2>/dev/null || true; }
+# check polling = `run view` and every `api` read but a compare: the close-out after the merge asks GitHub's compare
+# whether the merged head contains the local branch (merged-head.sh), which polls no check
+we_calls() { grep -E '^(run view|api )' "$GH_STUB_DIR/argv.log" 2>/dev/null | grep -vcE '^api repos/[^ ]*/compare/' || true; }
 rj() { jq -cn --argjson a "$1" --arg s "$2" --arg c "$3" --arg h "${4:-$ESHA}" '{attempt:$a,status:$s,conclusion:$c,headSha:$h}'; }
 
 # (E1, AC8 + AC12) escalated park, cause check_red ⇒ armed, merge closes it out,
