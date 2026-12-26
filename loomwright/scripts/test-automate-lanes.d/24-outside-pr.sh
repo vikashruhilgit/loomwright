@@ -25,6 +25,7 @@ case "$1 $2" in
   "pr view") for w in ${OP_PRS:-}; do [ "${w%%=*}" = "$3" ] || continue; v="${w#*=}"; st="$(f "$v" 4)"
       ma=null; [ "$st" = MERGED ] && ma='"2026-12-25T03:54:01Z"'
       printf '{"state":"%s","mergedAt":%s,"headRefName":"%s","headRefOid":"%s"}\n' "$st" "$ma" "$(f "$v" 1)" "$(f "$v" 2)"; exit 0; done ;;
+  "api "*/compare/*) [ -n "${OP_CMP:-}" ] && { printf '%s\n' "$OP_CMP"; exit 0; } ;;
 esac
 exit 1
 GHEOF
@@ -86,16 +87,16 @@ check "OP6 the clone on the project's own base branch: stalled" "$(LOOMWRIGHT_LA
 export OP_PRS="$OPP/601=feature/op1@$OPH1@$OPOK@MERGED $OPP/602=feature/op2@$OPH2@$OPOK@MERGED"
 check "OP7 the owner merged the PR of the lane's checked-out branch: merged, hand_merged closing" "$(op_read L1)" "merged|merged|closing"
 check "OP7b … lane-status fetches nothing into the clone" "$(git -C "$OPD1" cat-file -e "$OPH1^{commit}" 2>/dev/null && echo held || echo absent)" absent
-# mutation controls: without the checked-out-branch lookup the lane stays stalled; without the fetch it is held
+# mutation controls: without the checked-out-branch lookup the lane stays stalled; without the containment check it is held
 OPM="$MUT/op"; mkdir -p "$OPM"
 sed 's/|| br="\$(_lanes_checked_out_branch "\$1")"/|| br=""/' "$SB" > "$OPM/nobranch.sh"
-sed 's/^    _lanes_hm_fetch "\$path" "\$pr"$/    :/' "$SB" > "$OPM/nofetch.sh"
-for m in nobranch nofetch; do
+sed 's/^  merged_head_judge "\$path" .*$/  MH_STATE=unknown/' "$SB" > "$OPM/nocheck.sh"
+for m in nobranch nocheck; do
   if [ -s "$OPM/$m.sh" ] && ! cmp -s "$SB" "$OPM/$m.sh" && bash -n "$OPM/$m.sh"; then ok "OP8 mutant $m valid (non-empty, differs, bash -n)"; else bad "OP8 mutant $m invalid"; fi
 done
 check "OP8b mutation (no checked-out-branch lookup) leaves the lane stalled" "$(OPS="$OPM/nobranch.sh" op_read L1)" "stalled|null|null"
-check "OP8c mutation (no fetch) refuses the close-out: the merged head cannot be read" \
-  "$(OPS="$OPM/nofetch.sh" op lane-convert-ready "$OPD1" --hand-merged | tail -n1 | grep -c 'which the lane clone does not hold' | tr -d ' '):$(grep -c 'pr: null' "$OPD1/.supervisor/automate/$OPAR-L1.md" | tr -d ' ')" "1:1"
+check "OP8c mutation (no containment check) refuses the close-out: the merged head cannot be read" \
+  "$(OPS="$OPM/nocheck.sh" op lane-convert-ready "$OPD1" --hand-merged | tail -n1 | grep -c 'which could not be compared with the lane branch' | tr -d ' '):$(grep -c 'pr: null' "$OPD1/.supervisor/automate/$OPAR-L1.md" | tr -d ' ')" "1:1"
 
 out="$(op fleet-closeout "$OPRF")"; rc=$?
 printf '%s\n' "$out" | sed 's/^/       | /'
@@ -110,5 +111,31 @@ check "OP10 L2's merged head leaves one commit out: the AUT-MERGED hold names it
   "fleet-closeout: human — L2 AUT-MERGED: $OPP/602 merged at ${OPH2:0:12} leaves out 1 commit(s) of feature/op2 (${OPC2:0:7}) — ask the owner: lane-handmerge-decide $OPD2 close|keep"
 check "OP10b … L2 kept, its item still open, its run file untouched" \
   "$([ -d "$OPD2" ] && echo kept):$(grep -cxF -- "- [ ] $OPI2" "$OPRF" | tr -d ' '):$(grep -c 'pr: null | branch: null$' "$OPD2/.supervisor/automate/$OPAR-L2.md" | tr -d ' ')" "kept:1:1"
+# ---- OP12 a READY lane closed out while the merged head could not be read (the L34 shape): the wave waits on its marker;
+# once the head can be fetched, the next fleet-closeout clears the marker by itself and removes the lane ----
+OPI3="$(tal_item 3)"; sed "s|^- \[ \] $OPI2\$|&\\
+- [ ] $OPI3|" "$OPRF" > "$T/op/rf3" && cat "$T/op/rf3" > "$OPRF"
+ae_lane "$OPRF" "$OPLR" 3 ".supervisor/requirements/t/op3.md" "$OPP/603" awaiting_merge "$OPI3"; OPD3="$ABL"
+git -C "$OPD3" checkout -q -b feature/op3; git -C "$OPD3" commit -q --allow-empty -m "op3 a"; git -C "$OPD3" push -q origin feature/op3 2>/dev/null
+OPH3="$(op_update_branch 3 603)"; OPR3="$(git -C "$OPD3" remote get-url origin)"
+git -C "$OPR3" update-ref -d refs/pull/603/head   # GitHub not answering: the PR's ref cannot be fetched
+export OP_PRS="$OP_PRS $OPP/603=feature/op3@$OPH3@$OPOK@MERGED"; OPMK="$OPD3/.supervisor/automate/$OPAR-L3.closeout-leftover"
+out="$(op fleet-closeout "$OPRF")"
+check "OP12 the merged head cannot be read ⇒ the branch and lane kept, the marker set, the owner told" \
+  "$([ -f "$OPMK" ] && echo set):$(git -C "$OPD3" rev-parse -q --verify refs/heads/feature/op3 >/dev/null && echo kept):$(printf '%s\n' "$out" | grep -c '^fleet-closeout: human — L3 closeout leftover: branch feature/op3' | tr -d ' ')" "set:kept:1"
+git -C "$T/op/other3" push -q origin "$OPH3:refs/pull/603/head" 2>/dev/null
+out="$(op fleet-closeout "$OPRF")"; printf '%s\n' "$out" | sed 's/^/       | /'
+check "OP12b … readable again ⇒ no question: the marker gone, the item checked off, the lane removed" \
+  "$([ -d "$OPD3" ] && echo kept || echo removed):$(grep -cxF -- "- [x] $OPI3" "$OPRF" | tr -d ' '):$(printf '%s\n' "$out" | grep -c 'human — L3' | tr -d ' ')" "removed:1:0"
+# ---- OP13 a hand-merged lane whose merged head no fetch can bring in: GitHub's compare alone proves it, and it closes out ----
+OPI4="$(tal_item 4)"; sed "s|^- \[x\] $OPI3\$|&\\
+- [ ] $OPI4|" "$OPRF" > "$T/op/rf4" && cat "$T/op/rf4" > "$OPRF"
+op_lane 4 "$OPI4"; OPD4="$OPD"; OPH4="$(op_update_branch 4 604)"; git -C "$(git -C "$OPD4" remote get-url origin)" update-ref -d refs/pull/604/head
+export OP_PRS="$OP_PRS $OPP/604=feature/op4@$OPH4@$OPOK@MERGED"
+export OP_CMP="{\"ahead_by\":0,\"base_commit\":{\"sha\":\"$OPH4\"},\"merge_base_commit\":{\"sha\":\"$OPT\"}}"
+out="$(op fleet-closeout "$OPRF")"; printf '%s\n' "$out" | sed 's/^/       | /'
+check "OP13 proven by GitHub's compare alone: hand-merged, checked off, removed, no question" \
+  "$([ -d "$OPD4" ] && echo kept || echo removed):$(grep -cxF -- "- [x] $OPI4" "$OPRF" | tr -d ' '):$(printf '%s\n' "$out" | grep -c 'human — L4' | tr -d ' ')" "removed:1:0"
+unset OP_CMP
 check "OP11 the gh calls were reads only" "$(grep -vcE '^gh (pr (view|list)|auth status|api repos/)' "$T_OPGH" | tr -d ' ')" 0
 unset OP_PRS T_OPGH

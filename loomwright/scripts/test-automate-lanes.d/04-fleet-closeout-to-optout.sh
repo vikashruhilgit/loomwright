@@ -1172,7 +1172,7 @@ ho() { AF_MERGED="$HO_MERGED" AF_HEADFAIL="$HO_HEADFAIL" AF_NOHEAD="$HMP/403" HO
   LOOMWRIGHT_LANES_TRAIL="$T/ho-spy.sh" LOOMWRIGHT_GH_BIN="$T/af-gh" bash "$S" "$@" 2>&1; }
 out="$(ho fleet-closeout "$RFHO")"
 printf '%s\n' "$out" | sed 's/^/       | /'
-HOH1="fleet-closeout: human — L1 AUT-MERGED: $HMP/401 merged at ${HOABS:0:12}, which the lane clone does not hold, so the commits of feature/ho1 it leaves out cannot be counted — ask the owner: lane-handmerge-decide $LRHO/L1 close|keep"
+HOH1="fleet-closeout: human — L1 AUT-MERGED: $HMP/401 merged at ${HOABS:0:12}, which could not be compared with the lane branch, so the commits of feature/ho1 it leaves out cannot be counted — ask the owner: lane-handmerge-decide $LRHO/L1 close|keep"
 check "HO1 a merged head the lane clone does not hold ⇒ the second AUT-MERGED hold wording" "$(printf '%s\n' "$out" | grep -- ' — L1 ')" "$HOH1"
 check "HO1b … the hold marker written, nothing decided, the lane kept" \
   "$([ -f "$LRHO/L1.handmerge-hold" ] && echo held):$([ -f "$LRHO/L1.handmerge-decision" ] && echo decided || echo none):$([ -d "$LRHO/L1" ] && echo kept)" "held:none:kept"
