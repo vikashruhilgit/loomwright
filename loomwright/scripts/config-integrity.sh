@@ -162,6 +162,10 @@
 #   `instruction_removed` until one re-`approve`.
 #   The baseline — `instruction_baseline.<scope>.files{<path>: <sha256>}` in the approved file (+ `install_path`
 #   for a plugin scope) and the approved bytes in `config-integrity.d/<sha256>` beside that file (0600).
+#   The copies are the files WHOLE. The project scope holds `.mcp.json` and the project's settings files
+#   (settings.local.json included), which can carry tokens, so a copy may hold a secret; no copy is ever
+#   pruned, so a rotated secret stays in one until the owner deletes it by hand. `diff` and `approve` in the
+#   owner's terminal print such a line like any other.
 #   `approve` replaces each scope this run loads whole (via_git files included) and keeps every other
 #   scope. A file with no baseline entry reads `instruction_new`, so an approved file written before this leg
 #   existed reads `drift` until one re-`approve`.
@@ -177,7 +181,8 @@
 #                 `repo_key` (why `unreadable`: covered project files, but no repo key)
 #   tool          name `jq` (why `missing` | `failed` — present but could not build the result) |
 #                 `config-integrity.d/<part>.sh` | `ci_leg_<leg>_collect` | `ci_instr_check` (why `missing`) |
-#                 `mktemp` | `sha256` | `find` | `git` | `classify-risk.sh` (its listing) (why `failed`)
+#                 `mktemp` | `sha256` | `find` | `git` | `classify-risk.sh` (its listing) |
+#                 `awk` | `tr` (the selection of the covered files) (why `failed`)
 #   plugin        name `<name>@<marketplace>` (an installed_plugins.json id) or `<manifest name>@plugin-dir`
 #                 (Loomwright's own root outside the store) | `own_root` (why `unlisted` | `changed` |
 #                 `missing` | `unreadable`); `changed` adds `approved_hash` / `actual_hash` (content_hash)
@@ -799,9 +804,15 @@ ci_owner_terminal() {
   CI_OT_WHY="stdin is not a terminal"; return 1
 }
 
+# ci_git_env_clear — drops the inherited git variables that would make `git` answer for another repo than the
+# judged root (`cd` and `-C` do not override them). For a subshell only.
+ci_git_env_clear() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
+}
+
 ci_repo_key() { # <root> — resolve-egress-config.sh's REPO_SLUG (only that key is read)
   [ -n "$1" ] || return 0
-  (cd "$1" 2>/dev/null && bash "$CI_HERE/resolve-egress-config.sh" 2>/dev/null) | sed -n 's/^REPO_SLUG=//p' | head -n1
+  (ci_git_env_clear; cd "$1" 2>/dev/null && bash "$CI_HERE/resolve-egress-config.sh" 2>/dev/null) | sed -n 's/^REPO_SLUG=//p' | head -n1
 }
 
 ci_approve() {

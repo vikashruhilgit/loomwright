@@ -6,8 +6,9 @@ user's own (`~/.claude/CLAUDE.md`, agents, commands, skills, rules), every loade
 removed file reads `drift`, and unattended Supervisor INIT and `/automate` PICK park on it as they do on the other kinds. A
 project file that is clean and equal to its copy on the base branch passes, because it got there through a PR; this
 project's auto memory is reported and never refuses. `config-integrity.sh approve --confirm` records the files' hashes and
-keeps a private copy of each, and the new `config-integrity.sh diff` shows the added lines in the owner's own terminal.
+keeps a private copy of each (mode 0600, under `~/.claude/loomwright/config-integrity.d/`), and the new `config-integrity.sh diff` shows the added lines in the owner's own terminal.
 Everything a run can read (the check, its log line, the park, the SessionStart line) carries file names and line counts
 only, never a line's text. The check stops the run, not the reading: Claude Code itself loads files such as
-`CLAUDE.local.md` into a session at startup. **After the update, an approved file written before this part reads `drift` until you run
+`CLAUDE.local.md` into a session at startup. The stored copies are whole files, the project's `.mcp.json` and settings files
+included, so they may hold secrets, and they are never pruned: delete old ones by hand after rotating a secret. **After the update, an approved file written before this part reads `drift` until you run
 `config-integrity.sh approve --confirm` once more.** With no approved file, nothing changes.

@@ -79,10 +79,10 @@ _ci_instr_rows() {
   done >> "$CI_INSTR_T/rows" 4>> "$CI_INSTR_T/hi" 5>> "$CI_INSTR_T/hsrc"
 }
 
-# _ci_instr_finderr <scope> <base> — what a failed `find` could not list (its stderr, $T/err). A path that
+# _ci_instr_finderr <scope> <base> <r|-> — what a failed `find` could not list (its stderr, $T/err). A path that
 # vanished during the walk, or one below a nested checkout ($T/nest), is nothing. A directory this user can
 # neither list nor enter holds nothing a session could open either: one advisory line, never a refusal.
-# Anything else is unreadable.
+# Anything else is unreadable, except in a report-only walk (`r`): one advisory line there, never a refusal.
 _ci_instr_finderr() {
   local l p d any=0 skip
   while IFS= read -r l; do
@@ -96,11 +96,20 @@ _ci_instr_finderr() {
     [ "$skip" = 0 ] || continue
     if [ -d "$2/$p" ] && [ ! -x "$2/$p" ]; then
       _ci_instr_adv "instruction:$(_ci_instr_tok "$p") ($(_ci_instr_tok "$1")) is a directory this user cannot open: not judged"
+    elif [ "$3" = r ]; then
+      _ci_instr_adv "instruction:$(_ci_instr_tok "$p") ($(_ci_instr_tok "$1")) is auto memory that cannot be listed: not judged (report-only)"
     else
       _ci_instr_bad instruction "$(_ci_instr_tok "$p")" unreadable "{\"scope\":\"$(_ci_instr_tok "$1")\"}"
     fi
   done < "$CI_INSTR_T/err"
-  [ "$any" = 1 ] || _ci_instr_bad tool find failed
+  [ "$any" = 1 ] || _ci_instr_toolbad find "$3"
+}
+
+# _ci_instr_toolbad <tool> <r|-> — a tool one walk needs failed: unreadable, or one advisory line when that walk is
+# report-only. Every stage between a walk and its rows is checked with it: a failed one would read as "no files".
+_ci_instr_toolbad() {
+  if [ "$2" = r ]; then _ci_instr_adv "auto memory was not judged: $1 failed (report-only)"
+  else _ci_instr_bad tool "$1" failed; fi
 }
 
 # _ci_instr_scope <scope> <base> <install_path|-> <entries> [r] — the covered files of a listed scope: each
@@ -109,7 +118,8 @@ _ci_instr_finderr() {
 _ci_instr_scope() {
   local scope="$1" base="$2" ip="$3" list="$4" ro="${5:--}" p
   if [[ "$scope$base" == *[[:cntrl:]]* || "$base" == *\\* ]]; then
-    _ci_instr_bad instruction "$(_ci_instr_tok "$scope")" unreadable; return 0
+    [ "$ro" = r ] || _ci_instr_bad instruction "$(_ci_instr_tok "$scope")" unreadable
+    return 0
   fi
   [ "$ro" = r ] || printf 'S\t%s\t%s\n' "$scope" "$ip" >> "$CI_INSTR_T/rows"
   set --
@@ -120,8 +130,8 @@ _ci_instr_scope() {
   [ $# -gt 0 ] || return 0
   : > "$CI_INSTR_T/nest"
   ( cd "$base" 2>/dev/null && env LC_ALL=C find "$@" -name .git -prune -o ! -type d -print0 ) \
-    > "$CI_INSTR_T/walk" 2> "$CI_INSTR_T/err" || _ci_instr_finderr "$scope" "$base"
-  _ci_instr_lines < "$CI_INSTR_T/walk" > "$CI_INSTR_T/paths"
+    > "$CI_INSTR_T/walk" 2> "$CI_INSTR_T/err" || _ci_instr_finderr "$scope" "$base" "$ro"
+  _ci_instr_lines < "$CI_INSTR_T/walk" > "$CI_INSTR_T/paths" || { _ci_instr_toolbad tr "$ro"; return 0; }
   _ci_instr_rows "$scope" "$base" "$ro" < "$CI_INSTR_T/paths"
 }
 
@@ -138,12 +148,12 @@ _ci_instr_repo() {
     _ci_instr_bad tool classify-risk.sh failed; return 0
   fi
   if [[ "$root" == *[[:cntrl:]]* || "$root" == *\\* ]]; then _ci_instr_bad project root unreadable; return 0; fi
-  printf '%s\n' "$names" > "$CI_INSTR_T/names"
+  printf '%s\n' "$names" > "$CI_INSTR_T/names" || { _ci_instr_bad tool classify-risk.sh failed; return 0; }
   : > "$CI_INSTR_T/nest"
   ( cd "$root" 2>/dev/null && env LC_ALL=C find . -name .git -prune -print0 -o ! -type d -print0 ) \
     > "$CI_INSTR_T/walk" 2> "$CI_INSTR_T/err"; rc=$?
-  _ci_instr_lines < "$CI_INSTR_T/walk" > "$CI_INSTR_T/paths"
-  env LC_ALL=C awk '
+  _ci_instr_lines < "$CI_INSTR_T/walk" > "$CI_INSTR_T/paths" || { _ci_instr_toolbad tr -; return 0; }
+  if ! env LC_ALL=C awk '
     function hit(p, b,   n, m) {
       if (b in any) return 1
       for (n in top) {
@@ -163,20 +173,23 @@ _ci_instr_repo() {
     }
     END { for (i = 1; i <= k; i++) if (!inside(cov[i])) print "M" cov[i]
           for (d in nest) if (!inside(d)) print "N" d }
-  ' "$CI_INSTR_T/names" "$CI_INSTR_T/paths" | env LC_ALL=C sort > "$CI_INSTR_T/match"
-  sed -n 's/^N//p' "$CI_INSTR_T/match" > "$CI_INSTR_T/nest"
-  sed -n 's/^M//p' "$CI_INSTR_T/match" > "$CI_INSTR_T/paths"
+  ' "$CI_INSTR_T/names" "$CI_INSTR_T/paths" > "$CI_INSTR_T/unsorted" \
+    || ! env LC_ALL=C sort "$CI_INSTR_T/unsorted" > "$CI_INSTR_T/match" \
+    || ! sed -n 's/^N//p' "$CI_INSTR_T/match" > "$CI_INSTR_T/nest" \
+    || ! sed -n 's/^M//p' "$CI_INSTR_T/match" > "$CI_INSTR_T/paths"; then
+    _ci_instr_toolbad awk -; return 0
+  fi
   while IFS= read -r d; do
     _ci_instr_adv "instruction:$(_ci_instr_tok "$d") is a nested checkout (its own .git): its instruction files are not judged here"
   done < "$CI_INSTR_T/nest"
-  [ "$rc" = 0 ] || _ci_instr_finderr "$scope" "$root"
+  [ "$rc" = 0 ] || _ci_instr_finderr "$scope" "$root" -
   if [ -z "$key" ]; then
     [ ! -s "$CI_INSTR_T/paths" ] || _ci_instr_bad project repo_key unreadable
     return 0
   fi
   printf 'S\t%s\t-\n' "$scope" >> "$CI_INSTR_T/rows"
   _ci_instr_rows "$scope" "$root" - < "$CI_INSTR_T/paths"
-  if _ci_instr_git "$root" "$n0" > "$CI_INSTR_T/via"; then cat "$CI_INSTR_T/via" >> "$CI_INSTR_T/rows"
+  if _ci_instr_git "$root" "$n0" > "$CI_INSTR_T/via" && cat "$CI_INSTR_T/via" >> "$CI_INSTR_T/rows"; then :
   else _ci_instr_bad tool git failed; fi
 }
 
@@ -207,23 +220,27 @@ _ci_instr_base() {
 # AND its HEAD blob is the blob at origin/<base>; `u` when origin/<base> lists the path but its blob
 # cannot be read. No base, or no such ref ⇒ no V row (nothing is via_git). Reads local objects only: no
 # fetch (lazy ones included), no index refresh, no replace refs. Returns 1 when the base tree itself
-# cannot be read. A subshell: its cd and exports are its own.
+# cannot be read, or a stage that decides `u` failed (a failed read of the index or HEAD only leaves the file to the
+# baseline). An inherited GIT_DIR or the like would answer for another repo, so it is cleared (ci_git_env_clear).
+# A subshell: its cd, exports and options are its own.
 _ci_instr_git() (
   T="$CI_INSTR_T"
+  set -o pipefail
+  ci_git_env_clear || return 1
   export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_LITERAL_PATHSPECS=1 GIT_TERMINAL_PROMPT=0 GIT_NO_REPLACE_OBJECTS=1
-  awk -F'\t' -v n="$2" '$1 == "R" && ($2 + 0) > (n + 0) && $5 == "ok" { print $2 "\t" $6 "\t" $4 }' "$T/rows" > "$T/gi"
+  awk -F'\t' -v n="$2" '$1 == "R" && ($2 + 0) > (n + 0) && $5 == "ok" { print $2 "\t" $6 "\t" $4 }' "$T/rows" > "$T/gi" || return 1
   [ -s "$T/gi" ] || return 0
-  awk -F'\t' -v n="$2" '$1 == "R" && ($2 + 0) > (n + 0) && $5 == "ok" { print $8 }' "$T/rows" > "$T/gsrc"
-  cut -f3 "$T/gi" | tr '\n' '\000' > "$T/gp"
+  awk -F'\t' -v n="$2" '$1 == "R" && ($2 + 0) > (n + 0) && $5 == "ok" { print $8 }' "$T/rows" > "$T/gsrc" || return 1
+  cut -f3 "$T/gi" | tr '\n' '\000' > "$T/gp" || return 1
   cd "$1" 2>/dev/null || return 1
   base="$(_ci_instr_base "$1")" || return 0
   ref="refs/remotes/origin/$base"
   git rev-parse -q --verify "$ref^{commit}" >/dev/null 2>&1 || return 0
   xargs -0 git ls-tree -z "$ref" -- < "$T/gp" > "$T/gz" 2>/dev/null || return 1
-  _ci_instr_lines < "$T/gz" > "$T/gbase"
+  _ci_instr_lines < "$T/gz" > "$T/gbase" || return 1
   [ -s "$T/gbase" ] || return 0
   # The read of each base blob (`git show <ref>:<path>`, batched): one that is missing or corrupt is named.
-  awk '$2 == "blob" { print $3 }' "$T/gbase" | sort -u > "$T/goid"
+  awk '$2 == "blob" { print $3 }' "$T/gbase" | sort -u > "$T/goid" || return 1
   : > "$T/gbad"
   git cat-file --batch-check < "$T/goid" > "$T/gchk" 2>/dev/null; rc=$?
   if [ "$rc" -ne 0 ] || grep -q ' missing$' "$T/gchk" || ! git cat-file --batch < "$T/goid" >/dev/null 2>&1; then
@@ -233,7 +250,7 @@ _ci_instr_git() (
   xargs -0 git ls-tree -z HEAD -- < "$T/gp" 2>/dev/null | _ci_instr_lines > "$T/ghead"
   git hash-object --no-filters --stdin-paths < "$T/gsrc" > "$T/gwork" 2>/dev/null || : > "$T/gwork"
   [ "$(wc -l < "$T/gwork" | tr -d ' ')" = "$(wc -l < "$T/gi" | tr -d ' ')" ] || : > "$T/gwork"
-  paste "$T/gwork" "$T/gi" > "$T/gw"
+  paste "$T/gwork" "$T/gi" > "$T/gw" || return 1
   env LC_ALL=C awk -F'\t' '
     FILENAME == ARGV[1] { split($1, a, " "); idx[$2] = (a[3] == "0" && !($2 in idx)) ? a[2] "" : "x"; next }
     FILENAME == ARGV[2] { split($1, a, " "); head[$2] = a[3] ""; next }
@@ -249,13 +266,14 @@ _ci_instr_git() (
 )
 
 # _ci_instr_memory_rel <root> — this project's auto-memory directory under ~/.claude: the host's encoding
-# (each character that is no ASCII letter or digit becomes `-`) of the repo's primary checkout path.
-_ci_instr_memory_rel() {
-  local p=""
+# (each character that is no ASCII letter or digit becomes `-`) of the repo's primary checkout path. A subshell:
+# the cleared git variables are its own.
+_ci_instr_memory_rel() (
+  p=""; ci_git_env_clear
   declare -F lw_repo_main >/dev/null 2>&1 && p="$(lw_repo_main "$1" 2>/dev/null)"
   [ -n "$p" ] || p="$(cd "$1" 2>/dev/null && pwd -P)"
   [ -n "$p" ] && printf 'projects/%s/memory' "${p//[^A-Za-z0-9]/-}"
-}
+)
 
 # _ci_instr_hexes <nul-separated list file> <count> — ci_sha256_hexes for a long list: the same hasher run and
 # the same demands (every line a hash, exactly <count> of them, else 1 and the output is not to be used), but
@@ -264,6 +282,26 @@ _ci_instr_hexes() {
   ci_sha256_list "$1" > "$CI_INSTR_T/hl" || return 1
   env LC_ALL=C awk -v n="$2" '!/^[0-9a-f]+  / || length($1) != 64 { bad = 1; exit } { print $1 }
     END { exit (bad || NR != n + 0) }' "$CI_INSTR_T/hl"
+}
+
+# _ci_instr_hash — the H row of every `ok` row, from ONE batched hasher run over every scope's files. When the batch
+# fails, a report-only file that cannot be hashed by itself turns `u` (it never refuses) and the rest runs once more.
+_ci_instr_hash() {
+  local T="$CI_INSTR_T" i src
+  if ! _ci_instr_hexes "$T/hsrc" "$(wc -l < "$T/hi" | tr -d ' ')" > "$T/hx"; then
+    awk -F'\t' '$1 == "R" && $5 == "ok" && $7 == "r" { print $2 "\t" $8 }' "$T/rows" > "$T/ro" || return 1
+    while IFS="$CI_TAB" read -r i src; do
+      printf '%s\0' "$src" > "$T/ro1"
+      ci_sha256_list "$T/ro1" > /dev/null || printf '%s\n' "$i"
+    done < "$T/ro" > "$T/robad"
+    [ -s "$T/robad" ] || return 1
+    awk -F'\t' -v OFS='\t' 'NR == FNR { b[$1]; next } $1 == "R" && ($2 in b) { $5 = "u"; $8 = "-" } { print }' \
+      "$T/robad" "$T/rows" > "$T/rows2" && mv -f "$T/rows2" "$T/rows" || return 1
+    awk -F'\t' '$1 == "R" && $5 == "ok" { print "H\t" $2 }' "$T/rows" > "$T/hi" || return 1
+    awk -F'\t' '$1 == "R" && $5 == "ok" { printf "%s\n", $8 }' "$T/rows" > "$T/hl2" && tr '\n' '\000' < "$T/hl2" > "$T/hsrc" || return 1
+    _ci_instr_hexes "$T/hsrc" "$(wc -l < "$T/hi" | tr -d ' ')" > "$T/hx" || return 1
+  fi
+  paste "$T/hi" "$T/hx" >> "$T/rows"
 }
 
 # ci_instr_collect <root> <repo key> — reads every covered file once, hashes it and compares it with the
@@ -294,9 +332,7 @@ ci_instr_collect() {
 $rec
 CI_EOF
   [ -z "$root" ] || _ci_instr_repo "$root" "$key"
-  # ONE batched hasher run over every scope's files.
-  if _ci_instr_hexes "$t/hsrc" "$(wc -l < "$t/hi" | tr -d ' ')" > "$t/hx"; then paste "$t/hi" "$t/hx" >> "$t/rows"
-  else _ci_instr_bad tool sha256 failed; return 1; fi
+  _ci_instr_hash || { _ci_instr_bad tool sha256 failed; return 1; }
   [ "$CI_APPROVED" = present ] && doc="$CI_APPROVED_FILE"
   if ! _ci_instr_compare "$doc" < "$t/rows" > "$t/cmp" || ! _ci_instr_findings; then
     _ci_instr_bad tool jq failed; return 1
@@ -507,7 +543,8 @@ CI_EOF
 
 # _ci_instr_show <lines: 1|0> <skip first: 1|0> — each drifted file: `<why> <scope> <path>: +<n> -<n>`, then
 # with lines=1 every added line as `+ <line>` (escaped) and a removed-lines count. lines=0 prints tokens and
-# counts only. With `skip first` a scope that has no baseline yet is one summary line, not its files.
+# counts only. With `skip first` a scope that has no baseline yet is one summary line, not its files. Lines that could
+# not be printed are one `unreadable` line, never silence.
 _ci_instr_show() {
   local v s n a ty ro src raw first via la lr o why p note
   while IFS="$CI_TAB" read -r v s n a ty ro src raw first via la lr o; do
@@ -523,9 +560,11 @@ _ci_instr_show() {
     printf '%s %s %s: +%s -%s%s\n' "$why" "$s" "$p" "$la" "$lr" "$note"
     [ "$1" = 1 ] || continue
     case "$v" in
-      new) _ci_instr_esc < "$src" 2>/dev/null | sed -e 's/^/+ /' | _ci_instr_print ;;
-      changed) _ci_instr_blob "$a" && _ci_instr_linediff "$CI_INSTR_BLOB" "$src" \
-          && sed -n -e 's/^> /+ /p' "$CI_INSTR_T/ld" | _ci_instr_print
+      new) ( set -o pipefail; _ci_instr_esc < "$src" | sed -e 's/^/+ /' | _ci_instr_print ) 2>/dev/null \
+          || printf 'unreadable %s %s: its lines cannot be shown\n' "$s" "$n" ;;
+      changed) { _ci_instr_blob "$a" && _ci_instr_linediff "$CI_INSTR_BLOB" "$src" \
+          && ( set -o pipefail; sed -n -e 's/^> /+ /p' "$CI_INSTR_T/ld" | _ci_instr_print ); } \
+          || printf 'unreadable %s %s: its lines cannot be shown\n' "$s" "$n"
         [ "$la$lr" != 00 ] || printf '(no line differs: only the final newline changed)\n' ;;
     esac
     printf 'removed lines: %s\n' "$lr"
@@ -587,17 +626,19 @@ ci_instr_plan() {
     $1 == "same" || $1 == "unreadable" { if (!($2 in u)) o[++k] = $2; u[$2] += ($1 == "same"); next }
     $1 == "noblob" { print (($13 == "removed") ? "removed " : "changed ") t " approved copy missing"; next }
     { print $1 " " t " +" $11 " -" $12 x }
-    END { for (i = 1; i <= k; i++) print "unchanged instruction files of " o[i] ": " u[o[i]] }' "$CI_INSTR_T/find")"
+    END { for (i = 1; i <= k; i++) print "unchanged instruction files of " o[i] ": " u[o[i]] }' "$CI_INSTR_T/find")" \
+    || { printf 'config-integrity: approve: tool:awk is failed\n' >&2; return 1; }
   return 0
 }
 
-# ci_instr_store — approve --confirm: the approved copies (content-addressed, mode 0600), then
+# ci_instr_store — approve --confirm: the approved copies (content-addressed, mode 0600; whole files, so any secret
+# in one is copied too, and none is ever pruned), then
 # $T/baseline.json, the `instruction_baseline` scopes of this run. Each copy is hashed after it is staged and
 # must equal the hash the plan was made from, so a file changed meanwhile refuses. Returns 1 on any failure.
 ci_instr_store() {
   local T="$CI_INSTR_T" dir stage sha src n=0 rc=0
   dir="$(ci_instr_blob_dir)"; stage="$dir/.stage.$$"
-  awk -F'\t' '$1 == "R" { s[$2] = $8 } $1 == "H" && !($3 in d) { d[$3]; print $3 "\t" s[$2] }' "$T/rows" > "$T/blobs"
+  awk -F'\t' '$1 == "R" { s[$2] = $8 } $1 == "H" && !($3 in d) { d[$3]; print $3 "\t" s[$2] }' "$T/rows" > "$T/blobs" || return 1
   : > "$T/bl"; : > "$T/bh"
   if [ -s "$T/blobs" ]; then
     # mkdir-ok: this process's own staging dir (its pid in the name), not a lock; two approves never share one
