@@ -253,6 +253,7 @@ def main():
         # block without containing it) in `last_assistant_message`. The inline
         # chain below is kept ONLY as the import-failure fallback.
         try:
+            sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from result_block_parser import resolve_payload_text
 

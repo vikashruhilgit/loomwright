@@ -60,6 +60,7 @@ MANIFEST="$manifest" REPO_ROOT="$repo_root" python3 - <<'PY'
 import os, re, sys
 
 repo_root = os.environ["REPO_ROOT"]
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, os.path.join(repo_root, "loomwright", "scripts"))
 try:
     from result_block_parser import parse_block

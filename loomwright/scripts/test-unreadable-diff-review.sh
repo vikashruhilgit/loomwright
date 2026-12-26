@@ -171,6 +171,7 @@ grep -qxF 'VALID_DECISION = ("PASS", "FAIL", "NEEDS_HUMAN")' "$V" \
 block_shape() {
   python3 - "$HERE" "$WORK/$1.txt" <<'PY'
 import sys
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, sys.argv[1])
 from result_block_parser import find_last_block, parse_block
 fields, errors = parse_block(find_last_block(open(sys.argv[2]).read(), "CODE_REVIEW_RESULT"))

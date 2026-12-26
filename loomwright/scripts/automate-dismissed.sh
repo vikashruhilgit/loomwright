@@ -266,6 +266,7 @@ dismissed_drafts() {
 import hashlib, os, re, sys
 here, rf_dir, run_id, item, pr_url, after_fix_now, ledger_path, tmp, prop_dir, repo_root = sys.argv[1:11]
 after_fix_now = after_fix_now == "1"
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, here)
 out = []
 def emit(*cols):

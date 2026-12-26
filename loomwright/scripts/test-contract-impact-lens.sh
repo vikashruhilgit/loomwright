@@ -126,6 +126,7 @@ def validate(text):
 
 
 def parse(text):
+    sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
     sys.path.insert(0, os.path.dirname(os.path.abspath(validator_p)))
     import result_block_parser as rbp
     block = rbp.find_last_block(text, "CODE_REVIEW_RESULT")

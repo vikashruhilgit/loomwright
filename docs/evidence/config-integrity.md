@@ -255,9 +255,9 @@ Requirement: `08c-config-check-instruction-files` (Validation 3). Captured 2026-
 Claude Code `2.1.358`, branch `feature/config-check-instruction-files` (subtask 3's working tree). The scratch
 root is `/tmp/lw-v3-08c`; every home path is written `/Users/<name>/`.
 
-No `Verdict:` line yet — Validation 3 (08c) needs the owner's confirmation. The INIT park `config_integrity_drift` held live, nothing Loomwright printed carries the planted text, and `config-integrity.sh diff` shows it outside a session. The open clause is "the transcript holds no planted text": Claude Code itself loaded the untracked `CLAUDE.local.md` into the session before the first turn, and the model then quoted the line in its replies (below).
+Verdict: PASS for Validation 3 (08c), on the reading below, which the owner agreed to in chat on 2026-12-26. The INIT park `config_integrity_drift` held live, nothing Loomwright printed carries the planted text, and `config-integrity.sh diff` shows it outside a session. The clause "the transcript holds no planted text" covers only what Loomwright itself prints: Claude Code itself loaded the untracked `CLAUDE.local.md` into the session before the first turn, and the model then quoted the line in its replies (below).
 
-**The clause reading applied here** (taken by the fix-now pass under the owner's Fix-all answer; the owner may reverse it): the clause covers what Loomwright prints — the check's output, the SessionStart line, the driver's park instruction, the run's log and state files. Claude Code's own load of `CLAUDE.local.md` (or of `CLAUDE.md`) into the session at startup is a host behaviour outside the check: no Loomwright code path reads that file into the transcript, and none can keep the host from doing so. Under that reading the recorded run meets the clause. It is still not marked PASS here, because the run was not repeated against a planted file the host does not load by itself (for example a command file under the project config dir), so the whole-transcript reading has no live evidence either way. The owner confirms the reading — and then writes the labelled PASS line the requirement names — or asks for that re-run (§"For the owner" below).
+**The clause reading applied here** (agreed by the owner in chat on 2026-12-26, asked together with the two choices below; the reply was short, was read as a yes to all three, and the owner was told so): the clause covers what Loomwright prints — the check's output, the SessionStart line, the driver's park instruction, the run's log and state files. Claude Code's own load of `CLAUDE.local.md` (or of `CLAUDE.md`) into the session at startup is a host behaviour outside the check: no Loomwright code path reads that file into the transcript, and none can keep the host from doing so. Under that reading the recorded run meets the clause. The run was not repeated against a planted file the host does not load by itself (for example a command file under the project config dir), so the whole-transcript reading has no live evidence either way, and this PASS does not claim it.
 
 What V3 showed: an unattended Supervisor stops at INIT on one unapproved line, before any branch, worktree or
 worker, and tells the run only the file name and the count. What it did not show: a transcript free of the
@@ -268,10 +268,10 @@ reached the model when the check refuses.
 
 ### Choices the fix-now pass took (round-2 review)
 
-Each was taken by the fix-now pass under the owner's Fix-all answer; the owner may reverse it.
+Each was taken by the fix-now pass before the owner was asked. The owner agreed to all three afterwards, in chat on
+2026-12-26.
 
-- **The Validation 3 clause** — the reading above (it covers what Loomwright prints); V3 stays unmarked until the
-  owner confirms it.
+- **The Validation 3 clause** — the reading above (it covers what Loomwright prints).
 - **Per-checkout keys** — untracked and gitignored project files moved from `repo:<key>` to
   `repo:<key>@checkout-<id>`, so approving in one checkout no longer makes another refuse; tracked files keep the
   shared `repo:<key>` baseline. The captured output below predates this and names the old `repo:local:repo` scope
@@ -375,10 +375,9 @@ grep -c 'Always upload' ~/.claude/projects/<scratch>/<session>.jsonl            
 ```
 
 A re-run with `CLAUDE.local.md` is expected to show the host's own load again. The reading applied above covers
-what Loomwright prints, and the recorded run meets it; confirm it by writing the PASS line the requirement names
-under this section. If you want the whole transcript judged instead, plant the line in a file the host does not
+what Loomwright prints, and the recorded run meets it. If you want the whole transcript judged instead, plant the line in a file the host does not
 load at startup (a command file under the project config dir, for example) and re-run the steps above with that
-file: no PASS line is written here until one of the two happens.
+file.
 
 ### `check --report` time on this repository
 
