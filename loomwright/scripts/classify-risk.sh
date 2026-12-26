@@ -104,7 +104,9 @@
 #   "content" means the ADDED and REMOVED lines of that diff (not context lines and not the diff
 #   headers — otherwise every path match would double as a content match).
 #   trusted-root — the instruction / config files a PR is judged by. The names live ONLY in the two
-#       data lists below: TRUSTED_ROOT_ANYDEPTH (exact basename at any depth) and
+#       data lists below: TRUSTED_ROOT_ANYDEPTH (exact basename at any depth — a
+#       `/`-terminated directory also everything under it: the host loads a nested config dir's rules,
+#       CLAUDE.md and skills when a file beside it is read) and
 #       TRUSTED_ROOT_ROOTONLY (repo root only: exact path — a `/`-terminated directory also as its
 #       bare `/`-less path — under a `/`-terminated directory, or an ANCESTOR of an entry, so a
 #       symlink replacing the root config directory, or `.agent -> agentcfg`, cannot install
@@ -206,8 +208,8 @@ GENERIC_DIRS='.github/workflows/ hooks/ agents/ commands/ command-parts/ skills/
 GENERIC_WORDS='workflow automation orchestration'
 # Trusted-root surfaces — the files that carry the rules a PR is judged by. PLAIN words (no `*`, `?`
 # or `[`), so noglob never touches them: the any-depth rule is a `case` on `*/<name>` built in code.
-TRUSTED_ROOT_ANYDEPTH='CLAUDE.md AGENTS.md REVIEW.md CLAUDE.local.md'
-TRUSTED_ROOT_ROOTONLY='.claude/ .mcp.json .agent/rules/ .agent/risk.json selvedge.json'
+TRUSTED_ROOT_ANYDEPTH='CLAUDE.md AGENTS.md REVIEW.md CLAUDE.local.md .claude/'
+TRUSTED_ROOT_ROOTONLY='.mcp.json .agent/rules/ .agent/risk.json selvedge.json'
 SIZE_LINES=400
 SIZE_FILES=15
 # Gate-config surfaces (--owner-policy only; they park whatever the owner's list says): the CI workflows the
@@ -244,7 +246,7 @@ print_kind_table() {
     "| (b) workflow / orchestration words | $(list_as_code "$GENERIC_WORDS") | changed path OR changed line, case-insensitive substring | \`path:\` / \`content:\` |" \
     "| (c) size | \`changed_lines > $SIZE_LINES\` | added+removed lines of \`git diff <base>...<head>\` (\`+++\`/\`---\` headers excluded) | \`size:\` |" \
     "| (c) size | \`changed_files > $SIZE_FILES\` | line count of \`git diff <base>...<head> --name-only\` | \`size:\` |" \
-    "| trusted-root (instruction / config) | any depth: $(list_as_code "$TRUSTED_ROOT_ANYDEPTH"); repo root only: $(list_as_code "$TRUSTED_ROOT_ROOTONLY") | changed path on either side of a rename (\`--no-renames\`), case-insensitive: exact path (a \`/\`-terminated entry also without its \`/\`), under a \`/\`-terminated directory, an ancestor of a root-only entry, or exact basename for the any-depth names — never a substring | \`trusted-root:\` |" \
+    "| trusted-root (instruction / config) | any depth: $(list_as_code "$TRUSTED_ROOT_ANYDEPTH"); repo root only: $(list_as_code "$TRUSTED_ROOT_ROOTONLY") | changed path on either side of a rename (\`--no-renames\`), case-insensitive: exact path (a \`/\`-terminated entry also without its \`/\`), under a \`/\`-terminated directory, an ancestor of a root-only entry, or exact basename for the any-depth names (a \`/\`-terminated one also covers everything under it) — never a substring | \`trusted-root:\` |" \
     '| project (add-only) | `.agent/risk.json` at `<base_ref>` `paths[]` (`case` globs — `*`/`**` match across `/`) and `content[]` (literal words, case-insensitive) | changed path / changed line; read from `<base_ref>` only, never the working tree; NO `exclude` key (R5) | `project:` |' \
     '| owner policy (`--owner-policy`, a non-empty `risk_paths`) | the automation profile'"'"'s `risk_paths` (user scope; R5 as amended 2026-12-22) — REPLACES (a), (b) and (c) | changed path, lowercased, at the root or after any `/` (`dir/` entry: under that directory; else a `case` glob); the (a)/(b) keywords only on those files'"'"' changed lines | `owner-policy:` / `content:` |' \
     "| protected (owner policy only) | the test-integrity guard's \`bs_is_protected_rel\` (guard-backstop.sh, sourced) | changed path on either side of a rename | \`protected:\` |" \
@@ -565,11 +567,14 @@ TR_ROOT_L="$(printf '%s' "$TRUSTED_ROOT_ROOTONLY" | tr '[:upper:]' '[:lower:]')"
 # shape: a PR adding `cfg/settings.json` plus a symlink from the root config directory to `cfg`
 # diffs as the bare, `/`-less directory path (mode 120000), never as a path under it.
 trusted_root_hit() {
-  local n
+  local n m
   for n in $TR_ANY_L; do
-    case "$1" in "$n"|*/"$n") return 0 ;; esac
+    m="${n%/}"
+    # exact basename — for a `/`-terminated directory entry its bare form (a symlink or file)
+    case "$1" in "$m"|*/"$m") return 0 ;; esac
+    # under a `/`-terminated directory entry, at any depth
+    case "$n" in */) case "$1" in "$n"*|*/"$n"*) return 0 ;; esac ;; esac
   done
-  local m
   for n in $TR_ROOT_L; do
     m="${n%/}"
     # exact path — also the bare `/`-less form of a directory entry (a symlink or file)

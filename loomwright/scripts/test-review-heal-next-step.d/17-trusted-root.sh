@@ -69,11 +69,11 @@ tr_case "$TR_CLEAN"
 tr_proceeds && ok "TR: a diff with no trusted-root file, the real fetch + classifier ⇒ the round goes on (validate spawn, no comment)" \
   || no "TR: clean real read ⇒ rc $RCV $(jq -c '{do,what,decision,termination_reason,message}' <<<"$OUT" 2>/dev/null)"
 
-# AC4: one case per entry of the classifier's own lists — any-depth names one level down, a file under each
+# AC4: one case per entry of the classifier's own lists — any-depth names (a file under a directory) one level down, a file under each
 # `/`-terminated root-only directory, each root-only file — against the real classifier
 TR_FIRST=""; TR_ROOTCASE=""
 for n in $TR_ANY $TR_ROOT; do
-  case " $TR_ANY " in *" $n "*) p="pkg/$n" ;; *) case "$n" in */) p="${n}x.json" ;; *) p="$n" ;; esac ;; esac
+  case " $TR_ANY " in *" $n "*) p="pkg/$n"; case "$n" in */) p="${p}rules/x.md" ;; esac ;; *) case "$n" in */) p="${n}x.json" ;; *) p="$n" ;; esac ;; esac
   want="$(printf '%s' "$p" | tr '[:upper:]' '[:lower:]')"
   sha="$(tr_head "$TR_ADD" "$p")" || { no "TR: AC4 cannot commit $p"; continue; }
   [ -n "$TR_FIRST" ] || TR_FIRST="$sha"
