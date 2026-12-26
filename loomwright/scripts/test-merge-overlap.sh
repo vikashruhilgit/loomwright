@@ -17,6 +17,9 @@
 #   (P) the policy: default warn, set needs an owner command (exit 3, nothing written), set refuse is read back by
 #       merge-overlap, an unknown stored mode reads warn with a note
 #   (I) the index writer and its clear (only for the primary it names)
+#   (O) a lane's own PR before its run file records it: matched by head branch + this repository + a commit the lane
+#       pushed ⇒ own_wave; a fork's same-named branch, an unreadable head repo, another branch, a same-named branch the
+#       lane did not push, or a lane on its base ⇒ the warning stays
 #   (L) lane-status --json --scope adds each live lane's declared and changed files
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -107,7 +110,8 @@ a="\$*"; n="\$(printf '%s' "\$a" | sed -nE 's#.*pulls/([0-9]+).*#\1#p')"
 case "\$a" in
   "pr list "*) [ -f "$T/open-fail" ] && exit 1; printf '77\n79\n81\n901\n'; exit 0 ;;
   *pulls/*/files*) git -C "$ORIGIN" diff --name-only main "refs/pull/\$n/head" 2>/dev/null; [ "\$n" = 82 ] && echo loomwright/scripts/a.sh; exit 0 ;;
-  *) if [ "\$n" = 82 ]; then printf 'dev\topen\n'; else printf 'main\topen\n'; fi ;;
+  *) b=main; [ "\$n" = 82 ] && b=dev; h="\$(cat "$T/head-\$n" 2>/dev/null)"   # head-<n>: <head branch><TAB><head repo>
+     printf '%s\topen\t%s\n' "\$b" "\${h:--}" ;;
 esac
 EOF
 printf '#!/usr/bin/env bash\necho main\n' > "$T/bin/base"
@@ -276,6 +280,37 @@ if [ "$MT" != 129 ]; then
   check "G4b ... and false once used" "$(mo 77 --repo o/n --json | jq -r .policy.accept_pending)" "false"
   rm -f "$T/mo/policy/o__n.json"
 fi
+
+# ---- (O) a lane's own PR its run file does not record yet ----------------------------------------------------------
+# L2 has no PR in its `## Current`; it works on feat/l2 and pushes it, and PR #83 is opened from there.
+L2="$T/primary-lanes/$R/L2"; idx "$R" "$PRIM"
+git -C "$L2" checkout -q -b feat/l2 && echo l2 >> "$L2/docs/x.md" && git -C "$L2" commit -q -am "l2 work"
+git -C "$L2" push -q origin HEAD:refs/pull/83/head
+hd() { printf '%s\t%s' "$1" "$2" > "$T/head-83"; }
+st() { mo 83 --repo o/n --json | jq -r '[.state, (.lanes | map(.lane) | join(",")), (.waves[0].own_pr | tostring)] | join("|")'; }
+hd feat/l2 o/n
+check "O1 same branch name and repository, but the lane pushed nothing ⇒ the warning stays" "$(st)" "overlap|L2|false"
+git -C "$L2" push -q origin feat/l2
+check "O2 the lane's own PR, its run file still without one ⇒ own_wave" "$(st)" "own_wave||true"
+hd feat/l2 O/N
+check "O2b the repository compares without case, as GitHub's does" "$(st)" "own_wave||true"
+hd feat/l2 fork/n
+check "O3 a fork's PR with the same branch name ⇒ the warning stays" "$(st)" "overlap|L2|false"
+hd feat/l2 -
+check "O4 the head repository is unreadable (a deleted fork) ⇒ the warning stays" "$(st)" "overlap|L2|false"
+rm -f "$T/head-83"
+check "O5 no head branch in the answer ⇒ the warning stays" "$(st)" "overlap|L2|false"
+hd feat/other o/n
+check "O6 a real overlap: another branch of this repository ⇒ the warning stays" "$(st)" "overlap|L2|false"
+hd feat/l2 o/n
+git -C "$L2" checkout -q main
+check "O7 the lane is on its base branch (its branch cannot be told) ⇒ the warning stays" "$(st)" "overlap|L2|false"
+git -C "$L2" checkout -q feat/l2 && sed -i.bak '/^- item:/s/$/ | branch: feat\/l2/' "$L2/.supervisor/automate/$R-L2.md" && git -C "$L2" checkout -q --detach
+check "O8 a branch the run file does record is used, whatever is checked out" "$(st)" "own_wave||true"
+mv "$L2/.supervisor/automate/$R-L2.md.bak" "$L2/.supervisor/automate/$R-L2.md"
+# an earlier attempt's PR on a reused branch name: origin/feat/l2 holds commits this lane does not have
+git -C "$L2" checkout -q -B feat/l2 origin/main && echo again >> "$L2/docs/x.md" && git -C "$L2" commit -q -am "l2 second attempt"
+check "O9 an earlier attempt's PR on a reused branch name ⇒ the warning stays" "$(st | cut -d'|' -f2-)" "L2|false"
 
 # ---- (D) merge-overlap-landed: what moved under a lane (network-free, as last fetched) -----------------------------
 MAINW="$T/mainw"; git clone -q "$ORIGIN" "$MAINW"

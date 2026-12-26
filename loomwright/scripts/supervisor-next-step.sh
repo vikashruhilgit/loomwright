@@ -60,7 +60,8 @@
 #                   classification spawn (the classification itself is the model's judgment)
 #   preflight-route the classification report: CLEAR ⇒ `preflight_clear`; UNVERIFIED ⇒ straight to PLAN;
 #                   an OVERLAP whose `overlaps` share only the owner's `append_files` (a lane of a per-PR run,
-#                   sn_preflight_append_only) ⇒ `preflight_clear` too;
+#                   sn_preflight_append_only) ⇒ `preflight_clear` too, and so does one whose every overlapping
+#                   commit the brief's Base commit already contains (sn_preflight_in_base);
 #                   OVERLAP / SUPERSEDED ⇒ the SUP-OVERLAP ask, or under `--non-interactive` the
 #                   `preflight_overlap_detected` park (job → `failed/`)
 #   preflight-answer the SUP-OVERLAP answer: proceed-anyway / revise-scope / abort ⇒ its record; a
@@ -705,7 +706,18 @@ sn_preflight_route() {
   esac
   sn_preflight_overlaps_ok "$r" || return 1
   st_set preflight_class "$c"; st_set preflight_citations "$cit"
-  local ao=""
+  local ao="" ib="" rest=""
+  if [ "$c" = OVERLAP ] && ib="$(sn_preflight_in_base "$r")"; then
+    # drop the overlaps the brief was planned on top of; nothing left ⇒ no overlap, else the rest is judged as before
+    rest="$(printf '%s' "$ib" | "$JQ" -c '.rest')"
+    if [ "$rest" = '[]' ]; then
+      st_set preflight_sync clear
+      sn_ck preflight-route plan "$(sn_ops "$(sn_op_decision PRE_FLIGHT_SYNC preflight_clear \
+        "${v:+version=$v, }${t:+base_tip=$t, }no overlap: every overlapping commit is $(printf '%s' "$ib" | "$JQ" -r '.note')${a:+; $a}")")"
+      return 0
+    fi
+    r="$(printf '%s' "$r" | "$JQ" -c --argjson o "$rest" '.overlaps = $o')"
+  fi
   if [ "$c" = OVERLAP ] && ao="$(sn_preflight_append_only "$r")"; then
     # every overlapping path is one the owner declared append-only: not an overlap (sn_preflight_append_only)
     st_set preflight_sync clear
@@ -741,6 +753,38 @@ sn_preflight_overlaps_ok() {
         and (.paths | type) == "array" and (.paths | length) >= 1
         and all(.paths[]; type == "string" and test("^[^\n]{1,500}$"))))' >/dev/null 2>&1 \
     || { sn_refuse "--result: overlaps must be a non-empty array of {\"ref\": \"<#PR or sha>\", \"paths\": [\"<path>\", …]} — nothing written"; return 1; }
+}
+
+# sn_preflight_in_base <report> — 0, printing {"rest": [<the overlaps still standing>], "note": "<text>"}, when the brief's
+# Base commit already contains at least one overlapping commit: the brief was planned on top of it, so it competes with
+# nothing (run automate-2026-12-17-202218 lane L28 was asked about three such commits with no open PR). An entry is dropped
+# only when its ref is a commit sha this checkout resolves AND that commit is an ancestor of the brief's Base commit; a
+# `#n` ref (an open PR, or a landed one named only by number) and a commit that landed after the brief stay. 1 — every
+# overlap stands — on: no `overlaps`, no Base commit in the brief, one this checkout does not have or the branch does not
+# contain, or any failed read (fail CLOSED toward the gate). SUPERSEDED never gets here.
+sn_preflight_in_base() {
+  local base ref full landed=""
+  printf '%s' "$1" | "$JQ" -e '(.overlaps | type) == "array"' >/dev/null 2>&1 || return 1
+  base="$(sed -n 's/^[-*[:space:]]*\*\*Base commit:\*\*[[:space:]]*`\{0,1\}\([0-9a-f]\{7,40\}\).*/\1/p' "$(st job)" 2>/dev/null | head -n 1)"
+  base="$(sn_preflight_commit "$base")" || return 1
+  git merge-base --is-ancestor "$base" HEAD 2>/dev/null || return 1
+  while IFS= read -r ref; do
+    full="$(sn_preflight_commit "$ref")" || continue
+    git merge-base --is-ancestor "$full" "$base" 2>/dev/null && landed="$landed$ref"$'\n'
+  done <<<"$(printf '%s' "$1" | "$JQ" -r '.overlaps[].ref')"
+  [ -n "$landed" ] || return 1
+  printf '%s' "$1" | "$JQ" -ce --arg l "$landed" --arg b "${base:0:8}" '($l | split("\n") | map(select(length > 0))) as $in
+    | {rest: [.overlaps[] | select(.ref as $r | $in | index($r) | not)],
+       note: ("already in the brief\u0027s base \($b): " + ([.overlaps[] | select(.ref as $r | $in | index($r)) | "\(.ref): \(.paths | join(", "))"] | join("; ")))}' 2>/dev/null
+}
+# sn_preflight_commit <sha> — the full sha of the commit a 7-40 digit hex sha names, else 1. A branch or tag whose NAME
+# reads like a sha resolves to some other commit, so the resolved sha must start with the one given.
+sn_preflight_commit() {
+  local s f
+  [[ "$1" =~ ^[0-9a-fA-F]{7,40}$ ]] || return 1
+  s="$(printf '%s' "$1" | tr 'A-F' 'a-f')"
+  f="$(git rev-parse -q --verify "$s^{commit}" 2>/dev/null)" || return 1
+  case "$f" in "$s"*) printf '%s' "$f" ;; *) return 1 ;; esac
 }
 
 # sn_preflight_append_only <report> — 0, printing `<ref>: <paths>; …`, when an OVERLAP report's `overlaps` lists every

@@ -31,8 +31,8 @@
 #   <pr> is a number or a https://github.com/<owner>/<name>/pull/<n> URL. The repo is the URL's, else --repo, else
 #   the cwd checkout's `origin`. Waves: every live-waves entry of that repo, plus each --root primary's lane tables,
 #   deduplicated; only a wave whose base branch is the PR's base counts. A wave whose own PR this is (a lane PR in
-#   its lane runs' `## Current`, or a wave PR in its parent's `wave built` lines — recorded numbers, never a branch
-#   pattern) is skipped. Per live lane, the shared files are the PR's files inside the lane's declared ∪ changed
+#   its lane runs' `## Current`, or a wave PR in its parent's `wave built` lines, by recorded number; or, before the
+#   lane's run file records it, the PR of a branch the lane itself pushed: _lanes_ov_own_by_branch) is skipped. Per live lane, the shared files are the PR's files inside the lane's declared ∪ changed
 #   set; a shared path listed in <primary>/.agent/generated-files.tsv is `regenerated` instead (wave-build
 #   regenerates it). For a lane with shared files and a commit of its own, `git merge-tree --write-tree` of the PR
 #   head and the lane head, in a scratch bare repo borrowing the lane's objects (nothing written to the lane),
@@ -182,6 +182,31 @@ _lanes_ov_own_prs() {
     | grep -oE '/pull/[0-9]+|PR #[0-9]+' | grep -oE '[0-9]+'
 }
 
+# _lanes_ov_own_by_branch <repo> <primary> <live lanes> <base> <PR head branch> <PR head repo> — 0 when the PR is a live
+# lane's own although that lane's run file records no PR yet (`## Current` learns it only when a phase hands back to the
+# driver; run automate-2026-12-17-202218 L31 / PR #1313). ALL of these, read network-free, else 1 (the warning stays):
+#   - the PR's head repository is <repo> itself, and so is the primary's origin: a fork's same-named branch never matches;
+#   - its head branch is the lane's: the run file's `branch:`, else the one checked out (never the base, never detached);
+#   - the lane pushed it: its clone's origin/<branch> holds a commit that is not on origin/<base> and is in the lane's own
+#     <branch>. An earlier attempt's PR on a reused branch name fails this; GitHub's "Update branch" does not break it.
+_lanes_ov_own_by_branch() {
+  local repo="$1" p="$2" live="$3" base="$4" hb="$5" hr="$6" tab l lp li lr br
+  tab="$(printf '\t')"
+  case "$hb" in ''|-|"$base") return 1 ;; esac
+  repo="$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')"
+  [ -n "$repo" ] && [ "$(printf '%s' "$hr" | tr '[:upper:]' '[:lower:]')" = "$repo" ] || return 1
+  [ "$(_lanes_ov_repo_of "$p" | tr '[:upper:]' '[:lower:]')" = "$repo" ] || return 1
+  while IFS="$tab" read -r l lp li lr; do
+    [ -n "$l" ] || continue
+    br="$(_lanes_runfile_branch "$lp/.supervisor/automate/$lr.md")"; [ -n "$br" ] || br="$(_lanes_checked_out_branch "$lp")"
+    [ "$br" = "$hb" ] || continue
+    git -C "$lp" merge-base --is-ancestor "refs/remotes/origin/$br" "refs/heads/$br" 2>/dev/null </dev/null || continue
+    git -C "$lp" merge-base --is-ancestor "refs/remotes/origin/$br" "refs/remotes/origin/$base" 2>/dev/null </dev/null
+    [ "$?" = 1 ] && return 0   # 1 = not on the base; anything else (128) is unreadable
+  done <<<"$live"
+  return 1
+}
+
 # _lanes_ov_lane_files <lane_dir> <item> <run_id> <base> <outdir> — writes <outdir>/declared and <outdir>/changed
 # (changelog.d/ exempt; the changed set also drops the plugin's own .supervisor/ metadata and the lane's relay-hook
 # .claude/settings.local.json) and sets OV_HEAD (the lane's own commit, empty when it has none) and OV_WHY (empty when
@@ -273,7 +298,7 @@ lanes_merge_overlap() {
   esac
   [ -n "$pr" ] || die "merge-overlap: <pr> must be a number or a PR URL"
   [ -n "$repo" ] || repo="$(_lanes_ov_repo_of "$PWD")"
-  local tmp dl tab fail="" base="" prstate="" n=0 rc
+  local tmp dl tab fail="" base="" prstate="" headref="" headrepo="" n=0 rc
   tmp="$(mktemp -d 2>/dev/null)" || { _lanes_ov_emit "$json" "$pr" "$repo" "" "no temp dir" "" "" "" "" 0; return 0; }
   dl=$(( $(date +%s) + budget )); tab="$(printf '\t')"
   local mode psrc pnote smf smh sml
@@ -302,8 +327,8 @@ lanes_merge_overlap() {
   if [ -z "$repo" ]; then fail="the repo is unreadable (no --repo, no PR URL, no GitHub origin here)"
   elif [ ! -s "$tmp/cand" ]; then :
   else
-    _lanes_ov_run "$tmp/meta" "$dl" "$LANES_GH" api "repos/$repo/pulls/$pr" --jq '[.base.ref, .state] | @tsv'; rc=$?
-    if [ "$rc" = 0 ]; then IFS="$tab" read -r base prstate < "$tmp/meta"
+    _lanes_ov_run "$tmp/meta" "$dl" "$LANES_GH" api "repos/$repo/pulls/$pr" --jq '[.base.ref, .state, (.head.ref // "-"), (.head.repo.full_name // "-")] | @tsv'; rc=$?
+    if [ "$rc" = 0 ]; then IFS="$tab" read -r base prstate headref headrepo < "$tmp/meta"
     elif [ "$rc" = 124 ]; then fail="PR #$pr unreadable (the time budget ran out)"
     else fail="PR #$pr unreadable (gh api failed)"; fi
     if [ -z "$fail" ]; then
@@ -328,6 +353,7 @@ lanes_merge_overlap() {
       fi
       [ "$wb" = "$base" ] || continue
       own="$(_lanes_ov_own_prs "$p" "$parent" "$t" </dev/null | grep -xF "$pr")"
+      [ -n "$own" ] || ! _lanes_ov_own_by_branch "$repo" "$p" "$live" "$base" "$headref" "$headrepo" || own="$pr"
       jq -n -c --arg w "$parent" --arg p "$p" --arg s "$src" --argjson own "$([ -n "$own" ] && echo true || echo false)" \
         '{parent_run_id: $w, primary: $p, found_by: $s, own_pr: $own}' >> "$tmp/waves.jsonl"
       [ -z "$own" ] || continue
