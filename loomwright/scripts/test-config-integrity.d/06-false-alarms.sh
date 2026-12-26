@@ -1,4 +1,4 @@
-# test-config-integrity.d/06-false-alarms.sh — four things that change by themselves and are not a change
+# test-config-integrity.d/06-false-alarms.sh — five things that change by themselves and are not a change
 declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone (it shares that runner's helpers and counters)" >&2; exit 2; }
 # of the owner's setup, each beside the near-miss that must still refuse. Sourced by test-config-integrity.sh
 # after 05-instructions.sh; shares its helpers (01's fx_case / fx_approve / fx_check / item / recompute,
@@ -8,6 +8,8 @@ declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "
 #   F2  a refreshed marketplace listing: a marketplace is judged by its source, never by its catalogue bytes
 #   F3  a CLI update: the recorded version is no pin; the floor still refuses an old one
 #   F4  a lane's own settings file, exactly as `/automate` writes it (the real writer makes the fixture)
+#   F5  Loomwright's own Python: its hook scripts leave no `__pycache__` in the plugin root (the check does not
+#       skip one: Python runs what is in it), pinned at run time and at every place that imports a sibling
 declare -F instr_case >/dev/null 2>&1 \
   || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh after 05-instructions.sh, never standalone" >&2; exit 2; }
 CI_BEFORE_06="$CI"; CI="$FX_OWN/scripts/config-integrity.sh"
@@ -90,4 +92,26 @@ lane_case; printf 'x\n' > "$R/CLAUDE.local.md"; fx_check
 eq "F4 another new file beside it: refused, that file named" "drift instruction_new" "$(jf .status) $(iwhy "$RCK" CLAUDE.local.md)"
 lane_case; fx_approve --confirm
 eq "F4 approve in a lane does not record the lane's file" "" "$(bfile "$RCK" "$LS")"
+
+echo "== F5: Loomwright's own scripts write no bytecode cache into the plugin root"
+PYD="$TMP/pyroot"; cp -R "$FX_OWN" "$PYD"; cp "$HERE"/result_*.py "$HERE"/validate-*.py "$PYD/scripts/"
+# run_validators — every hook validator once, under a Python that caches beside the source (the default; a
+# macOS build may cache elsewhere) whatever the caller's environment says.
+run_validators() {
+  local v
+  for v in "$PYD"/scripts/validate-*.py; do
+    printf '{}' \
+      | env -u PYTHONDONTWRITEBYTECODE -u PYTHONPYCACHEPREFIX HOME="$H" python3 -X pycache_prefix= "$v" >/dev/null 2>&1
+  done
+}
+CI="$PYD/scripts/config-integrity.sh"
+fx_case; fx_approve --confirm; run_validators
+eq "F5 every hook validator ran after the approval: match" "match 0" "$(st)"
+eq "F5 ...and no cache file was written" "" "$(find "$PYD" -name '__pycache__' -print)"
+sed '/sys\.dont_write_bytecode = True/d' "$HERE/validate-worker-result.py" > "$PYD/scripts/validate-worker-result.py"
+fx_approve --confirm; run_validators; fx_check
+eq "F5 control: without the setting the same run is drift on Loomwright's own plugin" "drift changed" "$(jf .status) $(item plugin loomwright@plugin-dir | jq -r .why)"
+CI="$FX_OWN/scripts/config-integrity.sh"
+eq "F5 every sibling import turns bytecode writing off on the line before" "" \
+  "$(find "$PLUGIN" \( -name '*.py' -o -name '*.sh' \) -type f -exec awk '/^[[:space:]]*sys\.path\.insert\(/ && prev !~ /sys\.dont_write_bytecode = True/ { print FILENAME ":" FNR } { prev = $0 }' {} +)"
 CI="$CI_BEFORE_06"

@@ -60,6 +60,7 @@ if [ ! -f "$REPLY" ]; then
 fi
 # One `<SEVERITY>\t<file>` line per issue; the single line UNPARSEABLE when no usable block; exit 3 = no python
 issues="$(python3 -I -c 'import sys
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, sys.argv[1])
 from result_block_parser import find_last_block, parse_block
 with open(sys.argv[2], encoding="utf-8", errors="replace") as fh:

@@ -161,8 +161,7 @@
 #                       A directory below the root holding a `.git` entry that git opens as a repository of
 #                       its own (its own top level, a git dir that is not the root's) is another repo: not
 #                       covered, one advisory line. An empty, malformed or back-pointing `.git` takes nothing
-#                       out (taken by the fix-now pass under the owner's Fix-all answer; the owner may
-#                       reverse it). Honest limit: a file placed in a real nested repository inside a
+#                       out (the owner agreed, 2026-12-26). Honest limit: a file placed in a real nested repository inside a
 #                       session's own instruction dir is only named by that line.
 #   A lane's own settings file (hooks.sh `ci_lane_file`: untracked, and exactly what `/automate` writes into a
 #   fresh lane for this plugin root) is no item of this leg or of the hook leg; anything else in it is.
