@@ -14,15 +14,16 @@
 # are never returned there; node, a Homebrew or Xcode python and other installed programs are. Linux shows all of
 # this user's processes. So a miss is "not proven", never "not ours".
 #
-# Readers: Linux /proc/<pid>/environ, else `ps -E` (macOS). Portability: bash 3.2, BSD + GNU userland.
+# Readers: Linux /proc/<pid>/environ, else `ps -E` (macOS). LOOMWRIGHT_PEL_PROC (tests only) names another /proc; one that
+# does not exist picks the `ps -E` reader on any system. Portability: bash 3.2, BSD + GNU userland.
 # Self-test: test-run-limited.sh.
 
 procs_with_env() {
-  local want="${1:-}" f p
+  local want="${1:-}" proc="${LOOMWRIGHT_PEL_PROC:-/proc}" f p
   case "$want" in ?*=?*) ;; *) return 0 ;; esac
-  if [ -r /proc/self/environ ]; then
-    for f in $(grep -lzxF -e "$want" /proc/[0-9]*/environ 2>/dev/null); do
-      p="${f#/proc/}"; printf '%s\n' "${p%/environ}"
+  if [ -r "$proc/self/environ" ]; then
+    for f in $(grep -lzxF -e "$want" "$proc"/[0-9]*/environ 2>/dev/null); do
+      p="${f#"$proc"/}"; printf '%s\n' "${p%/environ}"
     done
     return 0
   fi

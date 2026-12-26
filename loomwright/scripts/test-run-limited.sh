@@ -11,6 +11,8 @@
 #   G. run-limited.sh killed by KILL, or ended by TERM: the command does not outlive it.
 #   P. places: never more than the maximum at once; not started ⇒ 75; a dead run's file is ignored; a nested run takes no
 #      place; an overloaded machine holds the start; --max from the owner's number, CPUs, and a bad value.
+#   V. proc-env-lib.sh: both readers on every system, the macOS one over a stub `ps` — an exact entry is found, one that
+#      is only an argument, a longer value, a hidden environment and a process missing from the first reading are not.
 #   R. the rule hook: both events, the number and the helper's path, silent on resume / other events / opt-out / bad input;
 #      and hooks.json wires it.
 # Exit 0 = all pass, 1 = any failure.
@@ -111,6 +113,25 @@ echo 'echo state=overloaded' > "$T/load.sh"
 bash "$SUT" --wait 0 5 true 2>"$T/err"; RC=$?; check $([ "$RC" = 75 ] && grep -q overloaded "$T/err"; echo $?) "an overloaded machine holds the start"
 echo 'exit 1' > "$T/load.sh"
 bash "$SUT" --wait 0 5 true 2>/dev/null; check $([ $? = 0 ]; echo $?) "a broken load reader does not"
+
+echo "== V: the two environment readers =="
+. "$HERE/proc-env-lib.sh"
+mkdir -p "$T/stub" "$T/proc/self" "$T/proc/11" "$T/proc/12"
+cat > "$T/stub/ps" <<'EOF'
+#!/usr/bin/env bash
+case " $* " in
+  *" -E "*) printf '%s\n' '   11 node a.js HOME=/h MARK=x.1 TERM=t' '  112 node b.js MARK=x.1 HOME=/h MARK=other' '   13 node c.js HOME=/h MARK=x.12' \
+              '   14 node (vitest 1)' '   15 node late.js MARK=x.1' '   16 node d.js MARK=x.1' '   17 node e.js MARK=xy1' ;;
+  *) printf '%s\n' '   11 node a.js' '  112 node b.js MARK=x.1' '   13 node c.js' '   14 node (vitest 1)' '   16 node d.js' '   17 node e.js' ;;
+esac
+EOF
+chmod +x "$T/stub/ps"
+O="$(PATH="$T/stub:$PATH" LOOMWRIGHT_PEL_PROC="$T/none" procs_with_env MARK=x.1 | tr '\n' ' ')"
+check $([ "$O" = "11 16 " ]; echo $?) "the ps reader: only an exact entry of the environment counts" "got: $O"
+: > "$T/proc/self/environ"; printf 'HOME=/h\0MARK=x.1\0' > "$T/proc/11/environ"; printf 'A=MARK=x.1\0MARK=x.12\0' > "$T/proc/12/environ"
+O="$(LOOMWRIGHT_PEL_PROC="$T/proc" procs_with_env MARK=x.1 | tr '\n' ' ')"
+check $([ "$O" = "11 " ]; echo $?) "the /proc reader: the same" "got: $O"
+check $([ -z "$(procs_with_env MARK; procs_with_env '')" ]; echo $?) "no NAME=value: nothing"
 
 echo "== R: the rule =="
 RULE="$HERE/machine-care-rule.sh"
