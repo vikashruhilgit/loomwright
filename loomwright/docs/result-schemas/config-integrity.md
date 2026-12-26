@@ -155,7 +155,7 @@ One change:
 | `cannot_approve` | string \| null | Why `approve` will not record it as it stands (`mcp_entry_unpinned`), else `null` |
 | `source` | string \| null | A leg item's settings, plugin or MCP source; `null` for an instruction file |
 | `entry` | string \| null | Instruction files only: `file` \| `symlink` (its text is the link's target), `null` for a removed one |
-| `added`, `removed` | array \| null | Lines `{text, masked[, cut: true]}`. For an instruction file its changed lines; for a leg item `<field>: <value>` lines of the fields that changed, a hook's command text included. `null` when not shown |
+| `added`, `removed` | array \| null | Lines `{text, masked[, cut: true]}`. For an instruction file its changed lines; for a leg item `<field>: <value>` lines of the fields that changed. A hook's command text is in `added` when the hook is new or its command changed, and never in `removed`: the approved file holds only its hash. `null` when not shown |
 | `lines_added`, `lines_removed`, `lines_omitted` | integer | All changed lines (fields, for a leg item), and how many of them are not in `added` / `removed` |
 | `not_shown` | string \| null | Why something the owner would want to see is not here: `in_session`; `first_approval` (no approved file yet, so every file is new); `approved_copy_missing` (the old text is gone: a file that changed is shown whole as `added`); `too_large` (over 1 MiB); `too_long` (over 2,000 lines on one side); `plugin_files` (a plugin's files are covered by its `content_hash` and not listed); `script_file` (the item names a script by path and hash, and its text is not here) |
 

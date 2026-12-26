@@ -175,6 +175,13 @@ eq "V7 a changed server: before and after" 'args: ["--api-key","firstkey1"] > ar
 eq "V7 ...its key marked" secondkey2 "$(chg mcp_server s '.added[0] | .text[.masked[0][0]:.masked[0][1]]')"
 instr_case; printf 'one\n' > "$H/h.sh"; v3_hook; fx_approve --confirm; printf 'two\n' > "$H/h.sh"; rv
 eq "V7 a hook whose script changed says its lines are not shown" "changed script_file" "$(jf '.changes[] | select(.kind == "hook") | "\(.change) \(.not_shown)"')"
+hkf() { jf '.changes[] | select(.kind == "hook") | "\(.lines_added)/\(.lines_removed) \([.added[], .removed[] | .text | split(":")[0]] | join(","))"'; }
+eq "V7 ...and names only the script: its command did not change" "1/1 script,script" "$(hkf)"
+instr_case; printf 'one\n' > "$H/h.sh"; v3_hook; fx_approve --confirm
+jedit "$(AF)" '.hooks |= map_values(.command_sha256 = ("0" * 64))'; rv
+eq "V7 a hook whose command changed shows the new one" "1/0 command $H/h.sh" "$(hkf) $(jf '.changes[] | select(.kind == "hook") | .added[0].text | ltrimstr("command: ")')"
+instr_case; printf 'one\n' > "$H/h.sh"; v3_hook; rv
+has "V7 a new hook shows its command" "$(jf '.changes[] | select(.kind == "hook") | .added[].text')" "command: $H/h.sh"
 instr_case; fx_approve --confirm; awk 'BEGIN { for (i = 0; i < 2500; i++) print "line " i }' >> "$H/$CD/CLAUDE.md"; rv
 eq "V7 a long change: cut, and it says by how much" "2000 2500 500 too_long" "$(chg instruction CLAUDE.md '"\(.added | length) \(.lines_added) \(.lines_omitted) \(.not_shown)"')"
 instr_case; fx_approve --confirm; awk 'BEGIN { for (i = 0; i < 3000; i++) printf "ab "; print "" }' >> "$H/$CD/CLAUDE.md"; rv

@@ -252,7 +252,10 @@ CI_EOF
       | map([., $r[.]] | select(.[1] != null and .[1] != [])) end;
     def flines: map(.[0] + ": " + (.[1] | val) | split("\n")[] | shown | line($max));
     def legchange: .kind as $k
-      | (if $k == "hook" and .show != null then .actual.command = .show else . end)
+      # The approved record holds a hook command as its hash only, so the text is a line of its own just when
+      # that hash is new or moved; the old text is never known.
+      | (if $k == "hook" and .show != null and .actual.command_sha256 != .approved.command_sha256
+         then .actual.command = .show else . end)
       | fields($k; .approved) as $a | fields($k; .actual) as $b
       | (if .change == "changed" then [($b - $a), ($a - $b)] else [$b, $a] end) as [$add, $rem]
       | {kind, scope, name, label: (.raw | shown), change, refuses_run: .refuses, cannot_approve: .refuse,
