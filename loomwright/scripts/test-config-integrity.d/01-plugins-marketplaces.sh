@@ -49,7 +49,7 @@ recompute() {
 # The own root: a copy of the scripts the check needs, plus a fixture manifest.
 FX_OWN="$TMP/own-root"
 mkdir -p "$FX_OWN/scripts" "$FX_OWN/docs" "$FX_OWN/.claude-plugin"
-for f in config-integrity.sh run-root.sh guard-backstop.sh resolve-egress-config.sh; do cp "$HERE/$f" "$FX_OWN/scripts/$f"; done
+for f in config-integrity.sh run-root.sh guard-backstop.sh resolve-egress-config.sh classify-risk.sh; do cp "$HERE/$f" "$FX_OWN/scripts/$f"; done
 cp -R "$HERE/config-integrity.d" "$FX_OWN/scripts/config-integrity.d"
 cp "$FLOOR_FILE" "$FX_OWN/docs/cli-floor.json"
 printf '{"name":"loomwright","version":"fixture"}\n' > "$FX_OWN/.claude-plugin/plugin.json"
