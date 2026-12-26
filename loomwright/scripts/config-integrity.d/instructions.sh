@@ -141,8 +141,8 @@ _ci_instr_scope() {
 
 # _ci_instr_repo <root> <repo key> — the project scope. The names come from ONE place, the sibling
 # `classify-risk.sh --trusted-root-list`; only its matching arms (`trusted_root_hit`: exact, basename at any
-# depth, under a `/`-terminated root dir, an ancestor of a root entry; case-insensitive) are repeated here,
-# in one awk pass over one `find` walk. An empty or odd-shaped listing is unreadable, never an empty set.
+# depth, under a `/`-terminated dir (any-depth or root-only), an ancestor of a root entry; case-insensitive)
+# are repeated here, in one awk pass over one `find` walk. An empty or odd-shaped listing is unreadable, never an empty set.
 # A directory below the root holding a `.git` entry that git opens as a repository of its own (its own top
 # level, a git dir that is not the root's) is another repo: nothing under it is covered and it adds one
 # advisory line. A `.git` entry that is no such repository (empty, bogus, or pointing back at the root's
@@ -164,7 +164,8 @@ _ci_instr_repo() {
   # drops what lies under one. An empty or bogus `.git` takes nothing out.
   if ! env LC_ALL=C awk '
     function hit(p, b,   n, m) {
-      if (b in any) return 1
+      if (b in any || (b "/") in any) return 1
+      for (n in any) if (n ~ /\/$/ && (index(p, n) == 1 || index(p, "/" n) > 0)) return 1
       for (n in top) {
         m = n; sub(/\/$/, "", m)
         if (p == m || index(m, p "/") == 1) return 1
