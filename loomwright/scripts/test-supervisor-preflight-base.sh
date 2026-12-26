@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # test-supervisor-preflight-base.sh — self-test for supervisor-next-step.sh's `preflight-route` step on landed commits
-# the brief's own Base commit already contains (sn_preflight_not_in_base). Hermetic: one scratch repo + bare origin per
+# the brief's own Base commit already contains (sn_preflight_in_base). Hermetic: one scratch repo + bare origin per
 # case, a job brief naming a Base commit, driven through the real driver to the answer after the OVERLAP report.
 #
 # History per case: old (touches a.md) → base (the brief's Base commit, unless the case says otherwise) → late (touches
