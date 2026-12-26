@@ -1,6 +1,6 @@
-# test-config-integrity.d/00-shared.sh — the fixture setup and helpers more than one part of
+# test-config-integrity.d/00-shared.sh — the fixture setup and helpers that several parts of
 declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone (it shares that runner's helpers and counters)" >&2; exit 2; }
-# test-config-integrity.sh uses. The runner sources it in every pool group, before the group's own parts, so a
+# test-config-integrity.sh use. The runner sources it in every pool group, before the group's own parts, so a
 # group never depends on a part of another one. It judges nothing and runs no case. Never run standalone.
 
 FX="$HERE/fixtures/config-integrity"
