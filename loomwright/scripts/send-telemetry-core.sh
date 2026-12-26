@@ -218,6 +218,7 @@ def fail(stage, msg, exit_code):
 CORE_DIR = os.environ.get("LOOMWRIGHT_TELEMETRY_CORE_DIR", "")
 if not CORE_DIR or not os.path.isfile(os.path.join(CORE_DIR, "result_block_parser.py")):
     fail("parser_unavailable", "result_block_parser_missing", 1)
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, CORE_DIR)
 try:
     import result_block_parser as rbp
