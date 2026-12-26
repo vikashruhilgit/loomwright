@@ -1,12 +1,12 @@
 ## CONFIG_INTEGRITY_CHECK (run-start config check, the approved-state file and `config_integrity_check`)
 
-The result `scripts/config-integrity.sh check` prints: the ONE run-start config check that the Supervisor INIT and every `/automate` PICK call before an unattended run starts, and that the SessionStart hook runs as an advisory. Part 08a judges two legs — the Claude Code CLI against the floor in `docs/cli-floor.json` (and the owner-approved version), and whether Loomwright's hooks loaded in this session. Part 08b adds four opt-in legs — every plugin, marketplace, MCP server and settings hook a session of the project will load, compared with what the owner approved; they judge only when the approved file is `present`. The script's header is the code-level authority for the surface table, the item kinds, the statuses, their precedence and the park reasons; this file is the contract for the keys. It also defines the approved-state file and the `config_integrity_check` session-log event.
+The result `scripts/config-integrity.sh check` prints: the ONE run-start config check that the Supervisor INIT and every `/automate` PICK call before an unattended run starts, and that the SessionStart hook runs as an advisory. Part 08a judges two legs — the Claude Code CLI against the floor in `docs/cli-floor.json` (and the owner-approved version), and whether Loomwright's hooks loaded in this session. Part 08b adds four opt-in legs — every plugin, marketplace, MCP server and settings hook a session of the project will load, compared with what the owner approved; they judge only when the approved file is `present`. Part 08c adds the instruction files (the text an unattended run obeys), compared line by line with an owner-approved baseline: §"The instruction baseline". The script's header is the code-level authority for the surface table, the item kinds, the statuses, their precedence and the park reasons; this file is the contract for the keys. It also defines the approved-state file and the `config_integrity_check` session-log event.
 
 > **Not a hook-validated result block.** A script's stdout. No hook validates it; the two drivers parse it fail-CLOSED (an empty or unrecognised answer reads `unreadable`).
 
 **Fail-CLOSED decision, fail-SAFE log.** Exit 0 = `match` | `absent`; exit 1 = a refusing status; exit 2 = a usage error (one stderr line). Anything the decision needs that cannot be read is `unreadable`, never `match` or `absent`. The session-log append is separate from the decision and never changes it.
 
-**No content.** The output, the log line and every park message carry kinds, names, versions, reason tokens, hashes and counts only — never the raw `claude --version` line, a hook's command text, an MCP server's `env` or header value, or a value from a repo-relative file.
+**No content.** The output, the log line and every park message carry kinds, names, versions, reason tokens, hashes and counts only — never the raw `claude --version` line, a hook's command text, an MCP server's `env` or header value, a line of an instruction file, or a value from a repo-relative file. The one exception is the owner's own terminal: `diff`, and `approve` there, print the added instruction lines.
 
 **Versioning.** `schema_version: 1`. A new key, item kind or leg is additive and keeps the version (`schema-versioning.md`); parts 08b and 08c add legs and item kinds this way. A client must ignore keys it does not know.
 
@@ -15,9 +15,10 @@ The result `scripts/config-integrity.sh check` prints: the ONE run-start config 
 ```
 config-integrity.sh check   [--project <root>] [--session-id <id>] [--json] [--report]
 config-integrity.sh approve [--project <root>] [--confirm]
+config-integrity.sh diff    [--project <root>]
 ```
 
-`--json` prints the document below as one compact line; without it `check` prints text lines (`CONFIG_INTEGRITY_CHECK v1 status=<status>`, one line per leg, a `hosts:` line when `hosts` is not empty, `item:` / `advisory:` lines, the `REPO_REQUESTED_*` lines). `--report` is the SessionStart form: it appends nothing and writes nothing (it can never create `.supervisor/`); without `--json` it prints the `message` line on a refusing status and nothing otherwise. `--project` defaults to the cwd's run root (`run-root.sh`).
+`--json` prints the document below as one compact line; without it `check` prints text lines (`CONFIG_INTEGRITY_CHECK v1 status=<status>`, one line per leg, a `hosts:` line when `hosts` is not empty, `item:` / `advisory:` lines, the `REPO_REQUESTED_*` lines). `--report` is the SessionStart form: it appends nothing and writes nothing (it can never create `.supervisor/`); without `--json` it prints the `message` line on a refusing status and nothing otherwise. `--project` defaults to the cwd's run root (`run-root.sh`). `diff` is for the owner's terminal and writes nothing: its output and exit codes are in §"The instruction baseline".
 
 ### The document
 
@@ -31,8 +32,9 @@ config-integrity.sh approve [--project <root>] [--confirm]
 | `legs.marketplaces` | object | `{status}`, the same values — the `marketplace` items |
 | `legs.mcp_servers` | object | `{status}`, the same values — the `mcp_server` items |
 | `legs.hooks` | object | `{status}`, the same values — the settings-file `hook` items |
+| `legs.instructions` | object | `{status}`, the same values, plus `via_git` (integer: how many project files git vouches for; left out when `not_checked`) — the `instruction` items (§"The instruction baseline"). Report-only findings never move `status` |
 | `hosts` | object | `{}`, or `{"codex": "not_covered"}` when the approved file is `present` and `~/.codex/` exists or `codex` is on `PATH` (presence only: nothing there is parsed and `codex` is never run). Adds one advisory line and never changes `status`: Codex's plugins, marketplaces, MCP servers and hooks are not judged |
-| `items` | array | `{kind, name, why}` per finding, worst status first, so `items[0]` names the cause of `status`. Kinds, names and reason tokens: the script header §ITEM KINDS (08b adds `plugin`, `marketplace`, `mcp_server`, `hook`). `[]` on `match` / `absent`. A leg's drift item may carry additive keys, each a hash or a token, never content: `source` (the settings / MCP source token), `command_sha256` (a hook), and on `changed` `approved_hash` / `actual_hash` — the two hashes of the first compared key that differs and holds a hash (so a change to one hashed file — a hook's `script` or `files` entry, an MCP server's `command_file_sha256`, `script_file_sha256` or `files` entry — shows that file's two hashes), else the leg's own hash key below; `null` when not a hash |
+| `items` | array | `{kind, name, why}` per finding, worst status first, so `items[0]` names the cause of `status`. Kinds, names and reason tokens: the script header §ITEM KINDS (08b adds `plugin`, `marketplace`, `mcp_server`, `hook`; 08c adds `instruction`). `[]` on `match` / `absent`, except for `report_only: true` instruction items, which can be listed on any status, always last. A leg's drift item may carry additive keys, each a hash or a token, never content: `source` (the settings / MCP source token), `command_sha256` (a hook), and on `changed` `approved_hash` / `actual_hash` — the two hashes of the first compared key that differs and holds a hash (so a change to one hashed file — a hook's `script` or `files` entry, an MCP server's `command_file_sha256`, `script_file_sha256` or `files` entry — shows that file's two hashes), else the leg's own hash key below; `null` when not a hash. An `instruction` item adds `scope`, and on drift `lines_added` / `lines_removed` |
 | `advisory` | array of strings | Human lines: the `message` on a refusing status, plus one line naming `config-integrity.sh approve` when no approved file exists |
 | `repo_requested` | array of strings | `REPO_REQUESTED_APPROVAL=<relpath>[#<keypath>]`, one per repo-relative file (or key path) under `.supervisor/` / `.agent/` that names an approval, and `REPO_REQUESTED_ALLOW=<relpath>#<keypath>`, one per key path there that "allows" an MCP server or a hook (the match rules: the script header §THE APPROVED FILE). Informational only: it never changes `status` (a repo can request, never grant). Names only — an unprintable path or key prints a placeholder |
 | `approved_file` | string | `present` \| `absent` \| `malformed` \| `unreadable` \| `unset` (no `HOME`) \| `not_checked` |
@@ -42,7 +44,7 @@ When `jq` is missing the script prints a fixed `unreadable` document (`items: [{
 
 ### The drift reasons of the opt-in legs
 
-One shared compare (`ci_leg_diff`) for every opt-in leg, against the approved file's global section and this repo's `repos.<repo-key>` section:
+One shared compare (`ci_leg_diff`) for the plugin, marketplace, MCP server and hook legs (the instruction leg has its own reasons: §"The instruction baseline"), against the approved file's global section and this repo's `repos.<repo-key>` section:
 
 | `why` | When | Status |
 |---|---|---|
@@ -86,6 +88,37 @@ Recompute it by hand from inside the built tree (`shasum -a 256` or `sha256sum`)
 
 `test-config-integrity.sh` asserts that `ci_content_hash` and this recomputation both equal the hash above.
 
+### The instruction baseline
+
+What is covered, where the names come from and the honest limits: the script header §INSTRUCTIONS (the project-scope names have one source, `classify-risk.sh --trusted-root-list`, and are never repeated here). The code is `config-integrity.d/instructions.sh`.
+
+```json
+"instruction_baseline": {
+  "user:claude": {"files": {"<path under ~/.claude>": "<sha256>"}},
+  "plugin:<plugin item name>": {"install_path": "<root>", "files": {"<path under the root>": "<sha256>"}},
+  "repo:<repo-key>": {"files": {"<path under the project root>": "<sha256>"}}
+}
+```
+
+- **Scope keys.** A plugin scope is keyed by the plugin item's name, not its path: an install path carries the version, so a path key would make every update read as new files with no lines to compare. `install_path` is recorded and not compared.
+- **The hash** is the SHA-256 of the file's bytes; for a symlink, of its target string (never followed, and one advisory line says so).
+- **The approved copies.** `config-integrity.d/<sha256>` beside the approved file, mode `0600`, one per distinct content, so line counts and `diff` have something to compare with. `approve` never deletes one. A baseline hash whose copy is missing (or, when it is compared, no longer hashes to its name) is `unreadable`; one `approve` stores it again.
+- **`via_git`.** A project file that is clean against `HEAD` and whose blob is the one at the local `origin/<base>` reached the base through a PR: it never drifts and is counted in `legs.instructions.via_git`. The base is read locally (no fetch, no ref write): the header names the two steps. With no base every project file is judged by the baseline alone. `approve` records these files too, so a later uncommitted edit is compared with the approved bytes.
+- **Report-only.** This project's auto memory (`projects/<project>/memory/` under `user:claude`) is compared and listed with `report_only: true`, and can never become `status`.
+- **`approve`** replaces every scope this run loads whole and keeps every other scope key (and other projects' auto-memory entries). In its plan a scope with no baseline yet is one summary line instead of its text; `diff` prints it.
+- **No section** (an approved file written before this part) approves nothing of this kind: every covered file that is not `via_git` reads `instruction_new` until one re-`approve`. A section, scope or hash of the wrong shape reads `malformed`.
+
+| `why` | When | Status |
+|---|---|---|
+| `instruction_new` | covered, not in the baseline (`lines_added` = all its lines) | `drift` |
+| `instruction_lines_added` | the content differs from the approved copy; the counts are those of `diff`, so `lines_added` is `0` when lines were only removed, and both are `0` when only the final newline changed | `drift` |
+| `instruction_removed` | in the baseline of a scope this run loads, no longer there (a file deleted through a PR included, until one re-`approve`) | `drift` |
+| `unreadable` | the file, its blob at `origin/<base>`, or its approved copy cannot be read, or its path holds a control character or a backslash (the item then has `scope` and no counts). A failed or empty name listing is `{kind: "tool", name: "classify-risk.sh", why: "failed"}` | `unreadable` |
+
+An item: `{"kind": "instruction", "name": "<path>", "why": "instruction_lines_added", "scope": "user:claude", "lines_added": 1, "lines_removed": 0}`. `name` and `scope` are printed only as `[A-Za-z0-9._/@:+-]{1,200}`, else as `<unprintable-path>`.
+
+**`diff`** prints, per drifted file, `<why> <scope> <path>: +<n> -<n>`, each added line as `+ <line>` (every byte outside printable ASCII as `\xHH`, so an ANSI escape reads `\x1b`), then `removed lines: <n>`. Inside a Claude Code session it prints the count lines only and says to run it in a terminal. Exit 0 = everything was read, drift or not; 1 = something could not be read; 2 = a usage error.
+
 ### The hooks-live marker
 
 `<git common dir>/loomwright/hooks-live/<session_id>` — the path rule is `run-root.sh` `lw_hooks_live_dir` (the one definition its writer and its reader share). SessionStart (`session-resume.sh`) writes it as its first write on every source; markers older than 7 days are pruned by the writer, never the caller's own. The check only reads it, whatever its age. It lives in the repo's git dir — in no worktree's file set and never under `.supervisor/` — in host mode too.
@@ -100,7 +133,8 @@ Recompute it by hand from inside the built tree (`shasum -a 256` or `sha256sum`)
   "approved_at": "<UTC ISO 8601>",
   "cli": {"version": "<N.N.N>"},
   "plugins": {}, "marketplaces": {}, "mcp_servers": {}, "hooks": {},
-  "repos": {"<repo-key>": {"plugins": {}, "marketplaces": {}, "mcp_servers": {}, "hooks": {}}}
+  "repos": {"<repo-key>": {"plugins": {}, "marketplaces": {}, "mcp_servers": {}, "hooks": {}}},
+  "instruction_baseline": {"<scope>": {"files": {}}}
 }
 ```
 
@@ -114,6 +148,7 @@ Recompute it by hand from inside the built tree (`shasum -a 256` or `sha256sum`)
 | `marketplaces` | object | `<name>` → `{source, install_location, manifest_sha256}` (`manifest_sha256` `null` for a declared marketplace not fetched yet). Compared: `source`, `manifest_sha256` |
 | `mcp_servers` | object | `<name>` → `{source, transport, command, args, url, headers_helper, env_keys, header_keys, command_file_sha256, identity_sha256}` (+ `plugin` for a plugin's server, + `script_file_sha256` when an interpreter command — a shell, `python`, `node`, `ruby` or `perl`, a versioned name such as `python3.12`, `bun`, `deno` or `uv` — names an absolute script argument, + `files` `[{path, sha256}]` of every other absolute path among an interpreter command's arguments, a `--flag=<path>` value included, that names a regular file: `path` is the word as configured, only the first 6 paths are read, and the key is left out when there is none). A data file named there is hashed too, so it reads `changed` once the server writes it. A relative script path, a script URL and a script run by any other command (`tsx`, `java`, `env node`) are not hashed. `env_keys` / `header_keys` are key NAMES; no value is ever recorded. The plugin-root and project-dir variables and `${HOME}` are expanded in the hashed paths. Compared: `transport`, `command`, `args`, `url`, `headers_helper`, `command_file_sha256`, `script_file_sha256`, `files` |
 | `hooks` | object | `<name>` → `{source, event, matcher, type, command_sha256, script[, files]}`: `command_sha256` the SHA-256 of the raw `command` string bytes (shell form), or of the compact JSON array `[command, args…]` (exec form, `args` set), or for a non-command handler of its compact JSON with keys sorted and `timeout` left out; `script` `{path, sha256}` of the file the command runs (the command word, or an interpreter's script operand — its first word that is no option and no option's value, so never a flag's value), or `null`; `files` `[{path, sha256}]` of the other files it runs that name a regular file — a later piped or chained command's command word or interpreter operand, and any other word (or `--x=<value>` value) ending in a script extension — left out when there is none. A data or output path (`tee -a $HOME/hook.log`, `--log-file /x/run.log`, a redirection target) is never hashed, so a hook writing its own log stays `match`; a data file the hook only reads is not hashed either. `$CLAUDE_PROJECT_DIR`, `$HOME` and `~/` are expanded. Compared: `command_sha256`, `script`, `files` |
+| `instruction_baseline` | object | `<scope>` → `{files: {<path>: <sha256>}}` (+ `install_path` for a plugin scope): §"The instruction baseline". A separate top-level key, not a fifth leg section: it has no copy under `repos`, and `approve` replaces the scopes this run loads whole and keeps every other one |
 
 Each of the four leg sections exists globally and under `repos.<repo-key>`; its keys are the item names of the script header §ITEM KINDS. `approve` replaces this repo's section of each leg whole, so a project-scoped item no longer loaded is `removed` from it. It MERGES each global section: this project's global items are written over it and any other global item is `kept` (its plan line says so), since another project may load it — a plugin enabled in the user settings and disabled in one project's settings is approved from either. The one exception is a recorded own root (`own: true`) that is not loaded here: it is `removed`, since its `missing` would refuse every run here. To drop a global item no project loads any more, delete its key by hand; until then `check` names it in one `missing` advisory line. A leg section that is not an object of objects reads `malformed`.
 
@@ -127,7 +162,8 @@ Every gate call (every `check` without `--report`) appends ONE line to `<root>/.
 {"event": "config_integrity_check", "ts": "<UTC ISO 8601>", "schema_version": 1, "status": "<status>",
  "legs": {"cli": {"floor": "<N.N.N>|null", "actual": "<N.N.N>|null", "status": "<leg status>"}, "hooks_loaded": {"status": "<leg status>"},
           "plugins": {"status": "<leg status>"}, "marketplaces": {"status": "<leg status>"},
-          "mcp_servers": {"status": "<leg status>"}, "hooks": {"status": "<leg status>"}},
+          "mcp_servers": {"status": "<leg status>"}, "hooks": {"status": "<leg status>"},
+          "instructions": {"status": "<leg status>", "via_git": 0}},
  "hosts": {},
  "items": [{"kind": "<kind>", "name": "<name>", "why": "<token>"}],
  "approved_file": "<state>", "counts": {"items": 0, "repo_requested": 0}}
