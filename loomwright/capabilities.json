@@ -2009,6 +2009,19 @@
     },
     {
       "blocking": false,
+      "event": "Stop",
+      "host_mode": "unaffected",
+      "matcher": null,
+      "script": "scripts/leftover-check.sh",
+      "scripts": [
+        "scripts/leftover-check.sh"
+      ],
+      "source": "hooks.Stop[2].hooks[0]",
+      "type": "command",
+      "writes": []
+    },
+    {
+      "blocking": false,
       "event": "StopFailure",
       "host_mode": "redirects",
       "matcher": null,
@@ -2056,6 +2069,19 @@
         ".supervisor/logs/.lifecycle-heartbeat-debounce-<agent>",
         ".supervisor/logs/<session>.jsonl"
       ]
+    },
+    {
+      "blocking": false,
+      "event": "SubagentStop",
+      "host_mode": "unaffected",
+      "matcher": null,
+      "script": "scripts/leftover-check.sh",
+      "scripts": [
+        "scripts/leftover-check.sh"
+      ],
+      "source": "hooks.SubagentStop[14].hooks[0]",
+      "type": "command",
+      "writes": []
     },
     {
       "blocking": false,
