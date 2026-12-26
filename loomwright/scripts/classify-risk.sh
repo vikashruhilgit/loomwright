@@ -10,6 +10,13 @@
 #   classify-risk.sh --paths <file> [--root <dir>] [--owner-policy]          # classify a path LIST (no diff), see below
 #   classify-risk.sh --kind-table                                            # print the heuristic as a markdown table
 #   classify-risk.sh --trusted-root <base_ref> <head_ref> [--root <dir>]     # ONLY the trusted-root paths, see below
+#   classify-risk.sh --trusted-root-list                                     # print the trusted-root names, see below
+#
+# --trusted-root-list (the run-start config check's name source): the two trusted-root data lists below, one entry
+# per line, in list order — `anydepth <name>` per TRUSTED_ROOT_ANYDEPTH entry, then `rootonly <path>` per
+# TRUSTED_ROOT_ROOTONLY entry. Like --kind-table it answers at argument parse and exits 0: no git, no jq, no diff.
+# It prints names only; how an entry matches a path is the trusted-root rule below. A consumer reads empty stdout
+# or a line of any other shape as unreadable, never as an empty list.
 #
 # --trusted-root mode (the review-and-heal drain's refusal read): the trusted-root branch below alone, over the
 # same `--no-renames -z` diff and the same `trusted_root_hit` matcher — no generic class, no owner policy, no
@@ -180,7 +187,7 @@ set -fuo pipefail
 SELF="classify-risk.sh"
 
 # ---------------------------------------------------------------------------
-# The heuristic as DATA — the classifier and --kind-table both read these lists (no second copy).
+# The heuristic as DATA — the classifier, --kind-table and --trusted-root-list all read these lists (no second copy).
 # ---------------------------------------------------------------------------
 GENERIC_GLOBS='*auth* *authz* *security* *crypto* *secret* *token* *payment* migrations/ terraform/ packages/contracts/ *migration*'
 # Class-(a) content forms: one `<pattern>=<forms>` line per GENERIC_GLOBS word pattern. A changed line counts
@@ -243,6 +250,11 @@ print_kind_table() {
     "| protected (owner policy only) | the test-integrity guard's \`bs_is_protected_rel\` (guard-backstop.sh, sourced) | changed path on either side of a rename | \`protected:\` |" \
     "| gate-config (owner policy only) | repo root only: $(list_as_code "$GATE_CONFIG_ROOTONLY"); any depth: $(list_as_code "$GATE_CONFIG_ANYDEPTH") | changed path on either side of a rename, case-insensitive, matched like trusted-root | \`gate-config:\` |"
 }
+print_trusted_root_list() {  # --trusted-root-list: `anydepth <name>` / `rootonly <path>`, one line per list entry
+  local w
+  for w in $TRUSTED_ROOT_ANYDEPTH; do printf 'anydepth %s\n' "$w"; done
+  for w in $TRUSTED_ROOT_ROOTONLY; do printf 'rootonly %s\n' "$w"; done
+}
 
 # ---------------------------------------------------------------------------
 # Arg parse
@@ -262,6 +274,7 @@ for a in "$@"; do [ "$a" = "--trusted-root" ] && tr_mode=1; done
 while [ $# -gt 0 ]; do
   case "$1" in
     --kind-table) print_kind_table; exit 0 ;;
+    --trusted-root-list) print_trusted_root_list; exit 0 ;;
     --root)
       if [ $# -lt 2 ]; then bad_args="--root needs a directory argument"; break; fi
       root="$2"; shift 2 ;;
@@ -273,7 +286,7 @@ while [ $# -gt 0 ]; do
     --owner-policy) owner_flag=1; shift ;;
     --trusted-root) tr_mode=1; shift ;;
     -h|--help)
-      printf 'usage: %s <base_ref> <head_ref> [--root <dir>] [--owner-policy] | --paths <file> [--root <dir>] [--owner-policy] | --trusted-root <base_ref> <head_ref> [--root <dir>] | --kind-table\n' "$SELF" >&2
+      printf 'usage: %s <base_ref> <head_ref> [--root <dir>] [--owner-policy] | --paths <file> [--root <dir>] [--owner-policy] | --trusted-root <base_ref> <head_ref> [--root <dir>] | --trusted-root-list | --kind-table\n' "$SELF" >&2
       exit 0 ;;
     --*) bad_args="unknown option $1"; break ;;
     *)
