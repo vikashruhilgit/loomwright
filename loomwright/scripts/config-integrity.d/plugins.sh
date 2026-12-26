@@ -9,7 +9,9 @@
 # ci_content_hash <dir> — prints the plugin content hash of <dir>, else nothing + 1. The basis (pinned,
 # with a fixture tree and its hash, in docs/result-schemas/config-integrity.md §"The plugin content
 # hash"): one `<sha256>  <relpath>` line per regular file (the file's bytes) and per symlink (the bytes
-# of its target string — never followed), every entry named `.git` and everything under it left out,
+# of its target string — never followed), every entry named `.git` and everything under it left out, and
+# the host's session markers left out (a regular file `.in_use/<digits>` or
+# `.in_use/<digits>.tmp.<hex>` at the root, and nothing else there),
 # the lines sorted in C order, each ending in a newline; the hash is the SHA-256 of those lines. One
 # `find` per entry type and one batched hasher run per type, never one process per file. Unreadable
 # ⇒ 1: a dir find cannot list, a file the hasher cannot read, a link readlink cannot read, a name
@@ -29,7 +31,10 @@ _ci_content_hash_in() { # <dir> <scratch dir> — runs in the caller's $( ), so 
 '
   cd "$dir" 2>/dev/null || return 1
   [ -z "$(find . -name .git -prune -o \( -name '*\\*' -o -name "*$nl*" \) -print 2>/dev/null | head -n 1)" ] || return 1
-  find . -name .git -prune -o -type f -print0 > "$tmp/files" 2>/dev/null || return 1
+  # `.in_use/<pid>` at the root, and its write-in-progress `<pid>.tmp.<hex>`, is the host's own "a session has
+  # this open" marker (both seen in a real plugin cache, 2026-12-26).
+  find . -name .git -prune -o -type f ! -regex '\./\.in_use/[0-9][0-9]*' \
+    ! -regex '\./\.in_use/[0-9][0-9]*\.tmp\.[0-9a-f][0-9a-f]*' -print0 > "$tmp/files" 2>/dev/null || return 1
   find . -name .git -prune -o -type l -print0 > "$tmp/links" 2>/dev/null || return 1
   ci_sha256_list "$tmp/files" > "$tmp/fh" || return 1
   n_files="$(tr -cd '\000' < "$tmp/files" | wc -c | tr -d ' ')"
@@ -188,7 +193,9 @@ CI_EOF
 # Every entry of known_marketplaces.json (user scope; `manifest_sha256` = the SHA-256 of
 # `<installLocation>/.claude-plugin/marketplace.json`) and of `extraKnownMarketplaces` in every settings
 # scope (a declared marketplace not fetched yet records `manifest_sha256: null`). The identity is
-# `{source, manifest_sha256}`; `source` is `<source.source>:<repo | url | path | package>`. A marketplace
+# `source` alone: the manifest is a catalogue the host refreshes by itself and nothing in it runs (an
+# installed plugin is judged by its own bytes), so its hash is recorded for the owner and never compared.
+# `source` is `<source.source>:<repo | url | path | package>`. A marketplace
 # declared only in project / local settings is project-scoped (`repos.<repo-key>.marketplaces`).
 ci_leg_marketplaces_collect() {
   local root="$1" skip known lines line name loc h rec
@@ -219,7 +226,7 @@ ci_leg_marketplaces_collect() {
       fi
     fi
     rec="$(printf '%s' "$line" | jq -c --arg h "$h" '
-      {name, scope, cmp: ["source", "manifest_sha256"], hash_key: "manifest_sha256",
+      {name, scope, cmp: ["source"], hash_key: "manifest_sha256",
        record: {source, install_location, manifest_sha256: (if $h == "" then null else $h end)}}' 2>/dev/null)" || rec=""
     [ -n "$rec" ] && CI_LEG_ITEMS="${CI_LEG_ITEMS:+$CI_LEG_ITEMS,}$rec"
   done <<CI_EOF

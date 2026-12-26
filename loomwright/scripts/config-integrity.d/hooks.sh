@@ -118,6 +118,26 @@ def basetok: if type == "string" and test("^[A-Za-z0-9._+-]{1,64}$") then . else
 '
 }
 
+# ci_lane_file <root> — prints the project-local settings file's path relative to <root> and returns 0
+# when that file is a lane's own: a regular file, one JSON document, and EXACTLY what `/automate` writes
+# into a fresh lane (automate-lanes.d/common.sh `_lanes_merge_hooks` on an empty file: the ask relay on
+# two events), naming THIS plugin root (a doubled `/` in its path aside), whose bytes the plugin leg
+# judges. The whole file must match: one more key, hook or word, another matcher or another plugin root and
+# it is judged like any other file.
+ci_lane_file() {
+  local root="$1" f a b
+  [ -n "$root" ] || return 1
+  f="$(ci_settings_files "$root" | sed -n "s/^claude_local_settings$CI_TAB//p")"
+  [ -n "$f" ] && [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  a="$(cd "$CI_HERE/.." 2>/dev/null && pwd)" && b="$(cd "$CI_HERE/.." 2>/dev/null && pwd -P)" || return 1
+  jq -e -s --arg a "$a" --arg b "$b" '
+    def lane($r): [{matcher: "AskUserQuestion",
+                    hooks: [{type: "command", command: "bash \"\($r)/scripts/automate-lanes.sh\" relay-hook"}]}] as $h
+      | {hooks: {PreToolUse: $h, PermissionRequest: $h}};
+    length == 1 and (.[0] | (.. | strings) |= gsub("/+"; "/") | . == lane($a) or . == lane($b))' "$f" >/dev/null 2>&1 || return 1
+  printf '%s' "${f#"$root"/}"
+}
+
 # ------------------------------------------------------------------------------------------- hook leg
 # Every handler under `hooks.<event>[].hooks[]` in each settings file (config-integrity.sh
 # §SURFACE TABLE `source` rows: user, project, project-local, managed). Item name
@@ -144,6 +164,9 @@ ci_leg_hooks_collect() {
   CI_LEG_ITEMS=""; CI_LEG_BAD=""
   ci_read_settings "$root"
   _ci_settings_bad "$(ci_jq_defs)$(ci_hook_jq_defs) hooksbad"; skip="$CI_SKIP"
+  if ci_lane_file "$root" >/dev/null; then
+    skip="$(jq -c '. + ["claude_local_settings"]' <<<"$skip" 2>/dev/null)" || skip="$CI_SKIP"
+  fi
   tmp="$(mktemp -d "${TMPDIR:-/tmp}/ci-hook.XXXXXX" 2>/dev/null)" || { _ci_bad tool mktemp failed; return 0; }
   rec="$tmp/rec"
   # One jq: the header record (the entries), then per entry its body, its key and its CI_HOOK_NP paths
