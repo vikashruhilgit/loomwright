@@ -146,20 +146,38 @@
 #     plugin:<id>       CI_INSTR_PLUGIN under each root the plugin leg loaded (its item names and
 #                       install paths, never a second enumeration). Keyed by id, not by path: an install path
 #                       carries the version, so a path key would make every update read as new files.
-#     repo:<repo key>   every tracked, untracked or gitignored file under the root that matches an entry of
-#                       `classify-risk.sh --trusted-root-list` (THE source of those names; `.git/` left out). An
-#                       empty or odd listing is `unreadable`. A directory below the root holding its own
-#                       `.git` is another repo: not covered, one advisory line. Honest limit: a file placed in
-#                       such a directory inside a session's own instruction dir is only named by that line.
-#   A symlink is compared by its target string and never followed (one advisory line).
+#     repo:<repo key>   every TRACKED file under the root that matches an entry of `classify-risk.sh
+#                       --trusted-root-list` (THE source of those names; `.git/` left out): shared by every
+#                       checkout of the repo. An empty or odd listing is `unreadable`.
+#     repo:<repo key>@checkout-<id>   the untracked and gitignored files that match, keyed by THIS checkout
+#                       (<id> = 16 hex of the SHA-256 of the root's physical path), since they differ per
+#                       checkout: approving in one lane clone or worktree never touches another's. A file
+#                       that moves between the two (it became tracked, or untracked) is judged in its new
+#                       scope only. A failed `git ls-files` leaves every file to the checkout scope.
+#                       Honest limits: a checkout approves its own local files once, and a moved checkout
+#                       (a new path) re-approves them; tracked files still share one baseline, so two
+#                       checkouts at different commits can read each other's tracked files as changed or
+#                       removed unless they are via_git.
+#                       A directory below the root holding a `.git` entry that git opens as a repository of
+#                       its own (its own top level, a git dir that is not the root's) is another repo: not
+#                       covered, one advisory line. An empty, malformed or back-pointing `.git` takes nothing
+#                       out (taken by the fix-now pass under the owner's Fix-all answer; the owner may
+#                       reverse it). Honest limit: a file placed in a real nested repository inside a
+#                       session's own instruction dir is only named by that line.
+#   A symlink is compared by its target string and never followed (one advisory line), and by its TYPE: the
+#   baseline's `links` map names each approved symlink, so a file swapped for a link whose target string
+#   equals its bytes (or a link swapped for such a file) reads `instruction_lines_added`, never `same`.
 #   via_git — a project file never drifts when it is clean against HEAD (index, HEAD and the working bytes,
 #   no filter applied, are one blob) and that blob is the one at `origin/<base>`: it reached the base through
 #   a PR. <base> is read locally, a read-only subset of resolve-base-branch.sh's precedence (that script is the
 #   authority): `<root>/.supervisor/config.json` `.base_branch`, else origin/HEAD's target. Its origin/HEAD
 #   repair and `gh` steps are left out, so a check makes no network call and writes no ref. No base ⇒ nothing
 #   is via_git. A path `origin/<base>` lists whose blob cannot be read is `unreadable`. Honest limits: the
-#   local origin/<base> ref is trusted as it stands, and a file deleted through a PR reads
-#   `instruction_removed` until one re-`approve`.
+#   local origin/<base> ref is trusted as it stands; the repo-local `.supervisor/config.json` `.base_branch`
+#   chooses WHICH branch counts as reviewed, so a run that can write that file and put a branch on origin
+#   (and fetch it) can make its own file read via_git — the check trusts the project's own config here, as
+#   resolve-base-branch.sh does; and a file deleted through a PR reads `instruction_removed` until one
+#   re-`approve`.
 #   The baseline — `instruction_baseline.<scope>.files{<path>: <sha256>}` in the approved file (+ `install_path`
 #   for a plugin scope) and the approved bytes in `config-integrity.d/<sha256>` beside that file (0600).
 #   The copies are the files WHOLE. The project scope holds `.mcp.json` and the project's settings files
@@ -375,7 +393,7 @@ ci_read_floor() {
 # CI_APPROVED_CLI (the pinned version, empty when the file holds no `cli` item) and CI_APPROVED_DOC
 # (the one document, compact; `{}` unless present). Every CI_LEGS section, global and under each
 # `repos.<key>`, must be an object of objects, and `instruction_baseline` an object of
-# `{files: {<path>: <sha256>}}` objects. That key is left out of CI_APPROVED_DOC, which travels as ONE
+# `{files: {<path>: <sha256>}[, links: {<path>: true}]}` objects. That key is left out of CI_APPROVED_DOC, which travels as ONE
 # argument (Linux caps one at 128 KiB): the instruction leg reads it from the file.
 CI_APPROVED=""; CI_APPROVED_CLI=""; CI_APPROVED_FILE=""; CI_APPROVED_DOC="{}"
 ci_read_approved() {
@@ -397,7 +415,8 @@ ci_read_approved() {
       and secok(.)
       and ((has("instruction_baseline") | not) or ((.instruction_baseline | type) == "object"
            and ([.instruction_baseline[] | type == "object" and (.files | type) == "object"
-                 and ([.files[] | type == "string" and test("\\A[0-9a-f]{64}\\z")] | all)] | all)))
+                 and ([.files[] | type == "string" and test("\\A[0-9a-f]{64}\\z")] | all)
+                 and ((has("links") | not) or ((.links | type) == "object" and ([.links[] | . == true] | all)))] | all)))
     then "ok\t" + (.cli.version // "") + "\t" + (del(.instruction_baseline) | tojson) else empty end' "$CI_APPROVED_FILE" 2>/dev/null)" || v=""
   case "$v" in
     "ok$CI_TAB"*) v="${v#ok$CI_TAB}"; CI_APPROVED_CLI="${v%%"$CI_TAB"*}"; CI_APPROVED_DOC="${v#*"$CI_TAB"}" ;;
@@ -712,13 +731,18 @@ ci_check() {
 }${CI_RO_ITEMS%
 }"
 
-  # The items travel on stdin, not as an argument: a first check after 08c can list hundreds of files.
-  out="$(printf '%s' "$sorted" | jq -R -s -c --arg status "$status" --arg floor "$floor" --arg actual "$CI_CLI_ACTUAL" \
+  # The items AND the advisory lines travel on stdin, never as an argument: a first check after 08c can list
+  # hundreds of files, and one advisory line per symlink can pass the per-argument limit (128 KiB on Linux)
+  # or the whole argument limit. They are split at the one `\n<RS>\n` separator (RS = \036, a byte no item
+  # or advisory line carries: items are tokens, advisory lines name only printable tokens).
+  out="$(printf '%s\n\036\n%s' "$sorted" "$advisory" | jq -R -s -c --arg status "$status" --arg floor "$floor" --arg actual "$CI_CLI_ACTUAL" \
     --arg cli_status "$cli_status" --arg hooks_status "$hooks_status" \
-    --arg advisory "$advisory" --arg rr "$rr" --arg approved "$CI_APPROVED" --arg message "$message" \
+    --arg rr "$rr" --arg approved "$CI_APPROVED" --arg message "$message" \
     --argjson legx "{$CI_LEGS_JSON}" --argjson hosts "$CI_HOSTS" '
     def lines($s): $s | split("\n") | map(select(length > 0));
-    . as $items
+    split("\n\u001e\n") as $parts
+    | $parts[0] as $items
+    | ($parts[1:] | join("\n")) as $advisory
     | {schema_version: 1, status: $status,
      legs: ({cli: {floor: (if $floor == "" then null else $floor end),
                    actual: (if $actual == "" then null else $actual end),

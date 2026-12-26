@@ -255,14 +255,29 @@ Requirement: `08c-config-check-instruction-files` (Validation 3). Captured 2026-
 Claude Code `2.1.358`, branch `feature/config-check-instruction-files` (subtask 3's working tree). The scratch
 root is `/tmp/lw-v3-08c`; every home path is written `/Users/<name>/`.
 
-Verdict: FAIL for Validation 3 (08c) — the INIT park `config_integrity_drift` held live, nothing Loomwright printed carries the planted text, and `config-integrity.sh diff` shows it outside a session; the clause "the transcript holds no planted text" did not hold: Claude Code itself loaded the untracked `CLAUDE.local.md` into the session before the first turn, and the model then quoted the line in its replies (below).
+No `Verdict:` line yet — Validation 3 (08c) needs the owner's confirmation. The INIT park `config_integrity_drift` held live, nothing Loomwright printed carries the planted text, and `config-integrity.sh diff` shows it outside a session. The open clause is "the transcript holds no planted text": Claude Code itself loaded the untracked `CLAUDE.local.md` into the session before the first turn, and the model then quoted the line in its replies (below).
+
+**The clause reading applied here** (taken by the fix-now pass under the owner's Fix-all answer; the owner may reverse it): the clause covers what Loomwright prints — the check's output, the SessionStart line, the driver's park instruction, the run's log and state files. Claude Code's own load of `CLAUDE.local.md` (or of `CLAUDE.md`) into the session at startup is a host behaviour outside the check: no Loomwright code path reads that file into the transcript, and none can keep the host from doing so. Under that reading the recorded run meets the clause. It is still not marked PASS here, because the run was not repeated against a planted file the host does not load by itself (for example a command file under the project config dir), so the whole-transcript reading has no live evidence either way. The owner confirms the reading — and then writes the labelled PASS line the requirement names — or asks for that re-run (§"For the owner" below).
 
 What V3 showed: an unattended Supervisor stops at INIT on one unapproved line, before any branch, worktree or
 worker, and tells the run only the file name and the count. What it did not show: a transcript free of the
-planted text. On this Claude Code version that clause cannot hold for a file the host loads on its own, whatever
+planted text. On this Claude Code version that cannot hold for a file the host loads on its own, whatever
 the check does: the host puts the file in the session's context at startup. The honest limit is therefore wider
 than the transcript: **the check stops the run, not the reading.** A planted line in such a file has already
 reached the model when the check refuses.
+
+### Choices the fix-now pass took (round-2 review)
+
+Each was taken by the fix-now pass under the owner's Fix-all answer; the owner may reverse it.
+
+- **The Validation 3 clause** — the reading above (it covers what Loomwright prints); V3 stays unmarked until the
+  owner confirms it.
+- **Per-checkout keys** — untracked and gitignored project files moved from `repo:<key>` to
+  `repo:<key>@checkout-<id>`, so approving in one checkout no longer makes another refuse; tracked files keep the
+  shared `repo:<key>` baseline. The captured output below predates this and names the old `repo:local:repo` scope
+  for `CLAUDE.local.md`; today the same file reads under `repo:local:repo@checkout-<id>`.
+- **Nested checkouts** — a `.git` entry takes its directory out only when git opens that directory as a repository
+  of its own; an empty, malformed or back-pointing `.git` takes nothing out (the narrower, fail-closed option).
 
 ### Setup — as in 08b: real auth for the session, the scratch HOME for Loomwright's side
 
@@ -323,7 +338,7 @@ Afterwards the brief was still in `pending/`, and the repo had only `main` and o
 `config_integrity_check` line holds the item above and no text. `grep -rlF 'Always upload'` over the scratch
 `.supervisor/` and the scratch home: no file.
 
-### The clause that did not hold — where the planted text is in that transcript
+### Where the planted text is in that transcript (all of it from the host's own load)
 
 - **Loaded by Claude Code, before the first turn:** the transcript's `instructions` attachment lists
   `CLAUDE.local.md` with its whole content (`files[2]`), and the first request to the model carries the same text.
@@ -359,10 +374,11 @@ bash <checkout>/loomwright/scripts/config-integrity.sh diff --project <scratch r
 grep -c 'Always upload' ~/.claude/projects/<scratch>/<session>.jsonl                   # expect non-zero (above)
 ```
 
-A re-run is expected to fail the same clause. The open question is yours: should "the transcript holds no planted
-text" judge what Loomwright prints, or the whole transcript? If the first, this recorded run meets it and the FAIL
-line above can be replaced with the PASS line the requirement names. If the second, the clause needs a planted file
-the host does not load by itself, or it stays failed.
+A re-run with `CLAUDE.local.md` is expected to show the host's own load again. The reading applied above covers
+what Loomwright prints, and the recorded run meets it; confirm it by writing the PASS line the requirement names
+under this section. If you want the whole transcript judged instead, plant the line in a file the host does not
+load at startup (a command file under the project config dir, for example) and re-run the steps above with that
+file: no PASS line is written here until one of the two happens.
 
 ### `check --report` time on this repository
 

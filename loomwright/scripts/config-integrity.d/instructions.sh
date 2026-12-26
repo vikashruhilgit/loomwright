@@ -26,6 +26,7 @@
 
 CI_INSTR_T=""; CI_INSTR_N=0; CI_INSTR_BAD=""; CI_INSTR_ADV=""
 CI_INSTR_ST=not_checked; CI_INSTR_VIA=0; CI_INSTR_PLAN=""
+CI_INSTR_RS=""; CI_INSTR_CS=""  # this run's tracked-file and this-checkout project scopes (_ci_instr_repo)
 CI_INSTR_MEM=""  # this project's auto-memory directory, relative to ~/.claude (_ci_instr_memory_rel)
 CI_RO_ITEMS=""   # report-only item lines (ci_item's shape): appended to `items` AFTER the status decision
 
@@ -65,7 +66,10 @@ _ci_instr_rows() {
       st=u; ty=-; src=-; rel="${rel//[[:cntrl:]]/?}"
     elif [ -L "$src" ]; then
       ty=l
-      if t="$(readlink "$src" 2>/dev/null)" && printf '%s' "$t" > "$CI_INSTR_T/l/$((CI_INSTR_N + 1))"; then
+      # The target string exactly: `readlink -n` (BSD and GNU) prints no delimiter of its own, and a sentinel
+      # keeps the trailing newlines `$(…)` would strip, so a target that gains one never reads `same`.
+      if t="$(readlink -n "$src" 2>/dev/null && printf x)" && t="${t%x}" && [ -n "$t" ] \
+        && printf '%s' "$t" > "$CI_INSTR_T/l/$((CI_INSTR_N + 1))"; then
         src="$CI_INSTR_T/l/$((CI_INSTR_N + 1))"
       else st=u; src=-; fi
     elif [ -f "$src" ] && [ -r "$src" ]; then :
@@ -139,10 +143,12 @@ _ci_instr_scope() {
 # `classify-risk.sh --trusted-root-list`; only its matching arms (`trusted_root_hit`: exact, basename at any
 # depth, under a `/`-terminated root dir, an ancestor of a root entry; case-insensitive) are repeated here,
 # in one awk pass over one `find` walk. An empty or odd-shaped listing is unreadable, never an empty set.
-# A directory below the root holding its own `.git` entry is another repo: nothing under it is covered
-# and it adds one advisory line.
+# A directory below the root holding a `.git` entry that git opens as a repository of its own (its own top
+# level, a git dir that is not the root's) is another repo: nothing under it is covered and it adds one
+# advisory line. A `.git` entry that is no such repository (empty, bogus, or pointing back at the root's
+# git dir) takes nothing out.
 _ci_instr_repo() {
-  local root="$1" key="$2" names rc scope="repo:$2" n0="$CI_INSTR_N" d
+  local root="$1" key="$2" names rc scope="repo:$2" n0="$CI_INSTR_N" d ck
   names="$(bash "$CI_HERE/classify-risk.sh" --trusted-root-list 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ] || [ -z "$names" ] || grep -qvE '^(anydepth|rootonly) [^[:space:]]+$' <<<"$names"; then
     _ci_instr_bad tool classify-risk.sh failed; return 0
@@ -153,6 +159,9 @@ _ci_instr_repo() {
   ( cd "$root" 2>/dev/null && env LC_ALL=C find . -name .git -prune -print0 -o ! -type d -print0 ) \
     > "$CI_INSTR_T/walk" 2> "$CI_INSTR_T/err"; rc=$?
   _ci_instr_lines < "$CI_INSTR_T/walk" > "$CI_INSTR_T/paths" || { _ci_instr_toolbad tr -; return 0; }
+  # Pass 1 selects the covered paths (M) and every directory holding a `.git` entry (C, a candidate). Only a
+  # candidate that git opens as a repository of its own (_ci_instr_nested) is a nested checkout; pass 2 then
+  # drops what lies under one. An empty or bogus `.git` takes nothing out.
   if ! env LC_ALL=C awk '
     function hit(p, b,   n, m) {
       if (b in any) return 1
@@ -165,15 +174,24 @@ _ci_instr_repo() {
     }
     NR == FNR { if ($1 == "anydepth") any[tolower($2)]; else top[tolower($2)]; next }
     { p = $0; sub(/^\.\//, "", p); b = p; sub(/^.*\//, "", b)
-      if (b == ".git") { if (p != b) nest[substr(p, 1, length(p) - 5)]; next }
-      if (hit(tolower(p), tolower(b))) cov[++k] = p }
+      if (b == ".git") { if (p != b) print "C" substr(p, 1, length(p) - 5); next }
+      if (hit(tolower(p), tolower(b))) print "M" p }
+  ' "$CI_INSTR_T/names" "$CI_INSTR_T/paths" > "$CI_INSTR_T/sel" \
+    || ! sed -n 's/^C//p' "$CI_INSTR_T/sel" > "$CI_INSTR_T/cand" \
+    || ! sed -n 's/^M//p' "$CI_INSTR_T/sel" > "$CI_INSTR_T/cov"; then
+    _ci_instr_toolbad awk -; return 0
+  fi
+  _ci_instr_nested "$root" < "$CI_INSTR_T/cand" > "$CI_INSTR_T/nestok" || { _ci_instr_toolbad git -; return 0; }
+  if ! env LC_ALL=C awk '
     function inside(p,   i) {
       for (i = 2; i < length(p); i++) if (substr(p, i, 1) == "/" && (substr(p, 1, i - 1) in nest)) return 1
       return 0
     }
+    FILENAME == ARGV[1] { nest[$0]; next }
+    { cov[++k] = $0 }
     END { for (i = 1; i <= k; i++) if (!inside(cov[i])) print "M" cov[i]
           for (d in nest) if (!inside(d)) print "N" d }
-  ' "$CI_INSTR_T/names" "$CI_INSTR_T/paths" > "$CI_INSTR_T/unsorted" \
+  ' "$CI_INSTR_T/nestok" "$CI_INSTR_T/cov" > "$CI_INSTR_T/unsorted" \
     || ! env LC_ALL=C sort "$CI_INSTR_T/unsorted" > "$CI_INSTR_T/match" \
     || ! sed -n 's/^N//p' "$CI_INSTR_T/match" > "$CI_INSTR_T/nest" \
     || ! sed -n 's/^M//p' "$CI_INSTR_T/match" > "$CI_INSTR_T/paths"; then
@@ -187,11 +205,78 @@ _ci_instr_repo() {
     [ ! -s "$CI_INSTR_T/paths" ] || _ci_instr_bad project repo_key unreadable
     return 0
   fi
-  printf 'S\t%s\t-\n' "$scope" >> "$CI_INSTR_T/rows"
-  _ci_instr_rows "$scope" "$root" - < "$CI_INSTR_T/paths"
+  # Tracked files share the repo's baseline (repo:<key>); untracked and gitignored ones differ per checkout,
+  # so they are keyed by this checkout (repo:<key>@checkout-<id>): approving in one checkout never makes
+  # another refuse. A failed `git ls-files` leaves every file to the checkout scope (stricter, never looser).
+  ck="$(_ci_instr_checkout_id "$root")" || ck=""
+  if [ -z "$ck" ]; then _ci_instr_bad project root unreadable; return 0; fi
+  CI_INSTR_RS="$scope"; CI_INSTR_CS="$scope@checkout-$ck"
+  _ci_instr_tracked "$root" < "$CI_INSTR_T/paths" > "$CI_INSTR_T/tracked" || : > "$CI_INSTR_T/tracked"
+  if ! env LC_ALL=C awk -v tp="$CI_INSTR_T/ptrk" -v up="$CI_INSTR_T/punt" '
+      BEGIN { printf "" > tp; printf "" > up }
+      FILENAME == ARGV[1] { t[$0]; next }
+      { if ($0 in t) print > tp; else print > up }' "$CI_INSTR_T/tracked" "$CI_INSTR_T/paths"; then
+    _ci_instr_toolbad awk -; return 0
+  fi
+  printf 'S\t%s\t-\nS\t%s\t-\n' "$CI_INSTR_RS" "$CI_INSTR_CS" >> "$CI_INSTR_T/rows"
+  _ci_instr_rows "$CI_INSTR_RS" "$root" - < "$CI_INSTR_T/ptrk"
+  _ci_instr_rows "$CI_INSTR_CS" "$root" - < "$CI_INSTR_T/punt"
   if _ci_instr_git "$root" "$n0" > "$CI_INSTR_T/via" && cat "$CI_INSTR_T/via" >> "$CI_INSTR_T/rows"; then :
   else _ci_instr_bad tool git failed; fi
 }
+
+# _ci_instr_checkout_id <root> — this checkout's identity in a scope name: the first 16 hex digits of the
+# SHA-256 of its physical path. A lane clone, a worktree and the primary each get their own.
+_ci_instr_checkout_id() {
+  local p h
+  p="$(cd "$1" 2>/dev/null && pwd -P)" && [ -n "$p" ] || return 1
+  h="$(printf '%s' "$p" | ci_sha256_stdin)" || return 1
+  printf '%s' "${h:0:16}"
+}
+
+# _ci_instr_tracked <root> — of the paths on stdin (one per line, relative to <root>), those git tracks, one
+# per line (the index's own spelling). Nothing when git cannot answer. A subshell: the cleared git variables,
+# its cd and its options are its own.
+_ci_instr_tracked() (
+  set -o pipefail
+  ci_git_env_clear
+  export GIT_OPTIONAL_LOCKS=0 GIT_LITERAL_PATHSPECS=1 GIT_TERMINAL_PROMPT=0
+  cd "$1" 2>/dev/null || exit 1
+  tr '\n' '\000' > "$CI_INSTR_T/trk-in" || exit 1
+  [ -s "$CI_INSTR_T/trk-in" ] || exit 0
+  xargs -0 git ls-files -z -- < "$CI_INSTR_T/trk-in" 2>/dev/null | _ci_instr_lines
+)
+
+# _ci_instr_nested <root> — of the directories on stdin (each relative to <root>, holding a `.git` entry),
+# prints those that are a checkout of their own: git opens the directory as a repository whose top level is
+# that directory itself and whose git dir is not <root>'s. An empty or malformed `.git` file, an empty `.git`
+# directory, or a gitfile that points back at <root>'s own git dir is no checkout: its files stay covered
+# (every failed read leaves the directory covered, so this fails toward judging). A subshell: the cleared git
+# variables are its own.
+_ci_instr_nested() (
+  ci_git_env_clear
+  export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
+  own="" first=1
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    if [ "$first" = 1 ]; then
+      first=0
+      own="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || own=""
+      own="$(cd "$own" 2>/dev/null && pwd -P)" || own=""
+    fi
+    case "$d" in *[[:cntrl:]]*) continue ;; esac
+    here="$(cd "$1/$d" 2>/dev/null && pwd -P)" || continue
+    out="$(git -C "$here" rev-parse --show-toplevel --absolute-git-dir 2>/dev/null)" || continue
+    top="${out%%$'\n'*}"; gd="${out#*$'\n'}"
+    [ "$top" != "$out" ] || continue
+    top="$(cd "$top" 2>/dev/null && pwd -P)" || continue
+    gd="$(cd "$gd" 2>/dev/null && pwd -P)" || continue
+    [ "$top" = "$here" ] || continue
+    [ -n "$own" ] && [ "$gd" = "$own" ] && continue
+    printf '%s\n' "$d"
+  done
+  return 0
+)
 
 # _ci_instr_branch_ok <v> — resolve-base-branch.sh `valid_branch`: a branch name as given (`@{-N}` is not).
 _ci_instr_branch_ok() {
@@ -309,7 +394,7 @@ _ci_instr_hash() {
 # leaves $CI_INSTR_T/{rows,cmp,find} for the consumers below. Needs ci_read_approved and ci_legs_collect first.
 ci_instr_collect() {
   local root="$1" key="$2" t rec name path doc=/dev/null
-  CI_INSTR_BAD=""; CI_INSTR_ADV=""; CI_INSTR_N=0; CI_INSTR_MEM=""
+  CI_INSTR_BAD=""; CI_INSTR_ADV=""; CI_INSTR_N=0; CI_INSTR_MEM=""; CI_INSTR_RS=""; CI_INSTR_CS=""
   ci_instr_cleanup
   t="$(mktemp -d "${TMPDIR:-/tmp}/ci-instr.XXXXXX" 2>/dev/null)" || t=""
   # mkdir-ok: a subdirectory of the scratch dir mktemp just made for this process alone, not a lock
@@ -341,10 +426,13 @@ CI_EOF
 }
 
 # _ci_instr_compare <approved file> — the rows on stdin against `instruction_baseline`, as cmp
-# lines in scope order, then path order. A baseline scope this run does not load is not looked at; another
-# project's auto-memory entries under user:claude are neither covered nor missing here.
+# lines in scope order, then path order. A file that moved between this repo's two project scopes (it became
+# tracked, or untracked) is judged in its new scope only, never also `removed` from the old one. `same` needs
+# the hash AND the entry type (regular file vs symlink, the scope's `links` map) to match: a symlink is hashed
+# by its target string, which a file's bytes can equal. A baseline scope this run does not load is not looked
+# at; another project's auto-memory entries under user:claude are neither covered nor missing here.
 _ci_instr_compare() {
-  jq -n -R -r --arg mem "$CI_INSTR_MEM" --slurpfile doc "$1" '
+  jq -n -R -r --arg mem "$CI_INSTR_MEM" --arg rs "$CI_INSTR_RS" --arg cs "$CI_INSTR_CS" --slurpfile doc "$1" '
     def tok: if test("\\A[A-Za-z0-9._/@:+-]{1,200}\\z") then . else "<unprintable-path>" end;
     ($doc[0].instruction_baseline // {}) as $b
     | [inputs | split("\t")] as $L
@@ -354,11 +442,13 @@ _ci_instr_compare() {
     | [$L[] | select(.[0] == "S") | .[1]] as $scopes
     | [ ($L[] | select(.[0] == "R") | {i: .[1], s: .[2], f: .[3], st: .[4], ty: .[5], ro: .[6], src: .[7]}
           | . as $r | ($b[$r.s].files[$r.f] // null) as $a
+          | (($b[$r.s].links // {})[$r.f] == true) as $al
           | . + {a: $a, via: (if $v[$r.i] == "g" then "via" else "-" end),
                  verb: (if $r.st != "ok" or $v[$r.i] == "u" then "unreadable" elif $a == null then "new"
-                        elif $a == $h[$r.i] then "same" else "changed" end)}),
+                        elif $a == $h[$r.i] and $al == ($r.ty == "l") then "same" else "changed" end)}),
         ($scopes[] as $s | ($b[$s].files // {}) | to_entries[]
           | select($have[$s][.key] | not)
+          | select((($s == $rs and $cs != "" and $have[$cs][.key]) or ($s == $cs and $rs != "" and $have[$rs][.key])) | not)
           | ($s == "user:claude" and (.key | startswith("projects/"))) as $m
           | select(($m | not) or ($mem != "" and (.key | startswith($mem + "/"))))
           | {s: $s, f: .key, ty: "-", ro: (if $m then "r" else "-" end), src: "-", a: .value,
@@ -565,7 +655,7 @@ _ci_instr_show() {
       changed) { _ci_instr_blob "$a" && _ci_instr_linediff "$CI_INSTR_BLOB" "$src" \
           && ( set -o pipefail; sed -n -e 's/^> /+ /p' "$CI_INSTR_T/ld" | _ci_instr_print ); } \
           || printf 'unreadable %s %s: its lines cannot be shown\n' "$s" "$n"
-        [ "$la$lr" != 00 ] || printf '(no line differs: only the final newline changed)\n' ;;
+        [ "$la$lr" != 00 ] || printf '(no line differs: only the final newline, or the entry type, changed)\n' ;;
     esac
     printf 'removed lines: %s\n' "$lr"
   done < "$CI_INSTR_T/find"
@@ -655,7 +745,9 @@ ci_instr_store() {
   _ci_instr_baseline < "$T/rows" > "$T/baseline.json" && [ -s "$T/baseline.json" ]
 }
 
-# _ci_instr_baseline — the rows on stdin as `{<scope>: {[install_path,] files: {<rel>: <sha256>}}}`, every
+# _ci_instr_baseline — the rows on stdin as `{<scope>: {[install_path,] files: {<rel>: <sha256>}[, links:
+# {<rel>: true}]}}` (`links` names each entry that is a symlink, so a file swapped for a link, or back, never
+# reads `same` though the bytes hashed match), every
 # covered file (via_git ones too, so a later dirty edit compares with these bytes). The approve caller
 # replaces these scopes whole; only other projects' auto-memory entries under user:claude are carried over.
 _ci_instr_baseline() {
@@ -669,5 +761,6 @@ _ci_instr_baseline() {
     | reduce ($L[] | select(.[0] == "S")) as $s ({};
         .[$s[1]] = ((if $s[2] == "-" then {} else {install_path: $s[2]} end)
                     + {files: (if $s[1] == "user:claude" then $keep else {} end)}))
-    | reduce ($L[] | select(.[0] == "R" and .[4] == "ok")) as $r (.; .[$r[2]].files[$r[3]] = $h[$r[1]])' 2>/dev/null
+    | reduce ($L[] | select(.[0] == "R" and .[4] == "ok")) as $r (.; .[$r[2]].files[$r[3]] = $h[$r[1]]
+        | if $r[5] == "l" then .[$r[2]].links[$r[3]] = true else . end)' 2>/dev/null
 }

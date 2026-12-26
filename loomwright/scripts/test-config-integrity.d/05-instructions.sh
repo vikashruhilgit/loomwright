@@ -61,10 +61,12 @@ instr_case() {
   cp "$FX/home/dot-claude/CLAUDE.md.fixture" "$H/$CD/CLAUDE.md"
   mkdir -p "$H/$CD/skills"; cp -R "$FX/home/dot-claude/skills/x" "$H/$CD/skills/x"
   instr_repo "$TMP/irepo$N"
-  RKEY="repo:$(repo_key)"
+  RKEY="repo:$(repo_key)"; RCK="$(ckof "$RKEY")"
   MEMD="$H/$CD/projects/$(cd "$R" && pwd -P | env LC_ALL=C tr -c 'A-Za-z0-9\n' '-')/memory"
   mkdir -p "$MEMD"; cp "$FX/home/dot-claude/auto-memory/MEMORY.md" "$MEMD/MEMORY.md"
 }
+# ckof <repo scope> — that scope's per-checkout sibling for $R (untracked and gitignored files live there).
+ckof() { printf '%s@checkout-%s' "$1" "$(printf '%s' "$(cd "$R" && pwd -P)" | sha_hex | cut -c1-16)"; }
 UC() { printf '%s' "$H/$CD/CLAUDE.md"; }
 STORE() { printf '%s' "$UDIR/config-integrity.d"; }
 ij() { printf '%s' "$OUT" | jq -c "$1" 2>/dev/null; }
@@ -78,20 +80,21 @@ echo "== 08c H2: approve records every covered file, its hash and a 0600 copy; t
 instr_case
 fx_approve
 eq "H2 dry run exit 0" 0 "$RC"
-has "H2 the plan names an untracked project file with counts" "$OUT" "approve: new instruction:CLAUDE.local.md ($RKEY) +1 -0"
+has "H2 the plan names an untracked project file with counts" "$OUT" "approve: new instruction:CLAUDE.local.md ($RCK) +1 -0"
 has "H2 the plan marks a reviewed project file via_git" "$OUT" "approve: new instruction:CLAUDE.md ($RKEY) +3 -0 via_git"
 has "H2 a scope with no baseline is one summary line" "$OUT" "user:claude has no baseline yet: 2 files, 9 lines, not printed here"
 hasnt "H2 ...its lines are not printed" "$OUT" "+ Answer in plain words."
 [ ! -e "$(STORE)" ] && [ ! -e "$(AF)" ] && ok "H2 a dry run stores nothing" || no "H2 the dry run wrote under $UDIR"
 fx_approve --confirm
 eq "H2 --confirm exit 0" 0 "$RC"
-eq "H2 the scopes" "[\"plugin:fixplug@fixmkt\",\"plugin:loomwright@plugin-dir\",\"plugin:other@fixmkt\",\"$RKEY\",\"user:claude\"]" "$(jq -c '.instruction_baseline | keys' "$(AF)")"
+eq "H2 the scopes" "[\"plugin:fixplug@fixmkt\",\"plugin:loomwright@plugin-dir\",\"plugin:other@fixmkt\",\"$RKEY\",\"$RCK\",\"user:claude\"]" "$(jq -c '.instruction_baseline | keys' "$(AF)")"
 eq "H2 the user files (settings.json is not one)" '["CLAUDE.md","skills/x/SKILL.md"]' "$(jq -c '.instruction_baseline["user:claude"].files | keys | map(select(startswith("projects/") | not))' "$(AF)")"
 eq "H2 the plugin files" '["agents/a.md","hooks/hooks.json","skills/s/SKILL.md"]' "$(jq -c '.instruction_baseline["plugin:fixplug@fixmkt"].files | keys' "$(AF)")"
 eq "H2 a plugin scope records its install path" "$P1" "$(jq -r '.instruction_baseline["plugin:fixplug@fixmkt"].install_path' "$(AF)")"
-eq "H2 the project files, tracked and untracked, and nothing else" '[".agent/rules/r.json","'"$CD"'/commands/c.md","CLAUDE.local.md","CLAUDE.md","sub/AGENTS.md"]' "$(jq -c --arg k "$RKEY" '.instruction_baseline[$k].files | keys' "$(AF)")"
+eq "H2 the tracked project files share the repo scope, and nothing else" '[".agent/rules/r.json","'"$CD"'/commands/c.md","CLAUDE.md","sub/AGENTS.md"]' "$(jq -c --arg k "$RKEY" '.instruction_baseline[$k].files | keys' "$(AF)")"
+eq "H2 the untracked one is keyed by this checkout" '["CLAUDE.local.md"]' "$(jq -c --arg k "$RCK" '.instruction_baseline[$k].files | keys' "$(AF)")"
 eq "H2 each hash is the file's sha256" "$(sha_hex < "$(UC)") $(sha_hex < "$P1/skills/s/SKILL.md") $(sha_hex < "$R/CLAUDE.local.md")" \
-  "$(bfile user:claude CLAUDE.md) $(bfile plugin:fixplug@fixmkt skills/s/SKILL.md) $(bfile "$RKEY" CLAUDE.local.md)"
+  "$(bfile user:claude CLAUDE.md) $(bfile plugin:fixplug@fixmkt skills/s/SKILL.md) $(bfile "$RCK" CLAUDE.local.md)"
 B=0; for h in $(jq -r '.instruction_baseline[].files[]' "$(AF)" | sort -u); do
   [ "$(ls -l "$(STORE)/$h" 2>/dev/null | cut -c1-10)" = "-rw-------" ] && [ "$(sha_hex < "$(STORE)/$h")" = "$h" ] || B=$((B + 1)); done
 eq "H2 every baseline hash has a 0600 copy that hashes to its name" 0 "$B"
@@ -221,7 +224,7 @@ eq "E2 ...alongside the plugin leg's changed" '{"kind":"plugin","name":"fixplug@
 
 instr_case; mkdir -p "$R/projects/p"; printf 'p\n' > "$R/projects/p/CLAUDE.md"; fx_approve --confirm
 rm -f "$R/projects/p/CLAUDE.md"; fx_check
-eq "E2 a project file under projects/ removed: drift (only user:claude keeps auto memory there)" "drift instruction_removed" "$(jf .status) $(iwhy "$RKEY" projects/p/CLAUDE.md)"
+eq "E2 a project file under projects/ removed: drift (only user:claude keeps auto memory there)" "drift instruction_removed" "$(jf .status) $(iwhy "$RCK" projects/p/CLAUDE.md)"
 
 echo "== 08c E2: many files at once, each with its own verdict and counts"
 instr_case; K="$H/$CD/skills/x"
@@ -250,38 +253,83 @@ printf 'more\n' >> "$ODD"
 fx_check
 eq "E3 a line with control bytes and a NUL counts as one added line" 1 "$(iitem user:claude CLAUDE.md | jq .lines_added)"
 eq "E3 the JSON is one valid document" 1 "$(printf '%s' "$OUT" | jq -s length 2>/dev/null)"
-eq "E3 the odd path prints a placeholder" instruction_lines_added "$(iwhy "$RKEY" '<unprintable-path>')"
+eq "E3 the odd path prints a placeholder" instruction_lines_added "$(iwhy "$RCK" '<unprintable-path>')"
 hasnt "E3 ...never its text" "$OUT$(slog)" 'a b`c'
 ci "$FLOOR" diff
 has "E3 diff escapes every byte outside printable ASCII" "$OUT" '+ esc \x1b[31mred\x07 tab\x09back\slash caf\xc3\xa9 nul\x00end'
 eq "E3 diff prints no raw control byte" 0 "$(env LC_ALL=C tr -d '\040-\176\n' < "$TMP/out" | wc -c | tr -d ' ')"
-has "E3 diff shows the odd path itself in the owner's terminal" "$OUT" 'instruction_lines_added '"$RKEY $CD"'/commands/a b`c.md: +1 -0'
+has "E3 diff shows the odd path itself in the owner's terminal" "$OUT" 'instruction_lines_added '"$RCK $CD"'/commands/a b`c.md: +1 -0'
 instr_case; fx_approve --confirm
 NLP="$R/$CD/commands/x
 y.md"; printf 'z\n' > "$NLP"
-fx_check; eq "E3 a path holding a newline is unreadable" "unreadable unreadable" "$(jf .status) $(iwhy "$RKEY" '<unprintable-path>')"
+fx_check; eq "E3 a path holding a newline is unreadable" "unreadable unreadable" "$(jf .status) $(iwhy "$RCK" '<unprintable-path>')"
 rm -f "$NLP"; printf 'z\n' > "$R/$CD/commands/x\\y.md"
 fx_check; eq "E3 a path holding a backslash is unreadable" unreadable "$(jf .status)"
 rm -f "$R/$CD/commands/x\\y.md"; fx_check; eq "E3 control: match" match "$(jf .status)"
 mv "$R/.claude" "$TMP/dc1-$N"; cp -R "$TMP/dc1-$N" "$TMP/dc2-$N"; printf 'evil\n' > "$TMP/dc2-$N/commands/evil.md"
 ln -s "$TMP/dc1-$N" "$R/.claude"
 fx_check
-eq "E3 the root config dir replaced by a symlink: drift on the link" "drift instruction_new" "$(jf .status) $(iwhy "$RKEY" .claude)"
+eq "E3 the root config dir replaced by a symlink: drift on the link" "drift instruction_new" "$(jf .status) $(iwhy "$RCK" .claude)"
 fx_approve --confirm; fx_check
 eq "E3 the link approved: match, one advisory says what is not read" "match 1" "$(jf .status) $(jf '[.advisory[] | select(contains("is a symlink"))] | length')"
 rm -f "$R/.claude"; ln -s "$TMP/dc2-$N" "$R/.claude"; fx_check
 eq "E3 the link retargeted: drift on the link alone (its target is not walked)" 'drift [".claude"]' "$(jf .status) $(ij '[.items[] | select(.kind == "instruction") | .name]')"
 
+echo "== 08c E3: the entry type is compared — a file swapped for a symlink, or back, never reads match"
+instr_case
+TL="$R/$CD/commands/t.md"; TGT="$TMP/tgt$N"
+printf '%s' "$TGT" > "$TL"   # no final newline: its bytes equal a link target string
+fx_approve --confirm; fx_check; eq "type: control, the file approved: match" match "$(jf .status)"
+rm -f "$TL"; ln -s "$TGT" "$TL"; fx_check
+eq "type: the file swapped for a symlink whose target equals its bytes: drift" "drift instruction_lines_added" "$(jf .status) $(iwhy "$RCK" "$CD/commands/t.md")"
+fx_approve --confirm
+eq "type: approve records the link as one" true "$(jq -r --arg k "$RCK" '.instruction_baseline[$k].links["'"$CD"'/commands/t.md"]' "$(AF)")"
+fx_check; eq "type: the link approved: match" match "$(jf .status)"
+rm -f "$TL"; printf '%s' "$TGT" > "$TL"; fx_check
+eq "type: the link swapped back for that file: drift" "drift instruction_lines_added" "$(jf .status) $(iwhy "$RCK" "$CD/commands/t.md")"
+rm -f "$TL"; ln -s "$TGT" "$TL"; fx_approve --confirm; fx_check; eq "type: control, the link re-approved: match" match "$(jf .status)"
+rm -f "$TL"; ln -s "$TGT"$'\n' "$TL"; fx_check
+eq "type: the approved link's target gains a trailing newline: drift" "drift instruction_lines_added" "$(jf .status) $(iwhy "$RCK" "$CD/commands/t.md")"
+jedit "$(AF)" '.instruction_baseline["user:claude"].links = {"CLAUDE.md": "yes"}'; fx_check
+eq "type: a links value that is not true reads malformed" "unreadable malformed" "$(jf .status) $(jf '.items[0].why')"
+
+echo "== 08c E3: many symlinks — the advisory lines never travel as one argument"
+instr_case
+NLINKS=4000; LD="$R/$CD/commands/many"; mkdir -p "$LD"
+# Names near the 200-character token limit, so the advisory text passes both the Linux per-argument limit
+# (128 KiB) and the macOS whole-argument limit (about 1 MiB): about 290 bytes per line.
+perl -e 'my ($d, $n) = @ARGV; for my $i (1 .. $n) { symlink("/t/$i", sprintf("%s/%s%05d", $d, "l" x 150, $i)) or die "$!" }' "$LD" "$NLINKS"
+eq "many links: fixture" "$NLINKS" "$(ls "$LD" | wc -l | tr -d ' ')"
+fx_approve --confirm; eq "many links: approve exit 0" 0 "$RC"
+fx_check
+eq "many links: match, exit 0, one advisory line per link" "match 0 $NLINKS" "$(jf .status) $RC $(jf '[.advisory[] | select(contains("is a symlink"))] | length')"
+[ "$(jf '[.advisory[]] | add | length')" -gt 1100000 ] && ok "many links: the advisory text is past both argument limits" || no "many links: the advisory text is only $(jf '[.advisory[]] | add | length') bytes"
+rm -rf "$LD"
+
 echo "== 08c nested checkouts are other repos"
 instr_case; fx_approve --confirm
-mkdir -p "$R/$CD/worktrees/w1/sub" "$R/vendor/m"; printf 'gitdir: /nowhere\n' > "$R/$CD/worktrees/w1/.git"
+git -C "$R" worktree add -q "$R/$CD/worktrees/w1" -b w1 2>/dev/null
+mkdir -p "$R/$CD/worktrees/w1/sub" "$R/vendor/m"
 printf 'other\n' > "$R/$CD/worktrees/w1/CLAUDE.md"; printf 'other\n' > "$R/$CD/worktrees/w1/sub/AGENTS.md"
 git -C "$R/vendor/m" init -q; printf 'other\n' > "$R/vendor/m/CLAUDE.md"
 fx_check
 eq "nested: match, nothing under them judged" "match 0" "$(jf .status) $(ndrift)"
 eq "nested: one advisory line each, naming the path" 2 "$(jf '[.advisory[] | select(test("instruction:(\\'"$CD"'/worktrees/w1|vendor/m) is a nested checkout"))] | length')"
+# Only a `.git` that git opens as a repository of its own takes its directory out (item 3 of the round-2 review).
+nest_fake() { # <name> <how the .git entry is made> — a planted instruction file beside it must be judged
+  mkdir -p "$R/fake-$1"; printf '%s\n' "$PLANT" > "$R/fake-$1/CLAUDE.md"
+  eval "$2"; fx_check
+  eq "nested: $1 .git takes nothing out (not match, the planted file new)" "drift instruction_new 0" \
+    "$(jf .status) $(iwhy "$RCK" "fake-$1/CLAUDE.md") $(jf '[.advisory[] | select(contains("fake-'"$1"' is a nested"))] | length')"
+  rm -rf "$R/fake-$1"
+}
+nest_fake empty ': > "$R/fake-empty/.git"'
+nest_fake bogus 'printf "gitdir: /nowhere\n" > "$R/fake-bogus/.git"'
+nest_fake emptydir 'mkdir "$R/fake-emptydir/.git"'
+nest_fake backref 'printf "gitdir: %s\n" "$R/.git" > "$R/fake-backref/.git"'
+fx_check; eq "nested: control, the fakes removed: match" match "$(jf .status)"
 mkdir -p "$R/vendor/n"; printf 'mine\n' > "$R/vendor/n/claude.MD"
-fx_check; eq "nested control: a plain directory beside them is judged, its name in any case" instruction_new "$(iwhy "$RKEY" vendor/n/claude.MD)"
+fx_check; eq "nested control: a plain directory beside them is judged, its name in any case" instruction_new "$(iwhy "$RCK" vendor/n/claude.MD)"
 rm -rf "$R/vendor/n"; mkdir -p "$R/data"; chmod 000 "$R/data"
 if [ ! -x "$R/data" ]; then
   fx_check; eq "a directory this user cannot open never refuses" "match 1" "$(jf .status) $(jf '[.advisory[] | select(contains("instruction:data "))] | length')"
@@ -296,24 +344,39 @@ RA="$R"; KA="$RKEY"
 instr_repo "$TMP/irepoB$N"; KB="repo:$(repo_key)"
 [ "$KA" != "$KB" ] && ok "E4 fixture: two repo keys" || no "E4 both repos have the key $KA"
 fx_check
-eq "E4 repo B: its untracked file is new, though repo A approved the same bytes" "drift instruction_new" "$(jf .status) $(iwhy "$KB" CLAUDE.local.md)"
+eq "E4 repo B: its untracked file is new, though repo A approved the same bytes" "drift instruction_new" "$(jf .status) $(iwhy "$(ckof "$KB")" CLAUDE.local.md)"
 eq "E4 repo B: no item carries repo A's key" 0 "$(printf '%s' "$OUT" | jq --arg k "$KA" '[.items[] | select(.scope == $k)] | length')"
 fx_approve --confirm; fx_check; eq "E4 repo B approved: match" match "$(jf .status)"
 R="$RA"; MD="$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)/loomwright/hooks-live"
 fx_check; eq "E4 repo A still matches, its auto memory included" "match 0" "$(jf .status) $(jf '.items | length')"
 
+echo "== 08c E4b: two checkouts of one origin — untracked files are keyed by checkout"
+instr_case; fx_approve --confirm
+RA="$R"; KA="$RKEY"; CA="$RCK"; RB="$TMP/e4b$N/${RA##*/}"   # same basename: a local origin keys by it
+mkdir -p "${RB%/*}"; git clone -q "$RA.git" "$RB" && git -C "$RB" symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+printf 'checkout B notes\n' > "$RB/CLAUDE.local.md"; mkdir -p "$RB/.supervisor/logs"
+R="$RB"; MD="$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)/loomwright/hooks-live"; mark
+eq "E4b fixture: one repo key, two checkout scopes" "$KA yes" "repo:$(repo_key) $([ "$(ckof "$KA")" != "$CA" ] && echo yes)"
+fx_check; eq "E4b checkout B: its own untracked file is new there" "drift instruction_new" "$(jf .status) $(iwhy "$(ckof "$KA")" CLAUDE.local.md)"
+fx_approve --confirm; fx_check; eq "E4b checkout B approved: match" match "$(jf .status)"
+eq "E4b ...and checkout A's scope is kept" "$(sha_hex < "$RA/CLAUDE.local.md")" "$(bfile "$CA" CLAUDE.local.md)"
+R="$RA"; MD="$(git -C "$R" rev-parse --path-format=absolute --git-common-dir)/loomwright/hooks-live"
+fx_check; eq "E4b approving in B never makes A refuse" "match 0" "$(jf .status) $(jf '.items | length')"
+git -C "$R" add -f CLAUDE.local.md && git -C "$R" commit -q -m local-notes && to_origin
+fx_check; eq "E4b A's approved untracked file committed and on origin: match, never also removed" "match 5" "$(jf .status) $(jf .legs.instructions.via_git)"
+
 echo "== 08c R1: what cannot be read is unreadable, exit 1"
 ir1() { eq "R1 $1: unreadable, exit 1" "unreadable 1" "$(jf .status) $RC"; eq "R1 $1: legs.instructions" unreadable "$(jf .legs.instructions.status)"; }
 instr_case; fx_approve --confirm
-BLOB="$(STORE)/$(bfile "$RKEY" CLAUDE.local.md)"; mv "$BLOB" "$TMP/blob.keep"
+BLOB="$(STORE)/$(bfile "$RCK" CLAUDE.local.md)"; mv "$BLOB" "$TMP/blob.keep"
 fx_check; ir1 "a missing approved copy of an unchanged file"
-eq "R1 ...the item" '{"kind":"instruction","name":"CLAUDE.local.md","why":"unreadable","scope":"'"$RKEY"'"}' "$(iitem "$RKEY" CLAUDE.local.md)"
+eq "R1 ...the item" '{"kind":"instruction","name":"CLAUDE.local.md","why":"unreadable","scope":"'"$RCK"'"}' "$(iitem "$RCK" CLAUDE.local.md)"
 printf 'x\n' >> "$R/CLAUDE.local.md"; fx_check; ir1 "a missing approved copy of a changed file"
-ci "$FLOOR" diff; eq "R1 diff says so, exit 1" 1 "$RC"; has "R1 diff names the file" "$OUT" "unreadable $RKEY CLAUDE.local.md: the approved copy is missing"
+ci "$FLOOR" diff; eq "R1 diff says so, exit 1" 1 "$RC"; has "R1 diff names the file" "$OUT" "unreadable $RCK CLAUDE.local.md: the approved copy is missing"
 printf 'tampered\n' > "$BLOB"; fx_check; ir1 "an approved copy that is not the approved bytes"
 rm -f "$BLOB"; cp "$FX/repo/CLAUDE.local.md.fixture" "$R/CLAUDE.local.md"
 fx_approve --confirm
-has "R1 approve plans the missing copy" "$OUT" "approve: changed instruction:CLAUDE.local.md ($RKEY) approved copy missing"
+has "R1 approve plans the missing copy" "$OUT" "approve: changed instruction:CLAUDE.local.md ($RCK) approved copy missing"
 fx_check; eq "R1 ...and stores it again: match" match "$(jf .status)"
 chmod 000 "$(UC)"
 if [ ! -r "$(UC)" ]; then
@@ -352,11 +415,11 @@ mv "$TMP/instr.keep" "$FX_OWN/scripts/config-integrity.d/instructions.sh"
 # A stage between the walk and the covered files that fails must not read as "no files": the project's baseline is
 # emptied and one file planted, so an empty covered set would be a match. The stub fails that one call only.
 probe_stage() { # PV = the status and the tool named, per failing stage
-  instr_repo "$TMP/irepoS$N-x"; RKEY="repo:$(repo_key)"; rm -f "$R/CLAUDE.local.md"
+  instr_repo "$TMP/irepoS$N-x"; RKEY="repo:$(repo_key)"; RCK="$(ckof "$RKEY")"; rm -f "$R/CLAUDE.local.md"
   git -C "$R" rm -q -r . ; git -C "$R" commit -q -m empty; to_origin; fx_approve --confirm; fx_check; PV="$(jf .status)"
   printf '%s\n' "$PLANT" > "$R/CLAUDE.md"
   fx_check; PV="$PV,$(jf .status)"
-  failstub awk 'nest[substr'; fx_check; PV="$PV,$(jf .status):$(jf '.items[0].name')"; rm -f "$BIN/awk"
+  failstub awk 'length(p) - 5'; fx_check; PV="$PV,$(jf .status):$(jf '.items[0].name')"; rm -f "$BIN/awk"
   failstub tr '\001'; fx_check; PV="$PV,$(jf .status):$(jf '.items[0].name')"; rm -f "$BIN/tr"
 }
 probe_stage; eq "R1 the awk or tr that selects the covered files failing: unreadable, naming the tool" "match,drift,unreadable:awk,unreadable:tr" "$PV"
@@ -436,7 +499,7 @@ probe_names() { # a name added to classify-risk.sh's list is covered with no oth
   local cr="${CI%/*}/classify-risk.sh"; cp "$cr" "$TMP/cr.keep"
   sed "s/^TRUSTED_ROOT_ANYDEPTH='/&ZZ-EXTRA.md /" "$TMP/cr.keep" > "$cr"
   instr_case; fx_approve --confirm; printf 'x\n' > "$R/sub/zz-extra.md"; fx_check
-  PV="$(iwhy "$RKEY" sub/zz-extra.md)"; cp "$TMP/cr.keep" "$cr"
+  PV="$(iwhy "$RCK" sub/zz-extra.md)"; cp "$TMP/cr.keep" "$cr"
 }
 probe_viagit() { instr_case; fx_approve --confirm; printf 'x\n' >> "$R/CLAUDE.md"; git -C "$R" commit -q -am local; fx_check; PV="$(jf .status)"; }
 probe_memory() { instr_case; fx_approve --confirm; printf 'x\n' >> "$MEMD/MEMORY.md"; fx_check; PV="$(jf .status)"; }
