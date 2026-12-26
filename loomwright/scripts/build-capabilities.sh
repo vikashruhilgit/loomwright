@@ -289,6 +289,8 @@ w guard-path-containment.sh -
 # guard-lane-wait-armed.sh — a Stop reminder: reads the run lock, the lane table, the lane-wait marker /
 # seen ledger and each lane's inbox (sourcing automate-lanes.sh for its readers only), prints a decision.
 w guard-lane-wait-armed.sh -
+# machine-care-rule.sh — prints the test-run rule for a starting session or subagent; no write construct.
+w machine-care-rule.sh -
 # guard-arm.sh — arm: `printf ... > "$tmp"; mv -f "$tmp" "$marker"`, marker="$GUARD_DIR/$sid.json",
 # preceded by guard-backstop.sh's `bs_arm_manifest` (<session>.manifest + <session>.snapshot/<hash>, as in
 # the guard-backstop.sh row above); disarm-session / stale sweep: `rm -f "$GUARD_DIR/$sid.json"` and
