@@ -134,9 +134,9 @@ if [ "${1:-}" = --stop ]; then
   . "$HERE/run-watched-lib.sh" || exit 2
   L="$(leftovers "${CLAUDE_CODE_SESSION_ID:-}" 0)"; rc=0
   for p in "$@"; do
-    if is_uint "$p" && printf '%s\n' "$L" | grep -q "^$p "; then
+    if is_uint "$p" && printf '%s\n' "$L" | grep "^$p " >/dev/null; then
       kill_tree "$p"
-      if ps -o stat= -p "$p" 2>/dev/null | grep -qv '^Z'; then echo "leftover-check: $p is still running"; rc=1
+      if ps -o stat= -p "$p" 2>/dev/null | grep -v '^Z' >/dev/null; then echo "leftover-check: $p is still running"; rc=1
       else echo "leftover-check: stopped $p"; fi
     else echo "leftover-check: left $p alone: it is gone, or not a leftover this session can be shown to have started"; rc=1; fi
   done

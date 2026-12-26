@@ -900,7 +900,7 @@
     "loomwright/scripts/test-automate-next-step.d/19-budget-record.sh": "usage-budget B review iteration 2: the running-step legs set and unset the host session-id variable automate-budget.sh reads (same session exempt, another or none checked), named once in one variable; measured",
     "loomwright/scripts/launch-pad-phase.sh": "usage-budget B: Phase 7 records a standalone Launch Pad with its top-level session id, read once from the host session-id variable (no --session when unset); measured",
     "loomwright/scripts/machine-health.sh": "Studio D70: one header comment naming the harness worktree folder as a checkout area for the checkout_orphan owner (install_root=1, measured)",
-    "loomwright/scripts/leftover-check.sh": "new Stop / SubagentStop hook: the host's block shape, and the session-id variable and output-file path that prove who started a process (hook_protocol=4 runtime_identity=3, measured)",
+    "loomwright/scripts/leftover-check.sh": "new hook for a session or subagent stop: the host's block shape, and the session-id variable and output-file path that prove who started a process (hook_protocol=4 runtime_identity=3, measured)",
     "loomwright/scripts/test-leftover-check.sh": "its self-test: the same payloads and session-id variable (hook_protocol=5 runtime_identity=5, measured)",
     "loomwright/scripts/machine-care-rule.sh": "new hook script: its one output is the host's additional-context object for SessionStart and SubagentStart (hook_protocol=1, measured)",
     "loomwright/scripts/test-launch-pad-phase.sh": "usage-budget B: the phase 7 record legs set and unset the host session-id variable launch-pad-phase.sh reads, named once in one variable; measured",
