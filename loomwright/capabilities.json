@@ -1970,6 +1970,19 @@
     },
     {
       "blocking": false,
+      "event": "SessionStart",
+      "host_mode": "unaffected",
+      "matcher": null,
+      "script": "scripts/machine-care-rule.sh",
+      "scripts": [
+        "scripts/machine-care-rule.sh"
+      ],
+      "source": "hooks.SessionStart[2].hooks[0]",
+      "type": "command",
+      "writes": []
+    },
+    {
+      "blocking": false,
       "event": "Stop",
       "host_mode": "unaffected",
       "matcher": null,
@@ -2012,6 +2025,19 @@
         ".supervisor/logs/<session>.jsonl",
         ".supervisor/logs/failures.log"
       ]
+    },
+    {
+      "blocking": false,
+      "event": "SubagentStart",
+      "host_mode": "unaffected",
+      "matcher": null,
+      "script": "scripts/machine-care-rule.sh",
+      "scripts": [
+        "scripts/machine-care-rule.sh"
+      ],
+      "source": "hooks.SubagentStart[0].hooks[0]",
+      "type": "command",
+      "writes": []
     },
     {
       "blocking": false,
