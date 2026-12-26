@@ -8,7 +8,7 @@
 #      `alarm` around the wrapper leaves it running with parent pid 1; under run-limited.sh the limit ends it, exit 124.
 #   N. a command that ends by itself: what it left in its group is ended and named; a daemon that left the group is
 #      named and left alone.
-#   G. run-limited.sh killed by KILL, or ended by TERM: the command does not outlive it.
+#   G. run-limited.sh killed by KILL, or ended by TERM or HUP: the command does not outlive it.
 #   P. places: never more than the maximum at once; not started ⇒ 75; a dead run's file is ignored; a nested run takes no
 #      place; an overloaded machine holds the start; --max from the owner's number, CPUs, and a bad value.
 #   V. proc-env-lib.sh: both readers on every system, the macOS one over a stub `ps` — an exact entry is found, one that
@@ -82,7 +82,7 @@ P="$(sed -n 's/^run-limited:   pid \([0-9]*\) .*/\1/p' "$T/err")"; PIDS="$PIDS $
 check $([ -n "$P" ] && kill -0 "$P" 2>/dev/null && grep -q 'STILL RUNNING' "$T/err"; echo $?) "a daemon that left the group is named and left alone" "$(cat "$T/err")"
 
 echo "== G: run-limited itself is ended =="
-for sig in KILL TERM; do
+for sig in KILL TERM HUP; do
   rm -f "$T/g"; bash "$SUT" 100 bash "$T/wrapper.sh" "$T/g" 2>/dev/null & H=$!
   wait_for_cmd 20 test -s "$T/g"; P="$(cat "$T/g")"; PIDS="$PIDS $P"
   kill -"$sig" "$H"; wait "$H" 2>/dev/null
@@ -93,6 +93,7 @@ done
 echo "== P: places =="
 check $([ "$(LOOMWRIGHT_MAX_TEST_RUNS=5 bash "$SUT" --max)" = 5 ]; echo $?) "the owner's number wins"
 check $([ "$(LOOMWRIGHT_CI_CPUS=2 bash "$SUT" --max)" = 1 ]; echo $?) "a small machine still gets one"
+check $([ "$(LOOMWRIGHT_CI_CPUS=600000 bash "$SUT" --max)" -lt 100000 ]; echo $?) "memory caps the number when the CPUs would allow more"
 check $([ "$(LOOMWRIGHT_MAX_TEST_RUNS=0 LOOMWRIGHT_CI_CPUS=2 bash "$SUT" --max 2>/dev/null)" = 1 ]; echo $?) "a bad number falls back to the default"
 # six at once with a maximum of two: each notes how many are inside while it runs
 cat > "$T/inside.sh" <<'EOF'
