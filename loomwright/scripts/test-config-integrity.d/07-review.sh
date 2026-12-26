@@ -220,14 +220,7 @@ ci "$FLOOR" review --json --project;       eq "V9 --project with no value: exit 
 ci "$FLOOR" review --json --project "$TMP/none"; eq "V9 no such project: exit 1" "1 unreadable" "$RC $(jf .status)"
 
 echo "== review V10: mutations"
-# killed <label> <probe> <verdict on the real parts> — the probe sets PV; the mutant is $MCI.
-killed() {
-  local real="$CI"
-  PV=""; "$2"; eq "V10 $1: the probe passes on the real parts" "$3" "$PV"
-  [ -n "$MCI" ] || return 0
-  CI="$MCI"; PV=""; "$2"; CI="$real"
-  if [ "$PV" != "$3" ]; then ok "V10 $1: the mutant fails the probe ($PV)"; else no "V10 $1: the mutant SURVIVED"; fi
-}
+# Each probe sets PV (00-shared.sh's mutant / mut_kill).
 p_moves() { instr_case; local a; a="$(rid)"; app "$H/$CD/CLAUDE.md"; if [ "$a" != "$(rid)" ]; then PV=moves; else PV=stays; fi; }
 p_session() {
   instr_case; fx_approve --confirm; printf '%s\n' "$PLANT" >> "$H/$CD/CLAUDE.md"; EXTRA_ENV="$SESSION_ON"; rv; EXTRA_ENV=""
@@ -236,9 +229,9 @@ p_session() {
 p_moved() { instr_case; fx_approve --confirm; app "$H/$CD/CLAUDE.md"; moving_cat; rv; rm -f "${BIN:?}/cat"; PV="$(jf .status)"; }
 RVP=config-integrity.d/review.sh
 mutant v-id "$RVP" 'then [.[2], .[3], $h[.[1]], .[5]' 'then [.[2], .[3], "", .[5]'
-killed "a fingerprint without the files' hashes" p_moves moves
+mut_kill "V10 a fingerprint without the files' hashes" p_moves moves
 mutant v-session "$RVP" '[ -z "${!CI_SESSION_ENV:-}" ] || lines=0' ':'
-killed "lines printed inside a session" p_session silent
+mut_kill "V10 lines printed inside a session" p_session silent
 mutant v-moved "$RVP" '[ "$(ci_sha256_file "$T/snap/$i")" != "$sha" ]' 'false'
-killed "the shown copy not checked against the fingerprint" p_moved unreadable
+mut_kill "V10 the shown copy not checked against the fingerprint" p_moved unreadable
 CI="$CI_BEFORE_07"
