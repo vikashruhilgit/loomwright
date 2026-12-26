@@ -1,6 +1,7 @@
 # Unattended runs refuse to start when instruction files drift from the owner-approved baseline (run-start config check, part 3 of 3)
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1332
 
 **As the** owner (Vikash), whose runs obey my global `~/.claude/` instruction files, each project's `CLAUDE.md` / `AGENTS.md` / `.claude/` / `.agent/rules/`, and every loaded plugin's agents, commands and skills (any of which a plugin update or prompt adware can rewrite without a PR),
 **I want** the run-start config check from 08a to also compare those instruction files with a baseline I approved, and an owner-terminal `diff` that shows me the exact lines added since,
@@ -119,3 +120,9 @@ changelog.d/config-check-instruction-files.md
 - G2's separate `instruction-baseline.json` and `instruction-baseline.sh` are merged into the one approved-state file and script. G2's OQ-G11 (two approvals) is answered by the owner's single `approve`.
 - H4's Codex user-scope instruction files are deferred with the other Codex legs.
 - `settings.json` moves from G2's user-scope list to 08b's hook leg, so one file is judged once.
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-26T11:54:52Z
+- **Brief:** .supervisor/jobs/done/2026-12-26-config-check-instruction-files.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1332
