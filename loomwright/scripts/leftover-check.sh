@@ -174,8 +174,9 @@ while read -r pid pg age cpu cmd; do
 done <<<"$L"
 [ -n "$NAMED" ] || allow
 jq -n -c --arg l "$LIST" --arg p "$NAMED" --arg s "$HERE/leftover-check.sh" '{decision: "block", reason:
-  ("Still running, started by a command of yours, and the command that started it is gone:" + $l
- + "\nIf you do not need it, stop it: bash \"" + $s + "\" --stop" + $p + "\nIf you left it running on purpose, leave it; "
- + "this is said once. Then finish by repeating your previous message in full, any result block unchanged, because your "
+  ("Still running after the command that started it has gone:" + $l
+ + "\nThis is checked, not guessed: a command of this session started it, perhaps through a script or npx."
+ + "\nStop it now, unless you left it running on purpose: bash \"" + $s + "\" --stop" + $p + "\n(That command checks again and "
+ + "touches nothing else; this is said once.) Then finish by repeating your previous message in full, any result block unchanged, because your "
  + "next reply replaces it. Add one line on what you stopped or kept.")}' 2>/dev/null || allow
 exit 0
