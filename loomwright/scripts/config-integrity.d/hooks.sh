@@ -172,7 +172,7 @@ ci_leg_hooks_collect() {
   # One jq: the header record (the entries), then per entry its body, its key and its CI_HOOK_NP paths
   # (CI_RS-terminated). A body holding CI_RS or NUL is never emitted: that entry reads unreadable.
   if ! jq -j -n --argjson s "$CI_SETTINGS" --argjson skip "$skip" --arg root "$root" --arg home "${HOME:-}" \
-      --argjson np "$CI_HOOK_NP" "$(ci_jq_defs)$(ci_hook_jq_defs)"'
+      --argjson np "$CI_HOOK_NP" --arg want "${CI_WANT_TEXT:-0}" "$(ci_jq_defs)$(ci_hook_jq_defs)"'
     ($s | map(select(.source as $x | ($skip | any(. == $x)) | not))) as $ok
     | [$ok[] | .source as $src | (.doc.hooks // {}) | to_entries[] | .key as $ev | .value[]
         | (.matcher // null) as $m | (.hooks // [])[]
@@ -188,7 +188,8 @@ ci_leg_hooks_collect() {
     | map(. + {paths: ([.sw] + (.ab - [.sw]) + [range(0; $np) | ""])[0:$np]
                       | map(if . == "" then "" elif unsafe then "!" else . end),
                base: (if .nw == null then .type else (.nw | split("/") | last | basetok) end)}
-          | del(.nw, .sw, .ab))
+          | del(.nw, .sw, .ab)
+          | if $want == "1" and (.bad | not) then .show = .body else . end)
     | (map(del(.body, .key)) | tojson + "\u001e"),
       (.[] | (if .bad then "" else .body end) + "\u001e", (if .bad then "" else .key end) + "\u001e",
              (.bad as $b | .paths[] | (if $b then "" else . end) + "\u001e"))' > "$rec" 2>/dev/null; then
@@ -211,6 +212,7 @@ ci_leg_hooks_collect() {
                      record: ({source: $h.src, event: $h.ev, matcher: $h.m, type: $h.type, command_sha256: $bh,
                                script: (if $f[0] == null then null else {path: $h.paths[0], sha256: $f[0]} end)}
                               + (if ($more | length) > 0 then {files: $more} else {} end))}
+                    + (if $h.show == null then {} else {show: $h.show} end)
                     | tojson) end' 2>/dev/null)" || { _ci_bad tool jq failed; return 0; }
   while IFS="$CI_TAB" read -r k n w r; do
     case "$k" in

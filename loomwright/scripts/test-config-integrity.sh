@@ -48,6 +48,7 @@
 #                            that fails on it
 #   05-instructions          part 08c: the instruction leg, its baseline and `diff` (H2-H4, E1-E4, R1, R1b,
 #                            R2, R4, and R3's mutations below)
+#   07-review                `review --json`: the change list, its fingerprint, what it never prints or writes
 #
 # THE SEVEN MUTATIONS of R6 and the suite that pins each:
 #   (a)  an unreadable version treated as `ok`           — this suite (R1 garbage / fail / hang / no claude)
@@ -528,7 +529,7 @@ has "--help prints the header" "$OUT" "CONFIG_INTEGRITY_CHECK"
 
 # ---- the part-08b legs and the 08c instruction leg: test-config-integrity.d/<part>.sh, listed by name (never globbed) ----
 TCI_D="$HERE/test-config-integrity.d"
-TCI_PARTS="01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions 06-false-alarms"
+TCI_PARTS="01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions 06-false-alarms 07-review"
 for _tci_p in $TCI_PARTS; do
   if [ -f "$TCI_D/$_tci_p.sh" ] && [ -r "$TCI_D/$_tci_p.sh" ]; then
     # shellcheck source=/dev/null

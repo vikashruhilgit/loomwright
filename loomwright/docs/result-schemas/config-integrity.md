@@ -1,12 +1,12 @@
 ## CONFIG_INTEGRITY_CHECK (run-start config check, the approved-state file and `config_integrity_check`)
 
-The result `scripts/config-integrity.sh check` prints: the ONE run-start config check that the Supervisor INIT and every `/automate` PICK call before an unattended run starts, and that the SessionStart hook runs as an advisory. Part 08a judges two legs — the Claude Code CLI against the floor in `docs/cli-floor.json` (and the owner-approved version), and whether Loomwright's hooks loaded in this session. Part 08b adds four opt-in legs — every plugin, marketplace, MCP server and settings hook a session of the project will load, compared with what the owner approved; they judge only when the approved file is `present`. Part 08c adds the instruction files (the text an unattended run obeys), compared line by line with an owner-approved baseline: §"The instruction baseline". The script's header is the code-level authority for the surface table, the item kinds, the statuses, their precedence and the park reasons; this file is the contract for the keys. It also defines the approved-state file and the `config_integrity_check` session-log event.
+The result `scripts/config-integrity.sh check` prints: the ONE run-start config check that the Supervisor INIT and every `/automate` PICK call before an unattended run starts, and that the SessionStart hook runs as an advisory. Part 08a judges two legs — the Claude Code CLI against the floor in `docs/cli-floor.json` and whether Loomwright's hooks loaded in this session. Part 08b adds four opt-in legs — every plugin, marketplace, MCP server and settings hook a session of the project will load, compared with what the owner approved; they judge only when the approved file is `present`. Part 08c adds the instruction files (the text an unattended run obeys), compared line by line with an owner-approved baseline: §"The instruction baseline". The script's header is the code-level authority for the surface table, the item kinds, the statuses, their precedence and the park reasons; this file is the contract for the keys. It also defines the approved-state file and the `config_integrity_check` session-log event.
 
 > **Not a hook-validated result block.** A script's stdout. No hook validates it; the two drivers parse it fail-CLOSED (an empty or unrecognised answer reads `unreadable`).
 
 **Fail-CLOSED decision, fail-SAFE log.** Exit 0 = `match` | `absent`; exit 1 = a refusing status; exit 2 = a usage error (one stderr line). Anything the decision needs that cannot be read is `unreadable`, never `match` or `absent`. The session-log append is separate from the decision and never changes it.
 
-**No content.** The output, the log line and every park message carry kinds, names, versions, reason tokens, hashes and counts only — never the raw `claude --version` line, a hook's command text, an MCP server's `env` or header value, a line of an instruction file, or a value from a repo-relative file. The one exception is the owner's own terminal: `diff`, and `approve` there, print the added instruction lines. What `approve --confirm` stores is a different matter: whole copies of the covered files (§"The instruction baseline").
+**No content.** The output, the log line and every park message carry kinds, names, versions, reason tokens, hashes and counts only — never the raw `claude --version` line, a hook's command text, an MCP server's `env` or header value, a line of an instruction file, or a value from a repo-relative file. The exceptions are for the owner: `diff`, and `approve` in the owner's terminal, print the added instruction lines, and `review` prints changed lines and values outside a session (§"The review document"). What `approve --confirm` stores is a different matter: whole copies of the covered files (§"The instruction baseline").
 
 **Versioning.** `schema_version: 1`. A new key, item kind or leg is additive and keeps the version (`schema-versioning.md`); parts 08b and 08c add legs and item kinds this way. A client must ignore keys it does not know.
 
@@ -16,9 +16,10 @@ The result `scripts/config-integrity.sh check` prints: the ONE run-start config 
 config-integrity.sh check   [--project <root>] [--session-id <id>] [--json] [--report]
 config-integrity.sh approve [--project <root>] [--confirm]
 config-integrity.sh diff    [--project <root>]
+config-integrity.sh review  --json [--project <root>]
 ```
 
-`--json` prints the document below as one compact line; without it `check` prints text lines (`CONFIG_INTEGRITY_CHECK v1 status=<status>`, one line per leg, a `hosts:` line when `hosts` is not empty, `item:` / `advisory:` lines, the `REPO_REQUESTED_*` lines). `--report` is the SessionStart form: it appends nothing and writes nothing (it can never create `.supervisor/`); without `--json` it prints the `message` line on a refusing status and nothing otherwise. `--project` defaults to the cwd's run root (`run-root.sh`). `diff` is for the owner's terminal and writes nothing: its output and exit codes are in §"The instruction baseline".
+`--json` prints the document below as one compact line; without it `check` prints text lines (`CONFIG_INTEGRITY_CHECK v1 status=<status>`, one line per leg, a `hosts:` line when `hosts` is not empty, `item:` / `advisory:` lines, the `REPO_REQUESTED_*` lines). `--report` is the SessionStart form: it appends nothing and writes nothing (it can never create `.supervisor/`); without `--json` it prints the `message` line on a refusing status and nothing otherwise. `--project` defaults to the cwd's run root (`run-root.sh`). `diff` is for the owner's terminal and writes nothing: its output and exit codes are in §"The instruction baseline". `review` is for a program that shows the owner the changes, and writes nothing: §"The review document".
 
 ### The document
 
@@ -124,6 +125,45 @@ What is covered, where the names come from and the honest limits: the script hea
 An item: `{"kind": "instruction", "name": "<path>", "why": "instruction_lines_added", "scope": "user:claude", "lines_added": 1, "lines_removed": 0}`. `name` and `scope` are printed only as `[A-Za-z0-9._/@:+-]{1,200}`, else as `<unprintable-path>`.
 
 **`diff`** prints, per drifted file, `<why> <scope> <path>: +<n> -<n>`, each added line as `+ <line>` (every byte outside printable ASCII as `\xHH`, so an ANSI escape reads `\x1b`), then `removed lines: <n>`. Inside a Claude Code session it prints the count lines only and says to run it in a terminal. Exit 0 = everything was read, drift or not; 1 = something could not be read; 2 = a usage error.
+
+### The review document
+
+`review --json` prints ONE `CONFIG_INTEGRITY_REVIEW` v1 document as one compact line: every plugin, marketplace, MCP server, settings hook and instruction file that `approve` would record differently, and one fingerprint of the setup they belong to. The code is `config-integrity.d/review.sh`. It approves nothing and writes nothing (its own temp files are removed before it exits), appends no log line, uses no network and needs no session id. Exit 0 = everything was read, changes or not; 1 = something could not be read, or the document could not be built; 2 = a usage error.
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `schema_version` | integer | Always `1`; new keys are additive |
+| `status` | string | `none` (nothing would change) \| `changes` \| `unreadable` (exit 1) |
+| `review_id` | string \| null | The fingerprint, 64 hex digits. `null` when anything was unreadable, and inside a session |
+| `can_approve` | boolean | `true` when there is a `review_id` and at least one change that `approve` can record |
+| `lines` | string | `shown` \| `in_session` (names and counts only) \| `none` (the review could not start) |
+| `project`, `repo_key` | string \| null | The run root reviewed, and its key under `repos` |
+| `approved_file` | string | The states of the check's `approved_file` |
+| `cli` | object | `{approved, actual}` versions, each `null` when there is none. Shown for the record: a CLI update is no change here and refuses nothing |
+| `changes` | array | One object per change (below), the four legs first, then the instruction files |
+| `counts` | object | `changes`, `cannot_approve` (changes with that key set), `first_approval` (files named without their lines), `via_git` (project files git vouches for: not listed as changes) |
+| `unreadable` | array | `{kind, name, why}` for each thing that could not be read; `why` is a reason token, `moved` when a file changed while it was being read |
+
+One change:
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `kind`, `scope`, `name` | string | The item kind; `global` / `repo` for a leg item, the baseline scope for an instruction file; the check's item name, so the two can be matched |
+| `label` | string | The name as text, for a name the check prints as a placeholder. Equal to `name` inside a session |
+| `change` | string | `new` \| `changed` \| `removed` |
+| `refuses_run` | boolean | Whether `check` refuses an unattended run over it. `false` only for a removed leg item that is not Loomwright's own plugin root |
+| `cannot_approve` | string \| null | Why `approve` will not record it as it stands (`mcp_entry_unpinned`), else `null` |
+| `source` | string \| null | A leg item's settings, plugin or MCP source; `null` for an instruction file |
+| `entry` | string \| null | Instruction files only: `file` \| `symlink` (its text is the link's target), `null` for a removed one |
+| `added`, `removed` | array \| null | Lines `{text, masked[, cut: true]}`. For an instruction file its changed lines; for a leg item `<field>: <value>` lines of the fields that changed, a hook's command text included. `null` when not shown |
+| `lines_added`, `lines_removed`, `lines_omitted` | integer | All changed lines (fields, for a leg item), and how many of them are not in `added` / `removed` |
+| `not_shown` | string \| null | Why something the owner would want to see is not here: `in_session`; `first_approval` (no approved file yet, so every file is new); `approved_copy_missing` (the old text is gone: a file that changed is shown whole as `added`); `too_large` (over 1 MiB); `too_long` (over 2,000 lines on one side); `plugin_files` (a plugin's files are covered by its `content_hash` and not listed); `script_file` (the item names a script by path and hash, and its text is not here) |
+
+- **`review_id`** is the SHA-256 of one canonical JSON document of the run root's physical path, the repo key, every plugin, marketplace, MCP server and hook record (with its `cannot_approve` reason), and every covered instruction file (scope, path, hash, type, and whether git vouches for it). It describes the setup and not the difference from the approved file, so approving does not move it, and two projects have two. It moves when anything `check` compares moves. It leaves out what changes by itself and is never compared: the CLI version, a marketplace's `manifest_sha256` and this project's auto memory. `ci_review_id` is its one definition: a program treats it as an opaque string.
+- **The lines are the bytes fingerprinted.** Each instruction file is copied first, the copy must hash to the value in the fingerprint, and the lines come from the copy. A file that moved in between is `unreadable` (`moved`), with no `review_id`.
+- **`text` is untrusted.** Show it as text, never as markup, and never hand it to a model as instructions. Letters of any script, marks, digits, punctuation, symbols, spaces and tabs are printed as they are. Every other character (controls, right-to-left overrides, zero-width characters, odd spaces, variation selectors) and every byte that is not valid UTF-8 is printed as `\xHH`. A line over 2,000 characters is cut and has `cut: true`. Look-alike letters are not detected.
+- **`masked`** holds the `[start, end)` character positions (Unicode code points, not UTF-16 units) of text that may be a key, a token or a password, for the screen to cover. **It is a hint, not a guarantee.** It looks for named fields, known token shapes, URL passwords and long random strings, so a secret written in plain words is not found and some harmless strings are covered. The document itself holds the covered text: do not log or store it. An MCP server's `env` and header values are never read, only their names.
+- **Inside a session** (the host's session variable is set) it prints names and counts only, with no line, no raw name and no `review_id`. Honest limit: that variable is the only test, as for `diff`, so a program that clears it gets the full document. `review` is no approval, and knowing a `review_id` proves only that this command ran.
 
 ### The hooks-live marker
 
