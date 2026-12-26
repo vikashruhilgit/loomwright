@@ -199,6 +199,11 @@ instr_case; STUB_MODE=fail; rv; STUB_MODE=version; bad8 "the CLI version" cli:ve
 if [ "$(id -u)" != 0 ]; then instr_case; chmod 000 "$H/$CD/CLAUDE.md"; rv; chmod 644 "$H/$CD/CLAUDE.md"; bad8 "an instruction file" instruction:CLAUDE.md:unreadable; fi
 instr_case; mv "$FX_OWN/scripts/config-integrity.d/mcp.sh" "$TMP/mcp.away"; rv; mv "$TMP/mcp.away" "$FX_OWN/scripts/config-integrity.d/mcp.sh"
 bad8 "a missing part" tool:config-integrity.d/mcp.sh:missing
+# A project-scoped server with no repo key to record it under (`approve` refuses the same).
+instr_case; printf '{"mcpServers":{"p":{"command":"/bin/echo"}}}\n' > "$R/.mcp.json"
+RSL="$FX_OWN/scripts/resolve-egress-config.sh"; cp "$RSL" "$TMP/rsl.keep"; printf '#!/bin/bash\nexit 0\n' > "$RSL"
+rv; cp "$TMP/rsl.keep" "$RSL"
+bad8 "a project item with no repo key" project:repo_key:unreadable
 
 echo "== review V9: usage"
 new_case

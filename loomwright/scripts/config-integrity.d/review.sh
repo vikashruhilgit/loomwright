@@ -254,7 +254,6 @@ CI_EOF
     def legchange: .kind as $k
       | (if $k == "hook" and .show != null then .actual.command = .show else . end)
       | fields($k; .approved) as $a | fields($k; .actual) as $b
-      | ($k == "hook" and .change == "changed") as $hc
       | (if .change == "changed" then [($b - $a), ($a - $b)] else [$b, $a] end) as [$add, $rem]
       | {kind, scope, name, label: (.raw | shown), change, refuses_run: .refuses, cannot_approve: .refuse,
          source: (.actual.source // .approved.source // null | if type == "string" then shown else . end),
