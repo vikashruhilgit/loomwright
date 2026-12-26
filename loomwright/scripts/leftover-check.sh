@@ -80,8 +80,14 @@ not_listening() {
   if command -v lsof >/dev/null 2>&1; then
     l="$(lsof -nP -w -a -p "$(printf '%s\n' "$1" | paste -sd, -)" -iTCP -sTCP:LISTEN -Fp 2>/dev/null | sed -n 's/^p//p')"
   elif command -v ss >/dev/null 2>&1; then
-    l="$(ss -Hltnp 2>/dev/null)" || return 0
-    l="$(printf '%s\n' "$l" | grep -oE 'pid=[0-9]+' | cut -d= -f2)"
+    # a listening socket of this user without a pid could be any of them; other users' normally show none. `ss -e` prints
+    # no uid for root.
+    l="$(ss -Hltnpe 2>/dev/null)" || return 0
+    l="$(printf '%s\n' "$l" | env LC_ALL=C awk -v me="$(id -u)" '
+      !NF { next }
+      !/pid=[0-9]/ { u = 0; for (i = 1; i <= NF; i++) if ($i ~ /^uid:[0-9]+$/) u = substr($i, 5)
+                     if (u + 0 == me + 0) exit 1; next }
+      { while (match($0, /pid=[0-9]+/)) { print substr($0, RSTART + 4, RLENGTH - 4); $0 = substr($0, RSTART + RLENGTH) } }')" || return 0
   else return 0; fi
   printf '%s\n' "$1" | grep -vxF -e "${l:-none}"
 }

@@ -9,6 +9,8 @@
 #   Q. what is never named: a server that listens, an idle process that is no test, a process whose parent lives, a daemon
 #      that leads its own group, another session's leftover, one too young, one run from a loomwright/ scripts folder.
 #   B. a busy process that is no test runner is named. O. the output-file proof alone (no session id in the environment).
+#   N. no lsof, so ports come from `ss`: a listening socket of this user without a pid means "cannot tell", another user's
+#      does not; a pid that `ss` shows is a server.
 #   S. --stop refuses a server, another session's leftover and a pid that is no leftover.
 #   A. subagents: named to the agent whose Bash call started it; not when another agent had a call running too, nor when
 #      none of its own was.
@@ -98,6 +100,26 @@ echo "== B: busy, and the environment proof =="
 WITH_ENV=1 bash_call "$SID" "$T/b" 'python3 "$2/spin.py" >/dev/null 2>&1 & echo $! > "$1"'; P="$(cat "$T/b")"
 sleep 3   # fixed-sleep-ok: lets the busy stand-in use up measurable CPU time
 O="$(hook Stop "$SID")"; check $(named "$O" "$P"; echo $?) "a busy process that is no test runner, all output elsewhere, is named by its environment" "$O"
+kill -KILL "$P"
+
+echo "== N: no lsof, ports from ss =="
+mkdir "$T/bin"; for c in bash env ps awk grep sed cut paste sort tr id jq date find mkdir dirname cat; do ln -s "$(command -v "$c")" "$T/bin/$c"; done
+# the stand-in ss: the lines in $T/ss, with the uid/ino/sk details only when asked for them, as the real one does
+cat > "$T/bin/ss" <<EOF
+#!/bin/sh
+case "\$1" in -*e*) cat "$T/ss" ;; *) sed 's/ uid:.*//; s/ ino:.*//' "$T/ss" ;; esac
+EOF
+chmod +x "$T/bin/ss"; ME="$(id -u)"
+WITH_ENV=1 bash_call "$SID" "$T/n" 'python3 "$2/vitest.py" >/dev/null 2>&1 & echo $! > "$1"'; P="$(cat "$T/n")"
+ss_says() { printf 'LISTEN 0 128 127.0.0.1:%s 0.0.0.0:*%s ino:7 sk:1 <->\n' "$@" > "$T/ss"; }
+ss_says 80 " users:((\"x\",pid=1,fd=3)) uid:$ME" 81 " uid:$ME"
+O="$(PATH="$T/bin" hook Stop "$SID")"; check $([ "$O" = '{}' ]; echo $?) "this user's listening socket without a pid: cannot tell, nothing named" "$O"
+ss_says 80 " users:((\"x\",pid=1,fd=3),(\"y\",pid=$P,fd=3)) uid:$ME"
+O="$(PATH="$T/bin" hook Stop "$SID")"; check $([ "$O" = '{}' ]; echo $?) "the second pid on a socket's line is a server too" "$O"
+# another user: a uid that starts with this one, one that this one starts with, and root (no uid shown)
+OTHERS=(81 " uid:${ME}1"); [ "${#ME}" -lt 2 ] || OTHERS+=(82 " uid:${ME%?}"); [ "$ME" = 0 ] || OTHERS+=(22 "")
+ss_says 80 " users:((\"x\",pid=1,fd=3)) uid:$ME" "${OTHERS[@]}"
+O="$(PATH="$T/bin" hook Stop "$SID")"; check $(named "$O" "$P"; echo $?) "other users' sockets without a pid: the leftover is still named" "$O"
 kill -KILL "$P"
 
 echo "== A: subagents =="
