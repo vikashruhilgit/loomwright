@@ -717,6 +717,11 @@ sn_preflight_route() {
       return 0
     fi
     r="$(printf '%s' "$r" | "$JQ" -c --argjson o "$rest" '.overlaps = $o')"
+    # the report's citations also describe what was just dropped: from here on (the ask, its records, the parks) the
+    # text is built from the overlaps still standing, within sn_check_strings's one line of 2000 characters
+    cit="$(printf '%s' "$rest" | "$JQ" -r 'length as $n | (map("\(.ref): \(.paths | join(", "))") | join("; ") | gsub("\r"; " "))
+      | if length > 2000 then .[0:1960] + " … (cut; \($n) overlaps in all)" else . end')"
+    st_set preflight_citations "$cit"
   fi
   if [ "$c" = OVERLAP ] && ao="$(sn_preflight_append_only "$r")"; then
     # every overlapping path is one the owner declared append-only: not an overlap (sn_preflight_append_only)
