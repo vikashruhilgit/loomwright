@@ -75,14 +75,14 @@ O="$(CLAUDE_CODE_SESSION_ID="$SID" bash "$SUT" --stop "$P")"; RC=$?; check $([ "
 
 echo "== Q: what is never named =="
 bash_call "$SID" "$T/q" '
-python3 "$2/server.py" "$2/up" & echo $! > "$1"
+python3 "$2/server.py" "$2/up" vitest & echo $! > "$1"
 python3 "$2/idle.py" & echo $! >> "$1"
 python3 -c "import os,sys; os.setsid(); os.execvp(\"python3\", [\"python3\", sys.argv[1]])" "$2/vitest.py" & echo $! >> "$1"
 python3 "$2/loomwright/scripts/vitest.py" & echo $! >> "$1"
 until [ -e "$2/up" ]; do sleep 0.1; done
 '
 wait_for_cmd 10 test -e "$T/up"
-O="$(hook Stop "$SID")"; check $([ "$O" = '{}' ]; echo $?) "a listening server, an idle non-test, a daemon in its own group, a loomwright script" "$O"
+O="$(hook Stop "$SID")"; check $([ "$O" = '{}' ]; echo $?) "a listening server even under a test runner's name, an idle non-test, a daemon in its own group, a loomwright script" "$O"
 SRV="$(head -1 "$T/q")"; check $(alive "$SRV"; echo $?) "the server is still up"
 O="$(CLAUDE_CODE_SESSION_ID="$SID" bash "$SUT" --stop "$SRV" $$)"; RC=$?
 check $([ "$RC" = 1 ] && alive "$SRV" && printf '%s' "$O" | jq -Rse 'contains("it is a server") and contains("not a leftover")' >/dev/null; echo $?) "S: --stop leaves a server and a live process alone, and says why" "$O"
