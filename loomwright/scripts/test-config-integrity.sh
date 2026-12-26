@@ -34,9 +34,9 @@
 #   R7  hooks.json gains no leaf calling config-integrity.sh
 #   plus: status precedence, usage errors (exit 2), the log never creates .supervisor/, --help
 #
-# The part-08b legs (config-integrity.d/) are covered by the parts in test-config-integrity.d/, sourced
+# The 08b and 08c legs (config-integrity.d/) are covered by the parts in test-config-integrity.d/, sourced
 # by this file in TCI_PARTS order and sharing its helpers and counters (not separate suites). Each
-# part's header lists the acceptance ids of the 08b brief it covers:
+# part's header lists the acceptance ids of the brief it covers (08b, or 08c where it says so):
 #   01-plugins-marketplaces  the plugin / marketplace legs, the approve sections, the content hash and
 #                            its schema-doc fixture tree, the leg framework (H1-H3/H5/H6 plugin halves,
 #                            E2, R1 plugin / marketplace / settings sources, R2 (a) (b) (f), D1 hash basis)
@@ -46,6 +46,8 @@
 #                            settings hooks)
 #   04-errors-mutations      R2: each of the six mutations applied to a copy of the parts, and the case
 #                            that fails on it
+#   05-instructions          part 08c: the instruction leg, its baseline and `diff` (H2-H4, E1-E4, R1, R1b,
+#                            R2, R4, and R3's mutations below)
 #
 # THE SEVEN MUTATIONS of R6 and the suite that pins each:
 #   (a)  an unreadable version treated as `ok`           — this suite (R1 garbage / fail / hang / no claude)
@@ -60,6 +62,11 @@
 #   (f)  a driver's command seam honoured without HERMETIC_TEST_ENV=1
 #                                                        — test-supervisor-next-step.sh and
 #                                                          test-automate-next-step.d/16-config-integrity.sh
+# THE 08c MUTATIONS (its R3), each a real mutant in 05-instructions:
+#   (a)  an added instruction line printed by `check` or the log (the park text: test-supervisor-next-step.sh)
+#   (b)  the trusted-root names hard-coded instead of read from classify-risk.sh --trusted-root-list
+#   (c)  a clean file counted `via_git` though its blob differs from origin/<base>
+#   (d)  auto memory alone making `drift`
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -507,9 +514,9 @@ ci "$FLOOR" --help;                        eq "--help exit 0" 0 "$RC"
 has "--help prints the header" "$OUT" "CONFIG_INTEGRITY_CHECK"
 ( . "$CI"; declare -F ci_check >/dev/null ) && ok "sourcing defines the functions and runs nothing" || no "sourcing failed"
 
-# ---- the part-08b legs: test-config-integrity.d/<part>.sh, listed by name (never globbed) ----
+# ---- the part-08b legs and the 08c instruction leg: test-config-integrity.d/<part>.sh, listed by name (never globbed) ----
 TCI_D="$HERE/test-config-integrity.d"
-TCI_PARTS="01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations"
+TCI_PARTS="01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions"
 for _tci_p in $TCI_PARTS; do
   if [ -f "$TCI_D/$_tci_p.sh" ] && [ -r "$TCI_D/$_tci_p.sh" ]; then
     # shellcheck source=/dev/null

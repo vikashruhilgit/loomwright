@@ -43,6 +43,8 @@ fi
 #       drift` and the ONE Progress line `config-integrity: drift (plugin:vendor@fixmkt)` naming the first item;
 #       nothing in the run file or the instruction carries the hook's `--x`; the stub's argv only `--version`.
 #       The host's session variable (unset for approve) is read by NAME from config-integrity.sh, like the bare one
+#   C11 (part 08c) a drift on an instruction file at a nested path over 64 characters ⇒ the Progress line and the park
+#       message name that path whole; a space and backticks in a name are still dropped
 echo "-- CI. the run-start config check at PICK (config-integrity)"
 
 P16CI_FLOOR="$(jq -r '.min_cli // empty' "$HERE/../docs/cli-floor.json" 2>/dev/null)"
@@ -150,6 +152,16 @@ leg_p16ci_exit() {
   p16ci_pick
   p16ci_parked drift cli:version || { p16ci_msg "drift+exit 0"; return 1; }
 }
+# C11 — an instruction item's nested path reaches the line and the park whole; what no name token carries is dropped
+leg_p16ci_path_name() {
+  local p=.agent/skills/a-long-skill-name-for-the-cut/references/c++/notes-on-the-build.md
+  p16ci_case || { LEG_MSG="scratch"; return 1; }
+  p16ci_answer ci-drift-path 1 "$(p16ci_json drift instruction "$p \`x\`")" || { LEG_MSG="stub"; return 1; }
+  p16ci_pick
+  grep -qF -- "config-integrity: drift (instruction:${p}x)" "$CASE_RF" \
+    && printf '%s' "$NC_OUT" | jq -e --arg p "instruction:${p}x)" '.do == "park" and (tostring | contains($p))' >/dev/null 2>&1 \
+    || { p16ci_msg "nested path"; return 1; }
+}
 # C5 — the seam is honoured ONLY under HERMETIC_TEST_ENV=1
 leg_p16ci_seam_gated() {
   [ -n "$P16CI_BELOW" ] || { LEG_MSG="no version below the floor '$P16CI_FLOOR' to derive"; return 1; }
@@ -226,6 +238,7 @@ LEG_MSG=""; if leg_p16ci_park_resume; then ok "CI-C1 (H7): hooks_not_loaded ⇒ 
 LEG_MSG=""; if leg_p16ci_unreadable_cli; then ok "CI-C2 (R1): the real check on a CLI that exits non-zero or prints garbage ⇒ the park, config_integrity: unreadable"; else no "CI-C2: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p16ci_empty; then ok "CI-C3 (R2): an empty, unrecognised or unknown-status answer ⇒ the park, config_integrity: unreadable"; else no "CI-C3: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p16ci_exit; then ok "CI-C4 (R6(c)): a match answer with exit 1 parks unreadable (check:exit_1); a drift answer with exit 0 parks drift"; else no "CI-C4: $LEG_MSG"; fi
+LEG_MSG=""; if leg_p16ci_path_name; then ok "CI-C11 (08c): an instruction item's nested path keeps its slashes, its + and more than 64 characters in the Progress line and the park"; else no "CI-C11: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p16ci_seam_gated; then ok "CI-C5 (R6(f)): the seam set with HERMETIC_TEST_ENV unset is ignored — the real check ran and parked cli_below_min"; else no "CI-C5: $LEG_MSG"; fi
 LEG_MSG=""; if leg_p16ci_writer; then ok "CI-C6 (R4): current-set accepts config_integrity_refused + --config-integrity, refuses it without that reason / an unknown or passing value byte-unchanged, and --pause-reason null removes the line"; else no "CI-C6: $LEG_MSG"; fi
 p16ci_copy "runfile.sh CURRENT_PAUSE_ENUM" "$HERE/automate-helpers.d/runfile.sh" '^CURRENT_PAUSE_ENUM=".* config_integrity_refused '

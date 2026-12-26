@@ -2379,7 +2379,7 @@ hl_approve() {
 hl_dir() {
   local d; d="$(mktmp)"; mkdir -p "$d/scripts" "$d/docs"
   cp "$SCRIPT_DIR/run-root.sh" "$SCRIPT_DIR/guard-backstop.sh" "$SCRIPT_DIR/host-mode.sh" \
-    "$SCRIPT_DIR/config-integrity.sh" "$d/scripts/"
+    "$SCRIPT_DIR/config-integrity.sh" "$SCRIPT_DIR/classify-risk.sh" "$d/scripts/"
   cp -R "$SCRIPT_DIR/config-integrity.d" "$d/scripts/"
   cp "$SCRIPT_DIR/../docs/cli-floor.json" "$d/docs/"
   cp "$1" "$d/scripts/session-resume.sh"

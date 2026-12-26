@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # config-integrity.sh — THE run-start config check (part 08a: the `cli` and `hooks_loaded` legs; part
-# 08b: the opt-in legs of §LEGS, their code in config-integrity.d/) and
+# 08b: the opt-in legs of §LEGS, their code in config-integrity.d/; part 08c: the instruction files,
+# §INSTRUCTIONS) and
 # the owner-terminal `approve` of the one user-scope approved-state file. This header is the single
 # authority for the surface table, the item kinds, the statuses and the park reasons below; docs and
 # the two drivers point here and never restate them. Schema contract:
@@ -14,6 +15,7 @@
 # usage:
 #   config-integrity.sh check   [--project <root>] [--session-id <id>] [--json] [--report]
 #   config-integrity.sh approve [--project <root>] [--confirm]
+#   config-integrity.sh diff    [--project <root>]
 #
 # check — prints ONE CONFIG_INTEGRITY_CHECK v1 result (one compact JSON object with --json, else text
 #   lines). Exit 0 = `match` | `absent`; exit 1 = a refusing status; exit 2 = a usage error (unknown
@@ -44,9 +46,18 @@
 #   honoured ONLY when HERMETIC_TEST_ENV=1 (hermetic-test-env.sh); it never bypasses the session-variable test.
 #   Honest limit: a process that unsets that variable and allocates a pty can pass this check; it is a
 #   guard against a run approving itself by accident or by a plain command, not against a hostile host.
+#   In the owner's terminal (the same test) it also prints the added lines of each drifted instruction
+#   file, except for a scope with no baseline yet (one summary line; `diff` prints them); anywhere else,
+#   counts only.
+#
+# diff — the owner's read of the instruction drift: per drifted file `<why> <scope> <path>: +<n> -<n>`, each
+#   added line as `+ <line>` with every byte outside printable ASCII escaped (`\xHH`), then the
+#   removed-lines count. With the session variable (CI_SESSION_ENV) set it prints counts only and says to
+#   run it in a terminal. Writes nothing. Exit 0 = everything was read (drift or not); 1 = something could
+#   not be read; 2 = a usage error. Honest limit: a process that unsets that variable can read the lines.
 #
 # THE APPROVED FILE — `~/.claude/loomwright/approved-config.json`, mode 0600 (`umask 077` + temp +
-#   rename), `schema_version: 1`. Global sections (`cli`, plus one object per leg of CI_LEGS below,
+#   rename), `schema_version: 1`. (`instruction_baseline`, a separate top-level key: §INSTRUCTIONS.) Global sections (`cli`, plus one object per leg of CI_LEGS below,
 #   `<section>.<item name>` = the recorded item) and `repos.<repo-key>.<section>` objects for
 #   project-scoped items. The repo key is resolve-egress-config.sh's
 #   REPO_SLUG, so a lane clone (origin = the primary's URL) shares its primary's key. Keys this part
@@ -84,6 +95,12 @@
 #   | claude-code | mcp_server   | each loaded plugin root (plugin_mcp)      | `.mcp.json` `mcpServers`, then `.claude-plugin/plugin.json` `mcpServers` (an inline map, or `./…json` files) | https://code.claude.com/docs/en/mcp §Plugin-provided MCP servers; https://code.claude.com/docs/en/plugins-reference §mcpServers (2026-12-25) |
 #   | claude-code | hook         | each settings scope (see `source` rows)   | `hooks.<event>[].{matcher, hooks[]}` (`type`, `command` / `args`, or the handler's own fields) | https://code.claude.com/docs/en/hooks §Hook locations, §Hook handler fields, §Exec form and shell form (2026-12-25) |
 #   | claude-code | hook         | the file a command hook names             | its bytes (`script.sha256`; a symlink resolved, then hashed) | https://code.claude.com/docs/en/hooks §Reference scripts by path (2026-12-25) |
+#   | claude-code | instruction  | user dir: CLAUDE.md, rules/              | CI_INSTR_USER (below)       | https://code.claude.com/docs/en/memory §Choose where to put CLAUDE.md files, §User-level rules (2026-12-26) |
+#   | claude-code | instruction  | user dir: CLAUDE.local.md                | CI_INSTR_USER               | https://code.claude.com/docs/en/memory §How CLAUDE.md files load: read when the user dir is at or above the working directory (2026-12-26) |
+#   | claude-code | instruction  | user dir: agents/, commands/, skills/, output-styles/, workflows/ | CI_INSTR_USER | https://code.claude.com/docs/en/claude-directory (2026-12-26) |
+#   | claude-code | instruction  | user dir: projects/<project>/memory/     | report-only (auto memory)   | https://code.claude.com/docs/en/memory §Storage location (2026-12-26) |
+#   | claude-code | instruction  | each loaded plugin root                  | CI_INSTR_PLUGIN (below)     | https://code.claude.com/docs/en/plugins-reference §Plugin directory structure (2026-12-25) |
+#   | claude-code | instruction  | `<root>/`                                | `classify-risk.sh --trusted-root-list` | — (Loomwright's own trusted-root lists) |
 #   | codex       | host         | `~/.codex/`, `codex` on PATH              | presence only (`hosts.codex`; nothing parsed, codex never run) | — (Loomwright's own rule: Codex is not covered) |
 #   Named by the docs and NOT applied (each makes the judged set a superset, so it can only add
 #   refusals): a `managed-mcp.json` (exclusive control), `allowedMcpServers` / `deniedMcpServers` /
@@ -96,7 +113,10 @@
 #   (`--mcp-config`, an SDK host's in-process servers, the claude.ai connectors); a plugin's `.mcpb` /
 #   `.dxt` bundle or bundle URL (a bundle file under the root is covered by its content hash); hooks in
 #   skill or subagent frontmatter (covered only through their plugin's content hash, or not at all
-#   outside a plugin); `~/.claude.json` under a `CLAUDE_CONFIG_DIR`; and Codex (`hosts.codex`
+#   outside a plugin); `~/.claude.json` under a `CLAUDE_CONFIG_DIR`; instruction text the covered files only
+#   point to (an `@path` import, what a symlink points to), a managed CLAUDE.md, instruction files above the
+#   project root, subagent memory outside the project (the user dir's agent-memory/), an `autoMemoryDirectory`
+#   elsewhere and instruction files under a `CLAUDE_CONFIG_DIR`; and Codex (`hosts.codex`
 #   below — its plugins, marketplaces, MCP servers and hooks are not read).
 #
 # LEGS (the opt-in legs after `cli` / `hooks_loaded`: each judges ONLY when the approved file is
@@ -117,16 +137,70 @@
 #   but no longer loaded ⇒ `missing` — a `drift` item only for an item recorded `own: true` (Loomwright's
 #   own plugin root), else one advisory line and no refusal.
 #
+# INSTRUCTIONS (the instruction leg, `legs.instructions`: opt-in like §LEGS, but with its own line-level
+#   compare — config-integrity.d/instructions.sh `ci_instr_check`, not a CI_LEGS entry). It covers the files
+#   an unattended run obeys, in scopes:
+#     user:claude       the CI_INSTR_USER data list under the user dir, the one the claude_user_settings
+#                       file is in (settings files belong to the hooks leg). This project's auto memory
+#                       is listed here report-only: it never refuses.
+#     plugin:<id>       CI_INSTR_PLUGIN under each root the plugin leg loaded (its item names and
+#                       install paths, never a second enumeration). Keyed by id, not by path: an install path
+#                       carries the version, so a path key would make every update read as new files.
+#     repo:<repo key>   every TRACKED file under the root that matches an entry of `classify-risk.sh
+#                       --trusted-root-list` (THE source of those names; `.git/` left out): shared by every
+#                       checkout of the repo. An empty or odd listing is `unreadable`.
+#     repo:<repo key>@checkout-<id>   the untracked and gitignored files that match, keyed by THIS checkout
+#                       (<id> = 16 hex of the SHA-256 of the root's physical path), since they differ per
+#                       checkout: approving in one lane clone or worktree never touches another's. A file
+#                       that moves between the two (it became tracked, or untracked) is judged in its new
+#                       scope only. A failed `git ls-files` leaves every file to the checkout scope.
+#                       Honest limits: a checkout approves its own local files once, and a moved checkout
+#                       (a new path) re-approves them; tracked files still share one baseline, so two
+#                       checkouts at different commits can read each other's tracked files as changed or
+#                       removed unless they are via_git.
+#                       A directory below the root holding a `.git` entry that git opens as a repository of
+#                       its own (its own top level, a git dir that is not the root's) is another repo: not
+#                       covered, one advisory line. An empty, malformed or back-pointing `.git` takes nothing
+#                       out (taken by the fix-now pass under the owner's Fix-all answer; the owner may
+#                       reverse it). Honest limit: a file placed in a real nested repository inside a
+#                       session's own instruction dir is only named by that line.
+#   A symlink is compared by its target string and never followed (one advisory line), and by its TYPE: the
+#   baseline's `links` map names each approved symlink, so a file swapped for a link whose target string
+#   equals its bytes (or a link swapped for such a file) reads `instruction_lines_added`, never `same`.
+#   via_git — a project file never drifts when it is clean against HEAD (index, HEAD and the working bytes,
+#   no filter applied, are one blob) and that blob is the one at `origin/<base>`: it reached the base through
+#   a PR. <base> is read locally, a read-only subset of resolve-base-branch.sh's precedence (that script is the
+#   authority): `<root>/.supervisor/config.json` `.base_branch`, else origin/HEAD's target. Its origin/HEAD
+#   repair and `gh` steps are left out, so a check makes no network call and writes no ref. No base ⇒ nothing
+#   is via_git. A path `origin/<base>` lists whose blob cannot be read is `unreadable`. Honest limits: the
+#   local origin/<base> ref is trusted as it stands; the repo-local `.supervisor/config.json` `.base_branch`
+#   chooses WHICH branch counts as reviewed, so a run that can write that file and put a branch on origin
+#   (and fetch it) can make its own file read via_git — the check trusts the project's own config here, as
+#   resolve-base-branch.sh does; and a file deleted through a PR reads `instruction_removed` until one
+#   re-`approve`.
+#   The baseline — `instruction_baseline.<scope>.files{<path>: <sha256>}` in the approved file (+ `install_path`
+#   for a plugin scope) and the approved bytes in `config-integrity.d/<sha256>` beside that file (0600).
+#   The copies are the files WHOLE. The project scope holds `.mcp.json` and the project's settings files
+#   (settings.local.json included), which can carry tokens, so a copy may hold a secret; no copy is ever
+#   pruned, so a rotated secret stays in one until the owner deletes it by hand. `diff` and `approve` in the
+#   owner's terminal print such a line like any other.
+#   `approve` replaces each scope this run loads whole (via_git files included) and keeps every other
+#   scope. A file with no baseline entry reads `instruction_new`, so an approved file written before this leg
+#   existed reads `drift` until one re-`approve`.
+#   No line of any covered file reaches `check`, the log or a park: path tokens and counts only.
+#
 # ITEM KINDS (`items[]` = `{kind, name, why}` — names and reason tokens only, never content):
 #   cli           name `version` (why `below_min` | `changed` | `not_found` | `timeout` | `exit_nonzero`
 #                 | `no_version`) or `floor` (why `floor_unreadable`)
 #   hooks_loaded  name <the bare-mode variable, CI_BARE_ENV> (why `bare_session`) | `marker` (why `missing`) |
 #                 `session_id` (why `missing` | `malformed`) | `git_common_dir` (why `unresolvable`)
 #   approved_file name `approved-config.json` (why `malformed` | `unreadable`) | `HOME` (why `unset`)
-#   project       name `root` (why `missing`)
+#   project       name `root` (why `missing` | `unreadable` — a path the line basis cannot carry) |
+#                 `repo_key` (why `unreadable`: covered project files, but no repo key)
 #   tool          name `jq` (why `missing` | `failed` — present but could not build the result) |
-#                 `config-integrity.d/<part>.sh` | `ci_leg_<leg>_collect` (why `missing`) |
-#                 `mktemp` | `sha256` (why `failed`)
+#                 `config-integrity.d/<part>.sh` | `ci_leg_<leg>_collect` | `ci_instr_check` (why `missing`) |
+#                 `mktemp` | `sha256` | `find` | `git` | `classify-risk.sh` (its listing) |
+#                 `awk` | `tr` (the selection of the covered files) (why `failed`)
 #   plugin        name `<name>@<marketplace>` (an installed_plugins.json id) or `<manifest name>@plugin-dir`
 #                 (Loomwright's own root outside the store) | `own_root` (why `unlisted` | `changed` |
 #                 `missing` | `unreadable`); `changed` adds `approved_hash` / `actual_hash` (content_hash)
@@ -152,6 +226,12 @@
 #                 `known_marketplaces.json` | `.mcp.json` | `claude.json` | `<plugin id>:<file>` (a
 #                 plugin's MCP file) | `mcp_servers` / `hooks` (a leg's own read failed) (why
 #                 `unreadable` | `malformed`)
+#   instruction   name `<path relative to its scope root>`, or `<unprintable-path>` (the scope itself when a
+#                 plugin root is gone) (why `instruction_new` | `instruction_lines_added` — its content differs,
+#                 lines removed only included | `instruction_removed` | `unreadable` — the file, its blob at
+#                 origin/<base>, or the approved copy of its baseline hash); every item adds `scope`, a drift
+#                 item `lines_added` / `lines_removed`; an auto-memory item adds `report_only: true`, comes
+#                 last, and is never the cause of `status`
 #   A name read from user config is a printable token or `<unprintable-name>` (sources.sh `tok`).
 #   Items are listed worst status first, so `items[0]` names the cause of `status`.
 #
@@ -165,14 +245,15 @@
 #                     session after one 1 s re-read. NOT opt-in
 #   drift             the approved file pins a `cli.version` that differs from the running one (opt-in:
 #                     only when the approved file holds a `cli` item), or a leg item is `unlisted` /
-#                     `changed` / an own-root `missing` (opt-in: the approved file is `present`); the
-#                     only way past it is `approve`
+#                     `changed` / an own-root `missing`, or an instruction file is new, changed or removed
+#                     (opt-in: the approved file is `present`); the only way past it is `approve`
 #   absent            no approved file: proceeds with one advisory line naming `config-integrity.sh approve`
 #   match             everything read and matched
 #   Leg statuses: `legs.cli.status` ok | below_min | drift | unreadable | not_checked;
 #                 `legs.hooks_loaded.status` ok | not_loaded | unreadable | not_checked;
 #                 `legs.plugins.status`, `legs.marketplaces.status`, `legs.mcp_servers.status`,
-#                 `legs.hooks.status` (every CI_LEGS leg) ok | drift | unreadable | not_checked.
+#                 `legs.hooks.status` (every CI_LEGS leg) and `legs.instructions.status` (which adds
+#                 `via_git`, a count, once checked) ok | drift | unreadable | not_checked.
 #   hosts: `{}`, or `{codex: "not_covered"}` when the approved file is present and `~/.codex/` exists or
 #                 `codex` is on PATH (hooks.sh `ci_hosts_detect`; one advisory line, never a refusal).
 #
@@ -202,6 +283,10 @@ CI_CLI_DEADLINE_TICKS=50   # 5 s in 0.1 s ticks
 CI_SESSION_ENV=CLAUDECODE          # set in every Claude Code session's tool environment
 CI_BARE_ENV=CLAUDE_CODE_SIMPLE     # set by `claude --bare` (no plugin hooks load)
 CI_USER_REL=.claude/loomwright     # the user-scope Loomwright dir under HOME
+# The instruction files under the user dir (§INSTRUCTIONS; one doc row each in the surface table): THE user-scope
+# data list, `/` = the whole directory. The plugin list reuses its first entry, the host's memory file name.
+CI_INSTR_USER="CLAUDE.md CLAUDE.local.md agents/ commands/ skills/ rules/ output-styles/ workflows/"
+CI_INSTR_PLUGIN="${CI_INSTR_USER%% *} agents/ commands/ skills/ hooks/hooks.json"
 
 # shellcheck source=run-root.sh
 . "$CI_HERE/run-root.sh" 2>/dev/null || true
@@ -210,8 +295,9 @@ CI_USER_REL=.claude/loomwright     # the user-scope Loomwright dir under HOME
 
 # The legs (§LEGS) and the config-integrity.d/ parts that define them, each listed by name (never
 # globbed: a stray file there is never sourced). sources.sh first: the leg parts use its readers; the
-# mcp_servers leg reads the plugin leg's loaded roots, so `plugins` runs before it.
-CI_PARTS="sources plugins mcp hooks"
+# mcp_servers leg reads the plugin leg's loaded roots, so `plugins` runs before it. `instructions` is a
+# part but no CI_LEGS entry (§INSTRUCTIONS); it reads the plugin leg's roots too.
+CI_PARTS="sources plugins mcp hooks instructions"
 CI_LEGS="plugins:plugin marketplaces:marketplace mcp_servers:mcp_server hooks:hook"
 CI_PARTS_MISSING=""
 for _ci_part in $CI_PARTS; do
@@ -223,7 +309,7 @@ done
 unset _ci_part
 CI_HOSTS="{}"   # `hosts` of the result: a leg that detects a host it does not cover sets it
 
-ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm]\n' >&2; return 2; }
+ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm] | diff [--project <root>]\n' >&2; return 2; }
 
 # ci_sid_ok <id> — guard-backstop.sh's bs_valid_sid (the shape guard-arm.sh applies before an id is
 # used in a path) plus the `[A-Za-z0-9._:-]{1,128}` shape the /automate driver uses. A library that
@@ -248,16 +334,19 @@ CI_EOF
   [ $((10#$a3)) -ge $((10#$b3)) ]
 }
 
+# ci_sev <status> — sets CI_SEV and starts no subshell: ci_item runs once per item, and an approved file with no
+# instruction baseline makes an item of every covered file (`--report` runs under a 3 s limit).
+CI_SEV=0
 ci_sev() {
   case "$1" in
-    unreadable) echo 5 ;; cli_below_min) echo 4 ;; hooks_not_loaded) echo 3 ;; drift) echo 2 ;; *) echo 0 ;;
+    unreadable) CI_SEV=5 ;; cli_below_min) CI_SEV=4 ;; hooks_not_loaded) CI_SEV=3 ;; drift) CI_SEV=2 ;; *) CI_SEV=0 ;;
   esac
 }
 
 # Items: one `<sev>\t<status>\t<kind>\t<name>\t<why>[\t<extra>]` line each (tokens only — never
 # content). <extra> is an optional compact JSON object of additive item keys (hashes only).
 CI_ITEMS=""
-ci_item() { CI_ITEMS="${CI_ITEMS}$(ci_sev "$1")${CI_TAB}$1${CI_TAB}$2${CI_TAB}$3${CI_TAB}$4${5:+$CI_TAB$5}
+ci_item() { ci_sev "$1"; CI_ITEMS+="${CI_SEV}${CI_TAB}$1${CI_TAB}$2${CI_TAB}$3${CI_TAB}$4${5:+$CI_TAB$5}
 "; }
 
 # ci_read_cli — sets CI_CLI_ACTUAL (N.N.N) and returns 0, or sets CI_CLI_WHY and returns 1. One
@@ -303,7 +392,9 @@ ci_read_floor() {
 # ci_read_approved — sets CI_APPROVED (absent | present | malformed | unreadable | unset),
 # CI_APPROVED_CLI (the pinned version, empty when the file holds no `cli` item) and CI_APPROVED_DOC
 # (the one document, compact; `{}` unless present). Every CI_LEGS section, global and under each
-# `repos.<key>`, must be an object of objects.
+# `repos.<key>`, must be an object of objects, and `instruction_baseline` an object of
+# `{files: {<path>: <sha256>}[, links: {<path>: true}]}` objects. That key is left out of CI_APPROVED_DOC, which travels as ONE
+# argument (Linux caps one at 128 KiB): the instruction leg reads it from the file.
 CI_APPROVED=""; CI_APPROVED_CLI=""; CI_APPROVED_FILE=""; CI_APPROVED_DOC="{}"
 ci_read_approved() {
   local v secs="" l
@@ -322,7 +413,11 @@ ci_read_approved() {
       and ((has("cli") | not) or ((.cli | type) == "object" and ((.cli.version | type) == "string")))
       and ((has("repos") | not) or ((.repos | type) == "object" and ([.repos[] | type == "object" and secok(.)] | all)))
       and secok(.)
-    then "ok\t" + (.cli.version // "") + "\t" + tojson else empty end' "$CI_APPROVED_FILE" 2>/dev/null)" || v=""
+      and ((has("instruction_baseline") | not) or ((.instruction_baseline | type) == "object"
+           and ([.instruction_baseline[] | type == "object" and (.files | type) == "object"
+                 and ([.files[] | type == "string" and test("\\A[0-9a-f]{64}\\z")] | all)
+                 and ((has("links") | not) or ((.links | type) == "object" and ([.links[] | . == true] | all)))] | all)))
+    then "ok\t" + (.cli.version // "") + "\t" + (del(.instruction_baseline) | tojson) else empty end' "$CI_APPROVED_FILE" 2>/dev/null)" || v=""
   case "$v" in
     "ok$CI_TAB"*) v="${v#ok$CI_TAB}"; CI_APPROVED_CLI="${v%%"$CI_TAB"*}"; CI_APPROVED_DOC="${v#*"$CI_TAB"}" ;;
     *) CI_APPROVED=malformed; return 0 ;;
@@ -474,12 +569,13 @@ ci_leg_diff() {
 # ci_legs_check <root> — the legs' share of `check`: `not_checked` unless the approved file is present,
 # else every leg's `unreadable` items (once per kind:name), its `drift` items and its advisory lines.
 # Sets CI_LEGS_JSON (the `legs.<leg>` members), CI_LEGS_TEXT (one text line per leg), CI_LEGS_ADV.
+# The instruction leg (§INSTRUCTIONS) runs after them, in the same shape.
 CI_LEGS_JSON=""; CI_LEGS_TEXT=""; CI_LEGS_ADV=""
 ci_legs_check() {
   local root="$1" key="" l leg kind items st diff seen="|" bl k n w a b c d e
   CI_LEGS_JSON=""; CI_LEGS_TEXT=""; CI_LEGS_ADV=""
   if [ "$CI_APPROVED" != present ]; then
-    for l in $CI_LEGS; do
+    for l in $CI_LEGS instructions; do
       CI_LEGS_JSON="${CI_LEGS_JSON:+$CI_LEGS_JSON,}\"${l%%:*}\":{\"status\":\"not_checked\"}"
       CI_LEGS_TEXT="${CI_LEGS_TEXT}${l%%:*}: status=not_checked
 "
@@ -518,6 +614,17 @@ CI_EOF
   done <<CI_EOF
 $CI_LEG_ALL
 CI_EOF
+  if [ -n "$CI_PARTS_MISSING" ]; then
+    CI_INSTR_ST=unreadable   # the missing part is already an item, raised by the legs above
+  elif ! declare -F ci_instr_check >/dev/null 2>&1; then
+    CI_INSTR_ST=unreadable; ci_item unreadable tool ci_instr_check missing
+  else
+    ci_instr_check "$root" "$key"
+    CI_LEGS_ADV="${CI_LEGS_ADV}${CI_INSTR_ADV}"
+  fi
+  CI_LEGS_JSON="${CI_LEGS_JSON:+$CI_LEGS_JSON,}\"instructions\":{\"status\":\"$CI_INSTR_ST\",\"via_git\":${CI_INSTR_VIA:-0}}"
+  CI_LEGS_TEXT="${CI_LEGS_TEXT}instructions: status=$CI_INSTR_ST via_git=${CI_INSTR_VIA:-0}
+"
   # Hosts this check does not cover (hooks.sh): `hosts` + one advisory line, never a refusal.
   declare -F ci_hosts_detect >/dev/null 2>&1 && ci_hosts_detect
   return 0
@@ -610,7 +717,8 @@ ci_check() {
     unreadable) message="the run-start config check could not read $first_kind:$first_name ($first_why): unattended runs will refuse to start until it reads" ;;
     cli_below_min) message="Claude Code $CI_CLI_ACTUAL is older than the floor $floor: unattended runs will refuse to start — update Claude Code" ;;
     hooks_not_loaded) message="Loomwright's hooks are not loaded in this session ($first_name: $first_why): unattended runs will refuse to start — start Claude Code with the Loomwright plugin and without --bare" ;;
-    drift) message="config changed since you approved it: $(ci_plural "$n_drift") ($first_kind:$first_name $first_why) — run \`bash $CI_SELF approve\` in your terminal" ;;
+    drift) message="config changed since you approved it: $(ci_plural "$n_drift") ($first_kind:$first_name $first_why) — run \`bash $CI_SELF approve\` in your terminal"
+      case "$CI_TAB$sorted" in *"${CI_TAB}drift${CI_TAB}instruction${CI_TAB}"*) message="$message (\`diff\` there shows the added instruction lines)" ;; esac ;;
   esac
   [ -n "$message" ] && advisory="$message
 "
@@ -618,13 +726,24 @@ ci_check() {
   [ "$CI_APPROVED" = absent ] && advisory="${advisory}no approved config yet: run \`bash $CI_SELF approve\` in your own terminal to pin this setup (the CLI floor and the hooks check apply either way)
 "
   [ -n "$root" ] && rr="$(ci_repo_requested "$root")"
+  # Report-only findings join `items` here, after the decision, so none can become `status` or the message.
+  [ -z "${CI_RO_ITEMS:-}" ] || sorted="${sorted:+$sorted
+}${CI_RO_ITEMS%
+}"
 
-  out="$(jq -n -c --arg status "$status" --arg floor "$floor" --arg actual "$CI_CLI_ACTUAL" \
-    --arg cli_status "$cli_status" --arg hooks_status "$hooks_status" --arg items "$sorted" \
-    --arg advisory "$advisory" --arg rr "$rr" --arg approved "$CI_APPROVED" --arg message "$message" \
+  # The items AND the advisory lines travel on stdin, never as an argument: a first check after 08c can list
+  # hundreds of files, and one advisory line per symlink can pass the per-argument limit (128 KiB on Linux)
+  # or the whole argument limit. They are split at the one `\n<RS>\n` separator (RS = \036, a byte no item
+  # or advisory line carries: items are tokens, advisory lines name only printable tokens).
+  out="$(printf '%s\n\036\n%s' "$sorted" "$advisory" | jq -R -s -c --arg status "$status" --arg floor "$floor" --arg actual "$CI_CLI_ACTUAL" \
+    --arg cli_status "$cli_status" --arg hooks_status "$hooks_status" \
+    --arg rr "$rr" --arg approved "$CI_APPROVED" --arg message "$message" \
     --argjson legx "{$CI_LEGS_JSON}" --argjson hosts "$CI_HOSTS" '
     def lines($s): $s | split("\n") | map(select(length > 0));
-    {schema_version: 1, status: $status,
+    split("\n\u001e\n") as $parts
+    | $parts[0] as $items
+    | ($parts[1:] | join("\n")) as $advisory
+    | {schema_version: 1, status: $status,
      legs: ({cli: {floor: (if $floor == "" then null else $floor end),
                    actual: (if $actual == "" then null else $actual end),
                    status: $cli_status},
@@ -680,7 +799,7 @@ ci_log_append() {
 ci_check_no_jq() {
   local root="$1" sid="$2" why="${5:-missing}" msg legx="" l
   msg="the run-start config check could not read tool:jq ($why): unattended runs will refuse to start until it reads"
-  for l in $CI_LEGS; do legx="$legx,\"${l%%:*}\":{\"status\":\"not_checked\"}"; done
+  for l in $CI_LEGS instructions; do legx="$legx,\"${l%%:*}\":{\"status\":\"not_checked\"}"; done
   if [ "$3" = 1 ]; then
     printf '{"schema_version":1,"status":"unreadable","legs":{"cli":{"floor":null,"actual":null,"status":"not_checked"},"hooks_loaded":{"status":"not_checked"}%s},"hosts":{},"items":[{"kind":"tool","name":"jq","why":"%s"}],"advisory":["%s"],"repo_requested":[],"approved_file":"not_checked","message":"%s"}\n' "$legx" "$why" "$msg" "$msg"
   elif [ "$4" = 1 ]; then
@@ -709,9 +828,15 @@ ci_owner_terminal() {
   CI_OT_WHY="stdin is not a terminal"; return 1
 }
 
+# ci_git_env_clear — drops the inherited git variables that would make `git` answer for another repo than the
+# judged root (`cd` and `-C` do not override them). For a subshell only.
+ci_git_env_clear() {
+  unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE
+}
+
 ci_repo_key() { # <root> — resolve-egress-config.sh's REPO_SLUG (only that key is read)
   [ -n "$1" ] || return 0
-  (cd "$1" 2>/dev/null && bash "$CI_HERE/resolve-egress-config.sh" 2>/dev/null) | sed -n 's/^REPO_SLUG=//p' | head -n1
+  (ci_git_env_clear; cd "$1" 2>/dev/null && bash "$CI_HERE/resolve-egress-config.sh" 2>/dev/null) | sed -n 's/^REPO_SLUG=//p' | head -n1
 }
 
 ci_approve() {
@@ -771,9 +896,16 @@ $lplan"
   done <<CI_EOF
 $CI_LEG_ALL
 CI_EOF
+  if ! declare -F ci_instr_plan >/dev/null 2>&1 || ! ci_instr_plan "$root" "$key"; then
+    printf 'config-integrity: approve: an instruction source is unreadable; nothing to approve, nothing written\n' >&2
+    return 1
+  fi
+  [ -n "$CI_INSTR_PLAN" ] && plan="$plan
+$CI_INSTR_PLAN"
   printf 'approve: file %s\n' "$CI_APPROVED_FILE"
   printf 'approve: repo key %s\n' "${key:-none}"
   printf '%s\n' "$plan" | while IFS= read -r l; do printf 'approve: %s\n' "$l"; done
+  if ci_owner_terminal; then _ci_instr_show 1 1; else _ci_instr_show 0 1; fi
   [ -n "$root" ] && rr="$(ci_repo_requested "$root")"
   [ -n "$rr" ] && printf '%s\n' "$rr"
   if [ "$confirm" = 0 ]; then
@@ -800,6 +932,11 @@ CI_EOF
       .[$e.key] = (((.[$e.key] // {}) | with_entries(select((.value | type) != "object" or .value.own != true))) + $e.value.g)
       | if $key == "" or ($e.value.r == {} and .repos[$key] == null) then .
         else .repos[$key] = ((.repos[$key] // {}) + {($e.key): $e.value.r}) end)' 2>/dev/null)" || json=""
+  # The instruction leg: the approved copies first, then this run's baseline scopes (each replaced whole).
+  if [ -n "$json" ]; then
+    ci_instr_store || { printf 'config-integrity: approve: could not store the approved instruction files (one may have changed meanwhile); nothing written\n' >&2; return 1; }
+    json="$(printf '%s' "$json" | jq --slurpfile ib "$CI_INSTR_T/baseline.json" '.instruction_baseline = ((.instruction_baseline // {}) + $ib[0])' 2>/dev/null)" || json=""
+  fi
   [ -n "$json" ] || { printf 'config-integrity: approve: could not build the approved file; nothing written\n' >&2; return 1; }
   dir="${CI_APPROVED_FILE%/*}"
   tmp="$dir/.approved-config.json.tmp.$$"
@@ -818,9 +955,15 @@ ci_main() {
   case "$cmd" in
     check) ci_check "$@" ;;
     approve) ci_approve "$@" ;;
+    diff)
+      declare -F ci_diff >/dev/null 2>&1 || { printf 'config-integrity: diff: config-integrity.d/instructions.sh did not load\n' >&2; return 1; }
+      ci_diff "$@" ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$CI_SELF"; return 0 ;;
     *) ci_usage ;;
   esac
 }
 
-if [ "${BASH_SOURCE[0]}" = "$0" ]; then ci_main "$@"; exit $?; fi
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+  trap 'declare -F ci_instr_cleanup >/dev/null 2>&1 && ci_instr_cleanup' EXIT   # the instruction leg's scratch dir
+  ci_main "$@"; exit $?
+fi
