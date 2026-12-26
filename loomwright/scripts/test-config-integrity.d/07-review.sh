@@ -1,7 +1,7 @@
 # test-config-integrity.d/07-review.sh — `config-integrity.sh review --json` (config-integrity.d/review.sh): the
 declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone (it shares that runner's helpers and counters)" >&2; exit 2; }
 # changes `approve` would record, and the one fingerprint of them. Sourced by test-config-integrity.sh after
-# 06-false-alarms.sh; shares its helpers (01's fx_case / fx_approve / fx_check / jedit, 04's mutant, 05's
+# 06-false-alarms.sh; shares its helpers (00-shared.sh's fx_case / fx_approve / fx_check / jedit / mutant, 05's
 # instr_case) and counters. Never run standalone.
 #
 #   V1  read-only: no byte of HOME, the repo or its git dir changes; only `claude --version` runs

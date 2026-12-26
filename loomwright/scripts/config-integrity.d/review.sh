@@ -237,7 +237,7 @@ CI_EOF
   [ "$lines" = 1 ] || id=""
   printf '%s' "$bad" > "$T/bad"
   out="$(jq -n -R -c --arg id "$id" --arg lines "$lines" --arg root "$root" --arg key "$key" \
-      --arg approved "$CI_APPROVED" --arg acli "$CI_APPROVED_CLI" --arg cli "$CI_CLI_ACTUAL" \
+      --arg approved "$CI_APPROVED" --arg acli "$CI_APPROVED_CLI" --arg running "$CI_CLI_ACTUAL" \
       --argjson max "$CI_REVIEW_MAX_CHARS" --argjson maxl "$CI_REVIEW_MAX_LINES" --rawfile bad "$T/bad" \
       --argjson via "$(awk -F'\t' '$10 == "via" { n++ } END { print n + 0 }' "$T/find")" \
       "$(_ci_review_jq_defs)"'
@@ -283,7 +283,7 @@ CI_EOF
        lines: (if $lines == "1" then "shown" else "in_session" end),
        project: ($root | shown), repo_key: (if $key == "" then null else $key | shown end),
        approved_file: $approved,
-       cli: {approved: (if $acli == "" then null else $acli end), actual: (if $cli == "" then null else $cli end)},
+       cli: {approved: (if $acli == "" then null else $acli end), actual: (if $running == "" then null else $running end)},
        changes: $c,
        counts: {changes: ($c | length), cannot_approve: ([$c[] | select(.cannot_approve != null)] | length),
                 first_approval: ([$c[] | select(.not_shown == "first_approval")] | length), via_git: $via},

@@ -1,7 +1,7 @@
 # test-config-integrity.d/02-mcp.sh — the `mcp_server` leg of config-integrity.sh
 declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone (it shares that runner's helpers and counters)" >&2; exit 2; }
 # (config-integrity.d/mcp.sh) and its pinned-launcher rule. Sourced by test-config-integrity.sh after
-# 01-plugins-marketplaces.sh; shares its helpers (new_case, ci, jf, ok/no/eq/has/hasnt, and 01's
+# 01-plugins-marketplaces.sh; shares its helpers (new_case, ci, jf, ok/no/eq/has/hasnt, and 00-shared.sh's
 # fx_case, fx_approve, fx_check, item, jedit, r1, r1_approve, argv_only_version, sha_hex) and counters.
 # Never run standalone.
 #
@@ -41,7 +41,6 @@ mcp_case() {
 }
 CJ() { printf '%s' "$H/.claude.json"; }
 mitem() { printf '%s' "$OUT" | jq -c --arg n "$1" 'first(.items[] | select(.kind == "mcp_server" and .name == $n)) // empty'; }
-repo_key() { (cd "$R" && bash "$HERE/resolve-egress-config.sh" 2>/dev/null | sed -n 's/^REPO_SLUG=//p'); }
 MDEFS="$(CI_TAB="$(printf '\t')"; . "$HERE/config-integrity.d/sources.sh"; . "$HERE/config-integrity.d/mcp.sh"; ci_jq_defs; ci_mcp_jq_defs)"
 FP1="plugin:fixplug@fixmkt:fixdb"
 
