@@ -251,8 +251,9 @@ _ci_instr_tracked() (
 # prints those that are a checkout of their own: git opens the directory as a repository whose top level is
 # that directory itself and whose git dir is not <root>'s. An empty or malformed `.git` file, an empty `.git`
 # directory, or a gitfile that points back at <root>'s own git dir is no checkout: its files stay covered
-# (every failed read leaves the directory covered, so this fails toward judging). A subshell: the cleared git
-# variables are its own.
+# (every failed read leaves the directory covered, so this fails toward judging). That includes <root>'s own
+# git dir: when it cannot be resolved, a back-pointing gitfile cannot be told apart, so nothing is printed and
+# every candidate stays covered. A subshell: the cleared git variables are its own.
 _ci_instr_nested() (
   ci_git_env_clear
   export GIT_OPTIONAL_LOCKS=0 GIT_TERMINAL_PROMPT=0
@@ -263,6 +264,7 @@ _ci_instr_nested() (
       first=0
       own="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || own=""
       own="$(cd "$own" 2>/dev/null && pwd -P)" || own=""
+      [ -n "$own" ] || return 0
     fi
     case "$d" in *[[:cntrl:]]*) continue ;; esac
     here="$(cd "$1/$d" 2>/dev/null && pwd -P)" || continue
@@ -272,7 +274,7 @@ _ci_instr_nested() (
     top="$(cd "$top" 2>/dev/null && pwd -P)" || continue
     gd="$(cd "$gd" 2>/dev/null && pwd -P)" || continue
     [ "$top" = "$here" ] || continue
-    [ -n "$own" ] && [ "$gd" = "$own" ] && continue
+    [ "$gd" = "$own" ] && continue
     printf '%s\n' "$d"
   done
   return 0

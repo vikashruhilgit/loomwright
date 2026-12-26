@@ -327,6 +327,15 @@ nest_fake empty ': > "$R/fake-empty/.git"'
 nest_fake bogus 'printf "gitdir: /nowhere\n" > "$R/fake-bogus/.git"'
 nest_fake emptydir 'mkdir "$R/fake-emptydir/.git"'
 nest_fake backref 'printf "gitdir: %s\n" "$R/.git" > "$R/fake-backref/.git"'
+# The root's own git dir unreadable (its lookup forced to fail in a copy of the parts): a back-pointing `.git`
+# can no longer be told apart, so it still takes nothing out — the failed read leaves the directory covered.
+mutant 08c-noown config-integrity.d/instructions.sh \
+  'own="$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null)" || own=""' 'own="$(false)" || own=""'
+if [ -n "$MCI" ]; then
+  CI_KEEP_NOOWN="$CI"; CI="$MCI"
+  nest_fake backref-noown 'printf "gitdir: %s\n" "$R/.git" > "$R/fake-backref-noown/.git"'
+  CI="$CI_KEEP_NOOWN"; rm -rf "$TMP/mut-08c-noown"
+fi
 fx_check; eq "nested: control, the fakes removed: match" match "$(jf .status)"
 mkdir -p "$R/vendor/n"; printf 'mine\n' > "$R/vendor/n/claude.MD"
 fx_check; eq "nested control: a plain directory beside them is judged, its name in any case" instruction_new "$(iwhy "$RCK" vendor/n/claude.MD)"
