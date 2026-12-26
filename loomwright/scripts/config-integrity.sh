@@ -78,7 +78,7 @@
 #   |-------------|--------------|------------------------------------------|-----------------------------|---------------------------------------------------------|
 #   | claude-code | cli          | `claude --version` stdout, first line    | first `N.N.N` token         | `claude --help` / `claude --version` (2026-12-24)       |
 #   | claude-code | cli          | docs/cli-floor.json                      | `.min_cli` (the floor)      | https://code.claude.com/docs/en/hooks §onFailure + scripts/fixtures/onfailure-block-probe.json (2026-10-12) |
-#   | claude-code | cli          | the approved file (above)                | `.cli.version` (opt-in pin) | — (Loomwright's own file)                               |
+#   | claude-code | cli          | the approved file (above)                | `.cli.version` (recorded, never compared) | — (Loomwright's own file)                               |
 #   | claude-code | hooks_loaded | env of the checking process              | CI_BARE_ENV (below)         | `claude --help`, `--bare`: sets that variable to 1 and skips plugin hooks (2026-12-24) |
 #   | claude-code | hooks_loaded | `<git common dir>/loomwright/hooks-live/` | `<session_id>` marker file  | https://code.claude.com/docs/en/hooks §SessionStart (2026-12-24); written by session-resume.sh |
 #   | claude-code | plugin       | `~/.claude/plugins/installed_plugins.json` | `.version` 2, `.plugins["<name>@<mkt>"][]` `scope` `projectPath` `installPath` `version` | https://code.claude.com/docs/en/plugins/loading §Check which stage a plugin reached (2026-12-25) |
@@ -164,6 +164,8 @@
 #                       out (taken by the fix-now pass under the owner's Fix-all answer; the owner may
 #                       reverse it). Honest limit: a file placed in a real nested repository inside a
 #                       session's own instruction dir is only named by that line.
+#   A lane's own settings file (hooks.sh `ci_lane_file`: untracked, and exactly what `/automate` writes into a
+#   fresh lane for this plugin root) is no item of this leg or of the hook leg; anything else in it is.
 #   A symlink is compared by its target string and never followed (one advisory line), and by its TYPE: the
 #   baseline's `links` map names each approved symlink, so a file swapped for a link whose target string
 #   equals its bytes (or a link swapped for such a file) reads `instruction_lines_added`, never `same`.
@@ -190,7 +192,7 @@
 #   No line of any covered file reaches `check`, the log or a park: path tokens and counts only.
 #
 # ITEM KINDS (`items[]` = `{kind, name, why}` — names and reason tokens only, never content):
-#   cli           name `version` (why `below_min` | `changed` | `not_found` | `timeout` | `exit_nonzero`
+#   cli           name `version` (why `below_min` | `not_found` | `timeout` | `exit_nonzero`
 #                 | `no_version`) or `floor` (why `floor_unreadable`)
 #   hooks_loaded  name <the bare-mode variable, CI_BARE_ENV> (why `bare_session`) | `marker` (why `missing`) |
 #                 `session_id` (why `missing` | `malformed`) | `git_common_dir` (why `unresolvable`)
@@ -205,7 +207,7 @@
 #                 (Loomwright's own root outside the store) | `own_root` (why `unlisted` | `changed` |
 #                 `missing` | `unreadable`); `changed` adds `approved_hash` / `actual_hash` (content_hash)
 #   marketplace   name `<marketplace name>` (why `unlisted` | `changed` | `unreadable`); `changed` adds
-#                 `approved_hash` / `actual_hash` (manifest_sha256)
+#                 `approved_hash` / `actual_hash` (manifest_sha256); only its `source` is compared
 #   mcp_server    name `<server>` (user / local / project / managed: one per name, the highest scope's
 #                 definition) or `plugin:<plugin id>:<server>` (why `unlisted` | `changed` | `unreadable`
 #                 — a hashed file present but unreadable); every drift item adds `source`; `changed`
@@ -243,13 +245,12 @@
 #                     approved file too; the only way past it is updating Claude Code
 #   hooks_not_loaded  the bare-mode variable is set (a `--bare` session), or no hooks-live marker for the
 #                     session after one 1 s re-read. NOT opt-in
-#   drift             the approved file pins a `cli.version` that differs from the running one (opt-in:
-#                     only when the approved file holds a `cli` item), or a leg item is `unlisted` /
+#   drift             a leg item is `unlisted` /
 #                     `changed` / an own-root `missing`, or an instruction file is new, changed or removed
 #                     (opt-in: the approved file is `present`); the only way past it is `approve`
 #   absent            no approved file: proceeds with one advisory line naming `config-integrity.sh approve`
 #   match             everything read and matched
-#   Leg statuses: `legs.cli.status` ok | below_min | drift | unreadable | not_checked;
+#   Leg statuses: `legs.cli.status` ok | below_min | unreadable | not_checked;
 #                 `legs.hooks_loaded.status` ok | not_loaded | unreadable | not_checked;
 #                 `legs.plugins.status`, `legs.marketplaces.status`, `legs.mcp_servers.status`,
 #                 `legs.hooks.status` (every CI_LEGS leg) and `legs.instructions.status` (which adds
@@ -662,10 +663,7 @@ ci_check() {
     if [ -n "$floor" ] && ! ci_ver_ge "$CI_CLI_ACTUAL" "$floor"; then
       ci_item cli_below_min cli version below_min; cli_status=below_min
     fi
-    if [ "$CI_APPROVED" = present ] && [ -n "$CI_APPROVED_CLI" ] && [ "$CI_APPROVED_CLI" != "$CI_CLI_ACTUAL" ]; then
-      ci_item drift cli version changed
-      [ "$cli_status" = ok ] && cli_status=drift
-    fi
+    # The approved `cli.version` is a record, never a pin: an update of the CLI refuses nothing.
   else
     ci_item unreadable cli version "$CI_CLI_WHY"; cli_status=unreadable
   fi

@@ -186,9 +186,9 @@ eq "H5 that marketplace is unlisted" '{"kind":"marketplace","name":"extramkt","w
 fx_approve --confirm
 eq "H5 a declared, unfetched marketplace records manifest_sha256 null" null "$(jq -r '.marketplaces.extramkt.manifest_sha256' "$(AF)")"
 fx_check; eq "H5 after re-approve: match" match "$(jf .status)"
-printf ' ' >> "$MK/.claude-plugin/marketplace.json"
+jedit "$(KM)" '.fixmkt.source.repo = "example/moved"'
 fx_check
-eq "H5 the marketplace manifest changed: changed" '{"kind":"marketplace","name":"fixmkt","why":"changed"}' "$(item marketplace fixmkt)"
+eq "H5 the marketplace source changed: changed" '{"kind":"marketplace","name":"fixmkt","why":"changed"}' "$(item marketplace fixmkt)"
 argv_only_version "H5"
 
 echo "== 08b H6 (plugin half): one byte of the plugin's hook script ⇒ the plugin is changed"

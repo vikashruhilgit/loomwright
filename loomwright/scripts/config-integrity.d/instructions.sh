@@ -148,7 +148,7 @@ _ci_instr_scope() {
 # advisory line. A `.git` entry that is no such repository (empty, bogus, or pointing back at the root's
 # git dir) takes nothing out.
 _ci_instr_repo() {
-  local root="$1" key="$2" names rc scope="repo:$2" n0="$CI_INSTR_N" d ck
+  local root="$1" key="$2" names rc scope="repo:$2" n0="$CI_INSTR_N" d ck lane
   names="$(bash "$CI_HERE/classify-risk.sh" --trusted-root-list 2>/dev/null)"; rc=$?
   if [ "$rc" -ne 0 ] || [ -z "$names" ] || grep -qvE '^(anydepth|rootonly) [^[:space:]]+$' <<<"$names"; then
     _ci_instr_bad tool classify-risk.sh failed; return 0
@@ -212,10 +212,12 @@ _ci_instr_repo() {
   if [ -z "$ck" ]; then _ci_instr_bad project root unreadable; return 0; fi
   CI_INSTR_RS="$scope"; CI_INSTR_CS="$scope@checkout-$ck"
   _ci_instr_tracked "$root" < "$CI_INSTR_T/paths" > "$CI_INSTR_T/tracked" || : > "$CI_INSTR_T/tracked"
-  if ! env LC_ALL=C awk -v tp="$CI_INSTR_T/ptrk" -v up="$CI_INSTR_T/punt" '
+  lane="$(ci_lane_file "$root")" || lane=""
+  if ! env LC_ALL=C awk -v lane="$lane" -v tp="$CI_INSTR_T/ptrk" -v up="$CI_INSTR_T/punt" '
       BEGIN { printf "" > tp; printf "" > up }
       FILENAME == ARGV[1] { t[$0]; next }
-      { if ($0 in t) print > tp; else print > up }' "$CI_INSTR_T/tracked" "$CI_INSTR_T/paths"; then
+      # The untracked settings file of a lane (hooks.sh ci_lane_file) is not one the owner wrote.
+      { if ($0 in t) print > tp; else if ($0 != lane) print > up }' "$CI_INSTR_T/tracked" "$CI_INSTR_T/paths"; then
     _ci_instr_toolbad awk -; return 0
   fi
   printf 'S\t%s\t-\nS\t%s\t-\n' "$CI_INSTR_RS" "$CI_INSTR_CS" >> "$CI_INSTR_T/rows"
