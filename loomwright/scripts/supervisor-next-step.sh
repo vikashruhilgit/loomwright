@@ -901,6 +901,7 @@ sn_op_error() { # <phase> <error> <resolution> — Context-Keeper's record_error
 sn_block() {
   local t="$1"; shift
   printf '%s' "$t" | python3 -I -c 'import json, sys
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, sys.argv[1])
 from result_block_parser import find_last_named_block, parse_block
 name, block = find_last_named_block(sys.stdin.read(), sys.argv[2:])

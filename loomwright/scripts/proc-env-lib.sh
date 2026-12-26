@@ -13,6 +13,8 @@
 # Honest limit: macOS hides the environment of Apple's own binaries (/bin/bash, /bin/sleep, /usr/bin/perl), so those
 # are never returned there; node, a Homebrew or Xcode python and other installed programs are. Linux shows all of
 # this user's processes. So a miss is "not proven", never "not ours".
+# The macOS reader sees one line with a space between entries, so a value that contains spaces cannot be told from two
+# entries there: pass only a value without spaces (both callers do; a session id and a run mark have none).
 #
 # Readers: Linux /proc/<pid>/environ, else `ps -E` (macOS). LOOMWRIGHT_PEL_PROC (tests only) names another /proc; one that
 # does not exist picks the `ps -E` reader on any system. Portability: bash 3.2, BSD + GNU userland.

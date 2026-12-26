@@ -24,6 +24,7 @@ declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "
 #   R2  diff inside a session: counts only
 #   R3  the mutations (a)-(d), plus R1's empty listing and R1b's resolver call, each killed
 #   R4  no instruction file name outside the user-scope data list and comments
+#   nested config dirs: covered at any depth, and the covered set equals classify-risk.sh's own answer
 #   plus: a pre-08c approved file, a malformed baseline, approve's own printing, nested checkouts
 declare -F fx_case >/dev/null 2>&1 && declare -F mut_kill >/dev/null 2>&1 \
   || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh after 01-plugins-marketplaces.sh and 04-errors-mutations.sh, never standalone" >&2; exit 2; }
@@ -493,6 +494,28 @@ sums > "$TMP/s2"
 cmp -s "$TMP/s1" "$TMP/s2" && ok "--report and diff change no file in the repo, its git dir or HOME" || no "--report or diff wrote: $(diff "$TMP/s1" "$TMP/s2" | head -3)"
 eq "...and leave no scratch dir behind" "" "$(ls -A "$TMP/tmpd$N")"
 
+echo "== nested config dirs: the check covers exactly the paths classify-risk.sh calls trusted roots"
+# One corpus of planted files; each new covered file is an `instruction_new` item of the checkout scope. Its names must
+# be the corpus paths `classify-risk.sh --paths` reports as trusted-root: two matchers, one rule.
+STEP_PATHS="docs/arch/$CD/rules/x.md docs/arch/$CD/skills/s/SKILL.md docs/arch/$CD/settings.json docs/arch/$CD/commands/c.md
+$CD/agents/new.md docs/arch/CLAUDE.md docs/arch/REVIEW.md .agent/rules/n.json docs/.agent/rules/n.json docs/.mcp.json
+docs/dot-claude/rules/x.md docs/my$CD/rules/x.md docs/$CD-notes/x.md docs/arch/plain.md"
+probe_step() { # PV = the covered corpus paths, then `same` when the classifier names the same set
+  local p cls; instr_case; fx_approve --confirm
+  for p in $STEP_PATHS; do mkdir -p "$R/$(dirname "$p")"; printf 'x\n' > "$R/$p"; done
+  fx_check
+  PV="$(printf '%s' "$OUT" | jq -r --arg s "$RCK" '.items[] | select(.kind == "instruction" and .scope == $s and .why == "instruction_new") | .name' | env LC_ALL=C sort)"
+  printf '%s\n' $STEP_PATHS > "$TMP/step.paths"
+  cls="$(bash "${CI%/*}/classify-risk.sh" --paths "$TMP/step.paths" --root "$R" 2>/dev/null \
+    | jq -r '.reasons[] | select(startswith("trusted-root: ")) | ltrimstr("trusted-root: ")' | env LC_ALL=C sort)"
+  if [ "$(printf '%s' "$PV" | tr '[:upper:]' '[:lower:]' | env LC_ALL=C sort)" = "$cls" ]; then PV="$PV${NL}same"; else PV="$PV${NL}differs: $cls"; fi
+}
+STEP_WANT="$(printf '%s\n' ".agent/rules/n.json" "$CD/agents/new.md" "docs/arch/$CD/commands/c.md" "docs/arch/$CD/rules/x.md" \
+  "docs/arch/$CD/settings.json" "docs/arch/$CD/skills/s/SKILL.md" docs/arch/CLAUDE.md docs/arch/REVIEW.md | env LC_ALL=C sort)${NL}same"
+probe_step; eq "a nested config dir's files are covered, look-alikes are not, and the classifier agrees" "$STEP_WANT" "$PV"
+instr_case; fx_approve --confirm; mkdir -p "$R/cfg/rules" "$R/docs/arch"; printf 'x\n' > "$R/cfg/rules/x.md"; ln -s ../../cfg "$R/docs/arch/$CD"
+fx_check; eq "a nested config dir that is a symlink is covered by its bare path" instruction_new "$(iwhy "$RCK" "docs/arch/$CD")"
+
 echo "== 08c R4: the file names live in one list each"
 eq "R4 no instruction file name outside the user-scope data list and comments" "" \
   "$(grep -nE 'CLAUDE\.md|AGENTS\.md|REVIEW\.md' "$HERE/config-integrity.sh" "$HERE/config-integrity.d/instructions.sh" | grep -vE '^[^:]*:[0-9]+:[[:space:]]*#' | grep -vE ':CI_INSTR_USER="')"
@@ -533,6 +556,8 @@ mutant 08c-r1b "$IP5" '_ci_instr_base() {' "_ci_instr_base() {${NL}  bash \"$HER
 mut_kill "08c R1b the base resolved by resolve-base-branch.sh" probe_base "unset:0,same,no-gh plain:0,same,no-gh "
 mutant 08c-gd "$IP5" '  ci_git_env_clear || return 1' '  :'
 mut_kill "08c H4 the inherited git variables left in place" probe_gitdir "$GD_WANT"
+mutant 08c-nest "$IP5" 'index(p, n) == 1 || index(p, "/" n) > 0' 'index(p, n) == 1'
+mut_kill "08c a nested config dir's files left out of the covered set" probe_step "$STEP_WANT"
 rm -f "$BIN/gh"
 
 CI="$CI_BEFORE_05"

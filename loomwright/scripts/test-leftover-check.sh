@@ -70,7 +70,7 @@ O="$(hook Stop "$SID")"; check $(named "$O" "$P"; echo $?) "it is named at stop"
 check $(printf '%s' "$O" | jq -e --arg p "$P" '.reason | contains("--stop " + $p) and contains("repeating your previous message in full")' >/dev/null; echo $?) "with the command that stops it, and the request to repeat the message"
 check $([ "$(hook Stop "$SID")" = '{}' ]; echo $?) "it is said once"
 check $(alive "$P"; echo $?) "the hook itself stopped nothing"
-O="$(CLAUDE_CODE_SESSION_ID="$OTHER" bash "$SUT" --stop "$P")"; RC=$?; check $([ "$RC" = 1 ] && alive "$P"; echo $?) "S: --stop from another session refuses" "$O"
+O="$(CLAUDE_CODE_SESSION_ID="$OTHER" bash "$SUT" --stop "$P")"; RC=$?; check $([ "$RC" = 1 ] && alive "$P" && [ "${O#*alone: not proven}" != "$O" ]; echo $?) "S: --stop from another session answers not proven and stops nothing" "$O"
 O="$(CLAUDE_CODE_SESSION_ID="$SID" bash "$SUT" --stop "$P")"; RC=$?; check $([ "$RC" = 0 ] && wait_for_pid_gone "$P" 5; echo $?) "S: --stop from this session ends it" "rc=$RC $O"
 
 echo "== Q: what is never named =="
@@ -84,7 +84,8 @@ until [ -e "$2/up" ]; do sleep 0.1; done
 wait_for_cmd 10 test -e "$T/up"
 O="$(hook Stop "$SID")"; check $([ "$O" = '{}' ]; echo $?) "a listening server, an idle non-test, a daemon in its own group, a loomwright script" "$O"
 SRV="$(head -1 "$T/q")"; check $(alive "$SRV"; echo $?) "the server is still up"
-CLAUDE_CODE_SESSION_ID="$SID" bash "$SUT" --stop "$SRV" >/dev/null; RC=$?; check $([ "$RC" = 1 ] && alive "$SRV"; echo $?) "S: --stop refuses the server"
+O="$(CLAUDE_CODE_SESSION_ID="$SID" bash "$SUT" --stop "$SRV" $$)"; RC=$?
+check $([ "$RC" = 1 ] && alive "$SRV" && printf '%s' "$O" | jq -Rse 'contains("it is a server") and contains("not a leftover")' >/dev/null; echo $?) "S: --stop leaves a server and a live process alone, and says why" "$O"
 ( exec 1>"$T/$SID/tasks/live.output" 2>&1; python3 "$T/vitest.py" & echo $! > "$T/lp"; wait ) & sleep 1   # fixed-sleep-ok: gives the hook a live parent to see; the assertion is that nothing is named
 PIDS="$PIDS $(cat "$T/lp")"; O="$(hook Stop "$SID")"; check $([ "$O" = '{}' ]; echo $?) "a test whose parent is alive" "$O"
 kill -KILL "$(cat "$T/lp")"

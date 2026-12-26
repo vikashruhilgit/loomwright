@@ -4,7 +4,7 @@
 #
 # usage: leftover-check.sh                hook mode: the payload on stdin, one decision object on stdout
 #        leftover-check.sh --stop <pid>…  stop these processes, each only if this session started it (below) and it
-#                                         still is a leftover; anything else is refused and left alone
+#                                         still is a leftover; anything else is left alone, with the reason
 #
 # WHY: 2026-12-26 a time limit ended npx but not the test process under it. It ran on alone, parent pid 1, at 100% CPU
 # for 42 minutes, and nothing noticed.
@@ -23,7 +23,7 @@
 #                 - has the session's own Bash output file (`…/<session id>/tasks/<task>.output`) open for writing as
 #                   stdout or stderr, or
 #                 - carries CLAUDE_CODE_SESSION_ID=<session id> in its environment (proc-env-lib.sh).
-#                 Not proven ⇒ silently left alone.
+#                 Not proven ⇒ left alone: the hook does not name it, and --stop answers "not proven".
 # A SUBAGENT shares its session's id, so there one more thing must hold: the process started during a Bash call of THAT
 # agent, by its transcript, and during no Bash call of the main thread or another agent. Otherwise nothing is said here
 # and the main thread hears of it at its own stop.
@@ -127,6 +127,14 @@ during_bash() {
     | any(.[]; .s - 1 <= $at and $at <= ((.e // now) + 1)) | if . then empty else error("no") end' >/dev/null 2>&1
 }
 
+# why_not <pid>: why --stop leaves it alone
+why_not() {
+  if ! is_uint "$1" || ! ps -o pid= -p "$1" >/dev/null 2>&1; then echo "it is not running"
+  elif ! candidates 0 | grep "^$1 " >/dev/null; then echo "it is not a leftover (its parent lives, it is a daemon, or it is neither a test nor busy)"
+  elif ! not_listening "$1" | grep . >/dev/null; then echo "it is a server, or that could not be checked"
+  else echo "not proven: nothing shows that this session started it"; fi
+}
+
 [ -n "$HERE" ] && [ -r "$HERE/proc-env-lib.sh" ] && . "$HERE/proc-env-lib.sh" || allow
 
 if [ "${1:-}" = --stop ]; then
@@ -138,7 +146,7 @@ if [ "${1:-}" = --stop ]; then
       kill_tree "$p"
       if ps -o stat= -p "$p" 2>/dev/null | grep -v '^Z' >/dev/null; then echo "leftover-check: $p is still running"; rc=1
       else echo "leftover-check: stopped $p"; fi
-    else echo "leftover-check: left $p alone: it is gone, or not a leftover this session can be shown to have started"; rc=1; fi
+    else echo "leftover-check: left $p alone: $(why_not "$p")"; rc=1; fi
   done
   exit "$rc"
 fi

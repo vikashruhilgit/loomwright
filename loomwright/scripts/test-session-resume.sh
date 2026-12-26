@@ -2365,7 +2365,7 @@ hl_adv() { printf '%s/loomwright/hooks-advised' "$(git -C "$1" rev-parse --path-
 # hl_approve <home> <version> <repo> [<scripts dir>] — a full approved file in <home>, written by the real
 # owner-terminal `config-integrity.sh approve --confirm` (the TTY seam, honoured under HERMETIC_TEST_ENV=1
 # only) of <scripts dir> (default: this checkout's) for <repo>, with the stub `claude` answering <version>:
-# the CLI pin plus every opt-in leg's section (part 08b), so the only drift a case then makes is its own.
+# the CLI version plus every opt-in leg's section (part 08b), so the only drift a case then makes is its own.
 # A cli-only file would read every loaded plugin `unlisted` (a pre-08b approved file fails closed). The
 # check the hook runs must be the same <scripts dir>: its own root is one of the approved plugin roots.
 hl_approve() {
@@ -2373,6 +2373,11 @@ hl_approve() {
   ( cd "$3" && hl_clean CI_STUB_VERSION_LINE="$2" CONFIG_INTEGRITY_TTY_SEAM=tty \
       bash "$sd/config-integrity.sh" approve --project "$3" --confirm ) >/dev/null 2>&1 \
     || no "(hl) fixture: config-integrity.sh approve --confirm failed for $3"
+}
+# hl_drift <home> — one change after the approval: a marketplace added to the user's list (a CLI update is no drift).
+hl_drift() {
+  local p="$1/.claude/plugins"; mkdir -p "$p" "$1/driftmkt/.claude-plugin"; printf '{}\n' > "$1/driftmkt/.claude-plugin/marketplace.json"
+  printf '{"driftmkt":{"source":{"source":"github","repo":"example/driftmkt"},"installLocation":"%s"}}\n' "$1/driftmkt" > "$p/known_marketplaces.json"
 }
 # hl_dir <hook> — a scripts dir holding <hook> plus every sibling the marker and the advisory use (and
 # config-integrity.sh's config-integrity.d/ parts and ../docs/cli-floor.json), for mutants.
@@ -2596,7 +2601,7 @@ done
 # (hl7) E4: a drifted approved file ⇒ exactly one advisory line (item count + the approve command), once
 # per session, rc 0, on startup and (Section 1.8) on resume.
 r="$(new_repo)"; make_plugin_active "$r"
-HL_HOME="$(mktmp)"; hl_approve "$HL_HOME" "$HL_FLOOR" "$r"; HL_LINE="$HL_ABOVE (Claude Code)"
+HL_HOME="$(mktmp)"; hl_approve "$HL_HOME" "$HL_FLOOR" "$r"; hl_drift "$HL_HOME"; HL_LINE="$HL_ABOVE (Claude Code)"
 c="$(ctx_of "$(hl_run "$HOOK" "$r" "$(hl_payload startup hl7-a)")")"
 n="$(grep -cF -- "$HL_DRIFT_TXT" <<<"$c")"
 [ "$(lastrc)" = 0 ] && [ "$n" = 1 ] && grep -qF 'config-integrity.sh approve' < <(grep -F -- "$HL_DRIFT_TXT" <<<"$c") \
@@ -2621,7 +2626,7 @@ for hh in absent match; do
 done
 # (hl7) a repo the plugin never ran in (no .supervisor/) ⇒ no line even when drifted.
 r="$(new_repo)"
-HL_HOME="$(mktmp)"; hl_approve "$HL_HOME" "$HL_FLOOR" "$r"; : > "$HL_ARGV"
+HL_HOME="$(mktmp)"; hl_approve "$HL_HOME" "$HL_FLOOR" "$r"; hl_drift "$HL_HOME"; : > "$HL_ARGV"
 out="$(hl_run "$HOOK" "$r" "$(hl_payload startup hl7-n)")"
 [ "$(lastrc)" = 0 ] && [ -z "$out" ] && [ ! -s "$HL_ARGV" ] && [ ! -e "$r/.supervisor" ] \
   && ok "(hl7) no .supervisor/ ⇒ no line, the check never ran (no claude call), no .supervisor/ made" || no "(hl7) never-ran repo: out=[$out] argv=[$(cat "$HL_ARGV")]"
@@ -2629,7 +2634,7 @@ out="$(hl_run "$HOOK" "$r" "$(hl_payload startup hl7-n)")"
 sed '/# config-advisory: already shown this session$/d' "$HOOK" > "$BM/hl7.sh"
 if gate_mutant "$HOOK" "$BM/hl7.sh" "(hl7) once-per-session dedupe removed"; then
   d="$(hl_dir "$BM/hl7.sh")"; r="$(new_repo)"; make_plugin_active "$r"
-  HL_HOME="$(mktmp)"; hl_approve "$HL_HOME" "$HL_FLOOR" "$r" "$d"
+  HL_HOME="$(mktmp)"; hl_approve "$HL_HOME" "$HL_FLOOR" "$r" "$d"; hl_drift "$HL_HOME"
   hl_run "$d/session-resume.sh" "$r" "$(hl_payload startup hl7-m)" >/dev/null
   c="$(ctx_of "$(hl_run "$d/session-resume.sh" "$r" "$(hl_payload resume hl7-m)")")"
   grep -qF -- "$HL_DRIFT_TXT" <<<"$c" && ok "(hl7) mutant: without the dedupe the resume repeats the line — (hl7) turns red" || no "(hl7) dedupe mutant did not discriminate"

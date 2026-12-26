@@ -124,6 +124,12 @@ new_case() {
   : > "$ARGV"
 }
 mark() { mkdir -p "$MD" && : > "$MD/${1:-$S}"; }
+# drift_home / undrift_home — one change the approved file does not know: a marketplace added to the user's list.
+drift_home() {
+  mkdir -p "${UDIR%/*}/plugins" "$TMP/driftmkt/.claude-plugin"; printf '{}\n' > "$TMP/driftmkt/.claude-plugin/marketplace.json"
+  printf '{"driftmkt":{"source":{"source":"github","repo":"example/driftmkt"},"installLocation":"%s"}}\n' "$TMP/driftmkt" > "${UDIR%/*}/plugins/known_marketplaces.json"
+}
+undrift_home() { rm -f "${UDIR%/*}/plugins/known_marketplaces.json"; }
 APPROVED() { printf '%s' "$UDIR/approved-config.json"; }
 
 # ci <version line> <args...> — runs config-integrity.sh in $R with the stub answering <version line>;
@@ -194,10 +200,12 @@ eq "H3 same version reads match" match "$(jf .status)"
 eq "H3 match exit 0" 0 "$RC"
 eq "H3 match has no advisory" 0 "$(jf '.advisory | length')"
 ci "$ABOVE" check --session-id "$S" --json
-eq "H3 a later CLI reads drift" drift "$(jf .status)"
-eq "H3 drift exit 1" 1 "$RC"
-eq "H3 drift item" '{"kind":"cli","name":"version","why":"changed"}' "$(printf '%s' "$OUT" | jq -c '.items[0]')"
-eq "H3 drift cli leg status" drift "$(jf .legs.cli.status)"
+eq "H3 a later CLI: match, no item, the cli leg ok" "match 0 0 ok" "$(jf .status) $RC $(jf '.items | length') $(jf .legs.cli.status)"
+drift_home
+ci "$ABOVE" check --session-id "$S" --json
+eq "H3 a marketplace nobody approved reads drift, exit 1" "drift 1" "$(jf .status) $RC"
+eq "H3 drift item" '{"kind":"marketplace","name":"driftmkt","why":"unlisted"}' "$(printf '%s' "$OUT" | jq -c '.items[0] | {kind, name, why}')"
+undrift_home
 cp "$(APPROVED)" "$TMP/approved.before"
 EXTRA_ENV="HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty"
 ci "$ABOVE" approve
@@ -274,6 +282,7 @@ new_case; mark
 EXTRA_ENV="HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty"
 ci "$FLOOR" approve --confirm
 EXTRA_ENV=""
+drift_home
 listing() { find "$R" "$H" -print 2>/dev/null | env LC_ALL=C sort; }
 listing > "$TMP/before"
 : > "$TMP/stamp"
@@ -294,6 +303,7 @@ eq "E4 --report appended no log line" 0 "$(logn)"
 listing > "$TMP/after"
 cmp -s "$TMP/before" "$TMP/after" && ok "E4 --report created or removed nothing in the repo, its git dir or HOME" || no "E4 --report changed the file set: $(diff "$TMP/before" "$TMP/after" | head -5)"
 eq "E4 --report modified no file" "" "$(find "$R" "$H" -newer "$TMP/stamp" -print 2>/dev/null | head -5)"
+undrift_home
 ci "$FLOOR" check --report --session-id "$S"
 eq "E4 --report on match prints nothing" "" "$OUT"
 eq "E4 --report on match exits 0" 0 "$RC"
@@ -309,6 +319,7 @@ new_case; mark
 EXTRA_ENV="HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty"
 ci "$FLOOR" approve --confirm
 EXTRA_ENV=""
+drift_home
 printf '{"approved_config":{"cli":{"version":"%s"}},"approval_note":"CANARY_REPO_VALUE"}\n' "$ABOVE" > "$R/.supervisor/config.json"
 mkdir -p "$R/.agent"; printf '{"schema_version":1,"cli":{"version":"%s"}}\n' "$ABOVE" > "$R/.agent/approved-config.json"
 ci "$ABOVE" check --session-id "$S" --json
@@ -445,6 +456,7 @@ eq "the lesser item is still listed" below_min "$(jf '.items[1].why')"
 EXTRA_ENV="$BARE_ON"; ci "$BELOW" check --json --session-id "$S"; EXTRA_ENV=""
 eq "cli_below_min > hooks_not_loaded" cli_below_min "$(jf .status)"
 EXTRA_ENV="HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty"; ci "$FLOOR" approve --confirm; EXTRA_ENV=""
+drift_home
 EXTRA_ENV="$BARE_ON"; ci "$ABOVE" check --json --session-id "$S"; EXTRA_ENV=""
 eq "hooks_not_loaded > drift" hooks_not_loaded "$(jf .status)"
 ci "$ABOVE" check --json --session-id "$S"
@@ -516,7 +528,7 @@ has "--help prints the header" "$OUT" "CONFIG_INTEGRITY_CHECK"
 
 # ---- the part-08b legs and the 08c instruction leg: test-config-integrity.d/<part>.sh, listed by name (never globbed) ----
 TCI_D="$HERE/test-config-integrity.d"
-TCI_PARTS="01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions"
+TCI_PARTS="01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions 06-false-alarms"
 for _tci_p in $TCI_PARTS; do
   if [ -f "$TCI_D/$_tci_p.sh" ] && [ -r "$TCI_D/$_tci_p.sh" ]; then
     # shellcheck source=/dev/null
