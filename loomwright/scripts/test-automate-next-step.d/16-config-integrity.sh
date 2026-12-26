@@ -183,7 +183,7 @@ leg_p16ci_bare() {
 }
 # C10 — the app-upgrade case (part 08b): an approved HOME, then a vendor plugin + a SessionStart hook ⇒ drift
 leg_p16ci_app_upgrade() {
-  local up="$HERE/fixtures/config-integrity/app-upgrade.sh" af st
+  local up="$HERE/fixtures/config-integrity/app-upgrade.sh" af st out
   p16ci_case || { LEG_MSG="scratch"; return 1; }
   p16ci_marker || { LEG_MSG="marker not written"; return 1; }
   af="$CASE_DIR/seams.p16ci-approve"; cp "$P16CI_SF" "$af" || { LEG_MSG="seams copy"; return 1; }
@@ -191,8 +191,10 @@ leg_p16ci_app_upgrade() {
   bash "$up" home "$CASE_HOME" "$CASE_DIR/ci-up" >/dev/null 2>&1 || { LEG_MSG="fixture home"; return 1; }
   in_case "$DRIVER" "$af" bash "$HERE/config-integrity.sh" approve --project "$CASE_ROOT" --confirm >/dev/null 2>&1 \
     || { LEG_MSG="approve --confirm failed"; return 1; }
-  st="$(in_case "$DRIVER" "$af" bash "$HERE/config-integrity.sh" check --project "$CASE_ROOT" --session-id "$P_SID" --json 2>/dev/null | jq -r '.status' 2>/dev/null)"
-  [ "$st" = match ] || { LEG_MSG="the control check after approve read '$st', not match"; return 1; }
+  out="$(in_case "$DRIVER" "$af" bash "$HERE/config-integrity.sh" check --project "$CASE_ROOT" --session-id "$P_SID" --json 2>"$CASE_DIR/control.err")"
+  st="$(jq -r '.status' <<<"$out" 2>/dev/null)"
+  # The plugin root judged here is this live checkout: name the items, and any file newer than the approval.
+  [ "$st" = match ] || { LEG_MSG="the control check after approve read '$st', not match: items $(jq -c '.items' <<<"$out" 2>/dev/null) stderr '$(head -c 300 "$CASE_DIR/control.err")' newer than the approval: $(find "$HERE/.." -name .git -prune -o -newer "$af" -print 2>/dev/null | head -n 10 | tr '\n' ' ')"; return 1; }
   bash "$up" upgrade "$CASE_HOME" "$CASE_DIR/ci-up" >/dev/null 2>&1 || { LEG_MSG="the upgrade"; return 1; }
   p16ci_pick
   p16ci_parked drift 'plugin:vendor@fixmkt' && ! grep -qF -- '--x' "$CASE_RF" && ! grep -qF -- '--x' <<<"$NC_OUT$NC_ERR" \

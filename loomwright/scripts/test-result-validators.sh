@@ -274,6 +274,7 @@ import io
 import json
 import sys
 
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, sys.argv[1])
 import result_block_parser as R
 
@@ -4130,6 +4131,7 @@ assert_fail "L11-regression launch-pad-runner: recap only -> missing LAUNCH_PAD_
 # L12 parser unit: a prose mention is not a block; a header line is.
 if python3 - "$SCRIPT_DIR" <<'PY'
 import sys
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, sys.argv[1])
 import result_block_parser as R
 cases = [

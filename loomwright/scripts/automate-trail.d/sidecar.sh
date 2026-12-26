@@ -9,6 +9,7 @@ sidecar_check() {
   out="$(python3 - "$HERE" "$path" <<'PY' 2>/dev/null
 import sys
 here, path = sys.argv[1], sys.argv[2]
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, here)
 
 def say(msg):

@@ -93,6 +93,10 @@
 #      nothing on PATH, outside a git repo, from a cwd seeded with files (R2); a name added to either list of a
 #      COPY is printed with no other edit (R3 / R4); mutation controls RM1 (the rootonly print line deleted ⇒ R1 red) and RM2
 #      (the any-depth read replaced by the literal names ⇒ R3 red while R1 stays green)
+#   S. the project config dir at any depth: every kind of file in a nested one is listed (S1), in both modes (S1b);
+#      delete / rename (S2), case (S3) and symlink (S4) shapes; a risk.json in the PR cannot switch it off (S5);
+#      look-alikes are not listed (S6); the root one still is (S7); --trusted-root-list prints the entry (S8), which
+#      config-integrity.sh reads; mutation controls SM1 (no nested files) and SM2 (no bare path)
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -192,6 +196,17 @@ mk_branch tr-nested-mcp    'mkdir -p sub && printf "{}\n" > sub/.mcp.json'
 mk_branch tr-nested-verify 'mkdir -p sub/.agent && printf "{}\n" > sub/.agent/verify.json'
 mk_branch tr-nested-selvedge 'mkdir -p sub && printf "{}\n" > sub/selvedge.json'
 # Symlink shapes: the diff names only the link itself (mode 120000), never a path under it.
+# The config dir at depth (S): the host loads a nested one's rules, CLAUDE.md and skills when a file beside it is read,
+# and everything in it (settings, hooks, commands, agents) in a session started there.
+TR_CDIR="$(dirname "$TR_CDIR_FILE")"
+mk_branch base-ncd "mkdir -p docs/arch/$TR_CDIR/rules && printf 'v1\n' > docs/arch/$TR_CDIR/rules/x.md"
+mk_branch tr-ncd-files "for f in rules/x.md rules/sub/y.md skills/s/SKILL.md commands/c.md agents/a.md settings.json settings.local.json output-styles/o.md; do mkdir -p \"docs/arch/$TR_CDIR/\$(dirname \$f)\" && printf 'x\n' > \"docs/arch/$TR_CDIR/\$f\"; done; git add -f docs/arch"   # -f: a user-level gitignore may hide settings.local.json
+mk_branch tr-ncd-case  "d=docs/arch/$(printf '%s' "$TR_CDIR" | tr '[:lower:]' '[:upper:]')/Rules && mkdir -p \"\$d\" && printf 'x\n' > \"\$d/X.md\""
+mk_branch tr-ncd-link  "mkdir -p docs/arch cfg/rules && printf 'x\n' > cfg/rules/x.md && ln -s ../../cfg docs/arch/$TR_CDIR"
+mk_branch tr-ncd-off   "mkdir -p docs/arch/$TR_CDIR/rules .agent && printf 'x\n' > docs/arch/$TR_CDIR/rules/x.md && printf '{\"schema_version\":1,\"paths\":[],\"exclude\":[\"docs/**\"]}\n' > .agent/risk.json"
+mk_from base-ncd tr-ncd-del "git rm -q docs/arch/$TR_CDIR/rules/x.md"
+mk_from base-ncd tr-ncd-mv  "git mv docs/arch/$TR_CDIR/rules/x.md docs/arch/x.md"
+mk_branch tr-ncd-lookalike "for d in docs/dot-claude/rules docs/my$TR_CDIR/rules docs/$TR_CDIR-notes/rules docs/claude/rules docs/rules; do mkdir -p \"\$d\" && printf 'x\n' > \"\$d/x.md\"; done; printf 'x\n' > docs/x$TR_CDIR"
 mk_branch tr-cdir-symlink  'mkdir -p cfg && printf "{}\n" > cfg/settings.json && ln -s cfg "$(dirname '"$TR_CDIR_FILE"')"'
 mk_branch tr-agent-symlink 'mkdir -p agentcfg/rules && printf "{}\n" > agentcfg/rules/p.json && printf "{}\n" > agentcfg/verify.json && ln -s agentcfg .agent'
 mk_branch tr-rules-symlink 'mkdir -p .agent rulescfg && printf "{}\n" > rulescfg/p.json && ln -s ../rulescfg .agent/rules'
@@ -785,10 +800,10 @@ if mutant show-silent sed 's/^    emit_unclassifiable "git_failed" "base risk.js
 else
   no "L6 mutant not gated"
 fi
-# L7 — delete the exact-path arm ⇒ the bare symlinked config dir (J10a) escapes.
+# L7 — delete the root-only exact-path arm ⇒ the bare symlinked rules dir (J10c) escapes. (J10a's config dir is SM2's.)
 if mutant no-exact grep -v '^    case "\$1" in "\$m") return 0 ;; esac$'; then
-  mrun main tr-cdir-symlink
-  [ "$(j '.high_risk')" = "false" ] && ok "L7 (mutant) exact-path arm deleted ⇒ the config-dir symlink reads false — J10a is live" || no "L7 mutant not discriminated ($OUT)"
+  mrun main tr-rules-symlink
+  [ "$(j '.high_risk')" = "false" ] && ok "L7 (mutant) exact-path arm deleted ⇒ the .agent/rules symlink reads false — J10c is live" || no "L7 mutant not discriminated ($OUT)"
 else
   no "L7 mutant not gated"
 fi
@@ -1577,6 +1592,51 @@ if q_mutant r-literal flip 'for w in $TRUSTED_ROOT_ANYDEPTH; do printf' "for w i
   r_added "$MS" TRUSTED_ROOT_ANYDEPTH anydepth; RC=$?
   [ "$RC" -eq 1 ] && ok "RM2 (mutant) the any-depth read replaced by the literal names ⇒ R3 goes red — live" || no "RM2 (mutant) R3 not discriminated (rc=$RC $OUT)"
 else no "RM2 mutant not gated"; fi
+}
+
+# =============================================================================
+echo "== S. the config dir at any depth — a nested one is a trusted root like the root one =="
+s_hits() {  # s_hits <script> <base> <head> — 0 iff --trusted-root prints exactly the paths on stdin (one per line, any order)
+  local want; want="$(sort)"
+  OUT="$(cd "$ELSEWHERE" && bash "$1" --trusted-root "$2" "$3" --root "$R" 2>/dev/null)"
+  [ "$(printf '%s' "$OUT" | jq -r '.trusted_root[]' 2>/dev/null | sort)" = "$want" ]
+}
+S_N="docs/arch/$TR_CDIR"
+s1() { s_hits "$1" main tr-ncd-files <<EOF
+$S_N/agents/a.md
+$S_N/commands/c.md
+$S_N/output-styles/o.md
+$S_N/rules/sub/y.md
+$S_N/rules/x.md
+$S_N/settings.json
+$S_N/settings.local.json
+$S_N/skills/s/skill.md
+EOF
+}
+s4() { s_hits "$1" main tr-ncd-link <<<"$S_N"; }
+s1 "$S" && ok "S1 rules, skills, commands, agents, settings and output styles in a nested config dir ⇒ each listed" || no "S1 ($OUT)"
+tr_case "S1b the same rules file in the refs mode (merge gate)" main tr-ncd-off "trusted-root: $S_N/rules/x.md"
+s_hits "$S" base-ncd tr-ncd-del <<<"$S_N/rules/x.md" && ok "S2 a nested rules file deleted ⇒ listed" || no "S2 ($OUT)"
+s_hits "$S" base-ncd tr-ncd-mv <<<"$S_N/rules/x.md" && ok "S2b ...and renamed out of the config dir ⇒ its old path listed" || no "S2b ($OUT)"
+s_hits "$S" main tr-ncd-case <<<"$S_N/rules/x.md" && ok "S3 an upper-case spelling ⇒ listed (a case-insensitive disk loads it)" || no "S3 ($OUT)"
+s4 "$S" && ok "S4 a nested config dir that is a symlink ⇒ its bare path" || no "S4 ($OUT)"
+s_hits "$S" main tr-ncd-off < <(printf '%s\n' .agent/risk.json "$S_N/rules/x.md") \
+  && ok "S5 the PR also adds a risk.json with an exclude for that folder ⇒ still listed (nothing in a PR switches it off)" || no "S5 ($OUT)"
+OUT="$(cd "$ELSEWHERE" && bash "$S" --trusted-root main tr-ncd-lookalike --root "$R" 2>/dev/null)"
+[ "$(trl)" = "[]" ] && ok "S6 look-alike folders (dot-claude, a prefixed or suffixed name, claude, plain rules) ⇒ none listed" || no "S6 ($OUT)"
+s_hits "$S" main tr-claude-dir <<<"$TR_CDIR_FILE" && s_hits "$S" main tr-cdir-symlink <<<"$TR_CDIR" \
+  && ok "S7 the root config dir (a file in it, and a symlink replacing it) ⇒ still listed" || no "S7 ($OUT)"
+S_LIST="$(cd "$ELSEWHERE" && bash "$S" --trusted-root-list)"
+grep -qxF "anydepth $TR_CDIR/" <<<"$S_LIST" && ok "S8 --trusted-root-list prints the config dir as an any-depth entry" || no "S8 ($S_LIST)"
+# shellcheck disable=SC2016  # the literals are the script's own text, matched verbatim
+{
+if q_mutant s-no-under flip '"$n"*|*/"$n"*) return 0' '"$n"*) return 0'; then
+  s1 "$MS" && no "SM1 (mutant) S1 still green ($OUT)" || ok "SM1 (mutant) the any-depth directory arm cut to the root ⇒ S1 goes red — live"
+else no "SM1 mutant not gated"; fi
+if q_mutant s-no-bare flip '"$m"|*/"$m") return 0' '"$n"|*/"$n") return 0'; then
+  s4 "$MS" && no "SM2 (mutant) S4 still green ($OUT)" || ok "SM2 (mutant) the bare form of an any-depth directory dropped ⇒ S4 goes red — live"
+  s_hits "$MS" main tr-cdir-symlink <<<"$TR_CDIR" && no "SM2 (mutant) J10a still green ($OUT)" || ok "SM2 (mutant) ...and the root config-dir symlink (J10a, S7) goes red too — live"
+else no "SM2 mutant not gated"; fi
 }
 
 echo

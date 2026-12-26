@@ -1616,6 +1616,7 @@ ns_nested_error() {
   command -v python3 >/dev/null 2>&1 || return 0
   printf '%s' "$1" | python3 -I -c '
 import sys
+sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
 sys.path.insert(0, sys.argv[1])
 try:
     import result_block_parser as R

@@ -251,6 +251,7 @@ import json, os, subprocess, sys
 
 _script_dir = os.environ.get("EMIT_PROGRESS_SCRIPT_DIR", "")
 if _script_dir and _script_dir not in sys.path:
+    sys.dont_write_bytecode = True  # no __pycache__ in the plugin root: config-integrity.sh hashes it
     sys.path.insert(0, _script_dir)
 
 def sanitise_session_id(raw):
