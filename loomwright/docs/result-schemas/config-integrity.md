@@ -165,13 +165,41 @@ One change:
 - **`masked`** holds the `[start, end)` character positions (Unicode code points, not UTF-16 units) of text that may be a key, a token or a password, for the screen to cover. **It is a hint, not a guarantee.** It looks for named fields, known token shapes, URL passwords and long random strings, so a secret written in plain words is not found and some harmless strings are covered. The document itself holds the covered text: do not log or store it. An MCP server's `env` and header values are never read, only their names.
 - **Inside a session** (the host's session variable is set) it prints names and counts only, with no line, no raw name and no `review_id`. Honest limit: that variable is the only test, as for `diff`, so a program that clears it gets the full document. `review` is no approval, and knowing a `review_id` proves only that this command ran.
 
+### Approving from Studio
+
+`approve --confirm --owner-host studio --expect <review_id> [--project <root>]` is `approve --confirm` for Loomwright Studio, which has no terminal. The code is `config-integrity.d/owner.sh`. All three flags are required together; there is no dry run of it (`review` is that). `capabilities.json` publishes it as the action `config-approve`, marked `owner_tap_only`.
+
+**Two tests, both needed.** Neither stands in for the other.
+
+1. **Who calls.** The host's session variable is unset; no process above this one is a Claude session (the CLI, the CLI run by `node`, the SDK's copy, the desktop app); and the direct parent is the Studio service that `launchd` itself runs (`com.loomwright.studio.kernel`). Direct parent, not any ancestor: a git hook or build step below the service may run a repo's own code. A process a session detached from itself has `launchd` as its parent, so it is refused too. Anything that cannot be read refuses. A Studio kernel started by hand, and any system without `launchd`, are refused.
+2. **What was seen.** The `review_id` recomputed from the very state it is about to write must equal `--expect`. A file that moved after the review, or while it is being copied, approves nothing.
+
+**What it records** is what `approve` records, minus what `review` does not cover: this project's auto memory keeps its recorded part. The CLI version and a marketplace's `manifest_sha256` are recorded though the fingerprint leaves them out; no check compares them. An item with `cannot_approve` stays unapproved and is named in the answer.
+
+It prints ONE `CONFIG_INTEGRITY_APPROVE` v1 document as one line on stdout. Exit 0 = `approved` or `unchanged`; 1 = `refused`, nothing written; 2 = a usage error (one stderr line, no document).
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `schema_version` | integer | Always `1`; new keys are additive |
+| `status` | string | `approved` (the file was written) \| `unchanged` (everything was approved already) \| `refused` |
+| `why` | string \| null | On `refused` only: `in_session`, `claude_ancestor`, `not_studio`, `caller_unreadable` (the first test); `review_moved` (the second: review again and show it); `file_moved` (a file changed while it was copied); `busy` (another approve held the lock for 60 s); `source_unreadable`, `approved_file_unreadable`, `cli_unreadable`, `no_repo_key`, `tool_unavailable`, `lock_unavailable`, `write_failed`, `failed` |
+| `review_id` | string | The `--expect` value |
+| `repo_key` | string \| null | The key under `repos`; `null` when none resolved or it refused earlier |
+| `approved_at` | string \| null | On `approved` only |
+| `counts` | object \| null | `{new, changed, removed}` items recorded, the CLI version left out; `null` on `refused` |
+| `cannot_approve` | array | `{name, why}` of each item left unapproved, `name` as `<kind>:<item name>` |
+
+**Two approves at once.** Both forms of `approve` hold one kernel lock (`.approved-config.lock` beside the approved file) from before they read the file until they have replaced it, so neither loses the other's part. A killed approve leaves no lock behind.
+
+**Honest limit.** This stops a run, a lane or a session from approving its own changes. It does not stop a hostile program running as the owner: such a program could imitate the call (take over the Studio service or its `launchd` job) or write the approved file itself. And it proves which process called, never that the owner pressed: Studio must refuse a request that came from a session.
+
 ### The hooks-live marker
 
 `<git common dir>/loomwright/hooks-live/<session_id>` — the path rule is `run-root.sh` `lw_hooks_live_dir` (the one definition its writer and its reader share). SessionStart (`session-resume.sh`) writes it as its first write on every source; markers older than 7 days are pruned by the writer, never the caller's own. The check only reads it, whatever its age. It lives in the repo's git dir — in no worktree's file set and never under `.supervisor/` — in host mode too.
 
 ### The approved-state file
 
-`~/.claude/loomwright/approved-config.json`, mode `0600` (written under `umask 077` to a temp file, then renamed), written ONLY by `approve --confirm` from the owner's own terminal (refused with `config_write_needs_owner_terminal` inside a Claude Code session — the host's session variable is set — or when stdin is not a TTY; the file is left byte-unchanged).
+`~/.claude/loomwright/approved-config.json`, mode `0600` (written under `umask 077` to a temp file, then renamed), written ONLY by `approve --confirm`, from Loomwright Studio (§"Approving from Studio") or from the owner's own terminal (the terminal form is refused with `config_write_needs_owner_terminal` inside a Claude Code session — the host's session variable is set — or when stdin is not a TTY; the file is left byte-unchanged).
 
 ```json
 {
@@ -180,7 +208,8 @@ One change:
   "cli": {"version": "<N.N.N>"},
   "plugins": {}, "marketplaces": {}, "mcp_servers": {}, "hooks": {},
   "repos": {"<repo-key>": {"plugins": {}, "marketplaces": {}, "mcp_servers": {}, "hooks": {}}},
-  "instruction_baseline": {"<scope>": {"files": {}}}
+  "instruction_baseline": {"<scope>": {"files": {}}},
+  "approvals": {"<repo-key>": {"by": "owner", "via": "studio|terminal", "at": "<UTC ISO 8601>", "review_id": "<64 hex>|null"}}
 }
 ```
 
@@ -188,6 +217,7 @@ One change:
 |---|---|---|
 | `schema_version` | integer | `1`; any other value reads `malformed` (status `unreadable`) |
 | `approved_at` | string | When `approve --confirm` last wrote the file |
+| `approvals` | object | Per repo key (`none` when there is no key), the last approval: by whom, by which path, when, and the `review_id` it was bound to (`null` for the terminal form). A record, never compared and no proof. A file written before this key existed has none |
 | `cli` | object | Optional. `{version}` — the CLI version when `approve` last ran. A record, never compared: a CLI update refuses nothing, and the floor always applies |
 | `repos` | object | `repos.<repo-key>.<section>` objects for project-scoped items (a project or local settings scope, a project `.mcp.json`, `~/.claude.json` `projects[<root>]`); the key is `resolve-egress-config.sh`'s `REPO_SLUG`, so a lane clone shares its primary's key. A repo-scoped item is looked up in its repo section first, then the global one; `approve` replaces only this repo's sections and keeps every other repo key verbatim |
 | `plugins` | object | `<name>` → `{version, source, install_path, content_hash}` (+ `installed_scope` for a store record, `own: true` for Loomwright's own root). Compared: `content_hash`, `version` |

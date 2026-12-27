@@ -15,6 +15,7 @@
 # usage:
 #   config-integrity.sh check   [--project <root>] [--session-id <id>] [--json] [--report]
 #   config-integrity.sh approve [--project <root>] [--confirm]
+#   config-integrity.sh approve --confirm --owner-host studio --expect <review_id> [--project <root>]
 #   config-integrity.sh diff    [--project <root>]
 #   config-integrity.sh review  --json [--project <root>]
 #
@@ -50,6 +51,17 @@
 #   In the owner's terminal (the same test) it also prints the added lines of each drifted instruction
 #   file, except for a scope with no baseline yet (one summary line; `diff` prints them); anywhere else,
 #   counts only.
+#   It holds one lock from before it reads the approved file until it has replaced it (owner.sh
+#   `ci_approve_lock`), so two approves at once both land; one that waits too long refuses.
+#
+# approve --owner-host studio — the same write for Loomwright Studio, which has no terminal
+#   (config-integrity.d/owner.sh). Two separate tests, both needed: `ci_owner_studio` (the session variable unset; no
+#   Claude process above this one; the direct parent is the Studio kernel launchd runs; anything unreadable
+#   refuses) and `--expect` (the `review_id` recomputed from the state it is about to write is the one the owner
+#   was shown). So a file that moved after the review approves nothing. Auto memory, which `review` does not cover, keeps
+#   its recorded part. Prints ONE CONFIG_INTEGRITY_APPROVE v1 JSON line; exit 0 = approved or nothing to write,
+#   1 = refused (nothing written), 2 = a usage error. Honest limit: it proves the caller, not the owner's press; and a
+#   hostile program running as the owner could imitate the call or write the approved file itself.
 #
 # diff — the owner's read of the instruction drift: per drifted file `<why> <scope> <path>: +<n> -<n>`, each
 #   added line as `+ <line>` with every byte outside printable ASCII escaped (`\xHH`), then the
@@ -306,7 +318,7 @@ CI_INSTR_PLUGIN="${CI_INSTR_USER%% *} agents/ commands/ skills/ hooks/hooks.json
 # globbed: a stray file there is never sourced). sources.sh first: the leg parts use its readers; the
 # mcp_servers leg reads the plugin leg's loaded roots, so `plugins` runs before it. `instructions` is a
 # part but no CI_LEGS entry (§INSTRUCTIONS); it reads the plugin leg's roots too.
-CI_PARTS="sources plugins mcp hooks instructions review"
+CI_PARTS="sources plugins mcp hooks instructions review owner"
 CI_LEGS="plugins:plugin marketplaces:marketplace mcp_servers:mcp_server hooks:hook"
 CI_PARTS_MISSING=""
 for _ci_part in $CI_PARTS; do
@@ -319,7 +331,7 @@ unset _ci_part
 CI_WANT_TEXT=0  # 1 only in `review` outside a session: the hook leg then keeps each command's text on its item (`show`)
 CI_HOSTS="{}"   # `hosts` of the result: a leg that detects a host it does not cover sets it
 
-ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm] | diff [--project <root>] | review --json [--project <root>]\n' >&2; return 2; }
+ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm [--owner-host studio --expect <review_id>]] | diff [--project <root>] | review --json [--project <root>]\n' >&2; return 2; }
 
 # ci_sid_ok <id> — guard-backstop.sh's bs_valid_sid (the shape guard-arm.sh applies before an id is
 # used in a path) plus the `[A-Za-z0-9._:-]{1,128}` shape the /automate driver uses. A library that
@@ -368,7 +380,7 @@ ci_read_cli() {
   bin="$(command -v claude 2>/dev/null)" || bin=""
   [ -n "$bin" ] || { CI_CLI_WHY=not_found; return 1; }
   tmp="$(mktemp "${TMPDIR:-/tmp}/ci-cli.XXXXXX" 2>/dev/null)" || { CI_CLI_WHY=not_found; return 1; }
-  "$bin" --version > "$tmp" 2>/dev/null < /dev/null &
+  "$bin" --version > "$tmp" 2>/dev/null < /dev/null 9>&- &   # 9: approve's lock is not the CLI's to keep
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$i" -ge "$CI_CLI_DEADLINE_TICKS" ]; then
@@ -856,35 +868,71 @@ ci_repo_key() { # <root> — resolve-egress-config.sh's REPO_SLUG (only that key
   (ci_git_env_clear; cd "$1" 2>/dev/null && bash "$CI_HERE/resolve-egress-config.sh" 2>/dev/null) | sed -n 's/^REPO_SLUG=//p' | head -n1
 }
 
+# ci_approve — both owner paths. In the terminal it talks to the owner in text; with `--owner-host studio` it does the
+# same work, bound to `--expect`, and answers a program in one JSON line (config-integrity.d/owner.sh).
+CI_AP_WHY=""; CI_AP_PLAN=""; CI_AP_KEY=""; CI_AP_AT=""; CI_AP_WROTE=0
 ci_approve() {
-  local project="" confirm=0 root="" key="" rr="" plan="" json="" dir="" tmp="" ts=""
-  local secs="" sec leg kind items lplan l _l k n w
+  local project="" confirm=0 host="" expect="" expect_given=0 rc
   while [ $# -gt 0 ]; do
     case "$1" in
       --project) [ $# -ge 2 ] || { ci_usage; return 2; }; project="$2"; shift 2 ;;
       --confirm) confirm=1; shift ;;
+      --owner-host) [ $# -ge 2 ] && [ "$2" = studio ] || { ci_usage; return 2; }; host="$2"; shift 2 ;;
+      --expect) [ $# -ge 2 ] || { ci_usage; return 2; }; expect="$2"; expect_given=1; shift 2 ;;
       *) ci_usage; return 2 ;;
     esac
   done
-  if [ "$confirm" = 1 ] && ! ci_owner_terminal; then
+  if [ -z "$host" ]; then
+    [ "$expect_given" = 0 ] || { ci_usage; return 2; }
+    _ci_approve_run "$project" "$confirm" "" ""; return
+  fi
+  # The host form is whole or nothing: no dry run of it, and never an approval that names no fingerprint.
+  [ "$confirm" = 1 ] && [[ "$expect" =~ ^[0-9a-f]{64}$ ]] || { ci_usage; return 2; }
+  declare -F ci_owner_studio >/dev/null 2>&1 && declare -F ci_review_id >/dev/null 2>&1 \
+    || { printf 'config-integrity: approve: config-integrity.d/ did not load; nothing written\n' >&2; return 1; }
+  _ci_approve_run "$project" 1 "$host" "$expect" > /dev/null; rc=$?
+  ci_approve_answer "$rc" "$expect"
+  return "$rc"
+}
+
+# _ci_approve_no <token> <message> — one refusal: the message on stderr, the token for a host's answer.
+_ci_approve_no() { CI_AP_WHY="$1"; printf 'config-integrity: %s; nothing written\n' "$2" >&2; return 1; }
+
+# _ci_approve_run <project> <confirm: 1|0> <host: studio|""> <review_id|"">
+_ci_approve_run() {
+  local project="$1" confirm="$2" host="$3" expect="$4"
+  local root="" key="" rr="" plan="" json="" dir="" tmp="" ts="" via=terminal
+  local secs="" sec leg kind items lplan l _l k n w
+  if [ -n "$host" ]; then
+    via="$host"
+    ci_owner_studio || { _ci_approve_no "$CI_OT_TOKEN" "config_write_needs_owner_host: $CI_OT_WHY"; return 1; }
+  elif [ "$confirm" = 1 ] && ! ci_owner_terminal; then
     printf 'config-integrity: config_write_needs_owner_terminal: %s — run `bash %s approve --confirm` in your own terminal; nothing written\n' "$CI_OT_WHY" "$CI_SELF" >&2
     return 1
   fi
-  command -v jq >/dev/null 2>&1 || { printf 'config-integrity: approve: jq is required; nothing written\n' >&2; return 1; }
+  command -v jq >/dev/null 2>&1 || { _ci_approve_no tool_unavailable 'approve: jq is required'; return 1; }
+  # One approve at a time, from before the approved file is read until it is replaced.
+  if [ "$confirm" = 1 ] && [ -n "${HOME:-}" ]; then
+    ci_approve_lock
+    case "$?" in
+      0) ;;
+      1) _ci_approve_no busy 'approve: another approve is still running'; return 1 ;;
+      *) _ci_approve_no lock_unavailable 'approve: the lock of the approved file could not be taken'; return 1 ;;
+    esac
+  fi
   root="$(ci_project_root "$project")" || root=""
   ci_read_approved
   case "$CI_APPROVED" in
-    unset) printf 'config-integrity: approve: HOME is unset; nothing written\n' >&2; return 1 ;;
-    malformed|unreadable) printf 'config-integrity: approve: %s is %s — move it aside and re-run; nothing written\n' "$CI_APPROVED_FILE" "$CI_APPROVED" >&2; return 1 ;;
+    unset) _ci_approve_no approved_file_unreadable 'approve: HOME is unset'; return 1 ;;
+    malformed|unreadable) _ci_approve_no approved_file_unreadable "approve: $CI_APPROVED_FILE is $CI_APPROVED — move it aside and re-run"; return 1 ;;
   esac
   if ! ci_read_cli; then
-    printf 'config-integrity: approve: the Claude Code version is unreadable (%s); nothing to approve, nothing written\n' "$CI_CLI_WHY" >&2
-    return 1
+    _ci_approve_no cli_unreadable "approve: the Claude Code version is unreadable ($CI_CLI_WHY); nothing to approve"; return 1
   fi
   if [ -z "$CI_APPROVED_CLI" ]; then plan="new cli:version $CI_CLI_ACTUAL"
   elif [ "$CI_APPROVED_CLI" != "$CI_CLI_ACTUAL" ]; then plan="changed cli:version $CI_APPROVED_CLI -> $CI_CLI_ACTUAL"
   else plan="unchanged cli:version $CI_CLI_ACTUAL"; fi
-  key="$(ci_repo_key "$root")"
+  key="$(ci_repo_key "$root")"; CI_AP_KEY="$key"
   # The legs: an unreadable source refuses the whole approve (exit 1, nothing written), so it never
   # records a partial picture.
   ci_legs_collect "$root"
@@ -892,37 +940,41 @@ ci_approve() {
     printf '%s' "$CI_LEGS_BAD" | while IFS="$CI_TAB" read -r _l k n w; do
       [ -n "$k" ] && printf 'config-integrity: approve: %s:%s is %s\n' "$k" "$n" "$w"
     done | env LC_ALL=C sort -u >&2
-    printf 'config-integrity: approve: a source is unreadable; nothing to approve, nothing written\n' >&2
-    return 1
+    _ci_approve_no source_unreadable 'approve: a source is unreadable; nothing to approve'; return 1
   fi
   secs=""
   while IFS="$CI_TAB" read -r leg kind items; do
     [ -n "$leg" ] || continue
-    lplan="$(ci_leg_diff plan "$leg" "$kind" "$items" "$key")" || { printf 'config-integrity: approve: could not compare the %s leg; nothing written\n' "$leg" >&2; return 1; }
+    lplan="$(ci_leg_diff plan "$leg" "$kind" "$items" "$key")" || { _ci_approve_no failed "approve: could not compare the $leg leg"; return 1; }
     [ -n "$lplan" ] && plan="$plan
 $lplan"
     sec="$(jq -c -n --argjson items "$items" '
       def recs($s): [$items[] | select(.scope == $s and .refuse == null) | {(.name): .record}] | add // {};
       {g: recs("global"), r: recs("repo")}' 2>/dev/null)" || sec=""
-    [ -n "$sec" ] || { printf 'config-integrity: approve: could not build the %s section; nothing written\n' "$leg" >&2; return 1; }
+    [ -n "$sec" ] || { _ci_approve_no failed "approve: could not build the $leg section"; return 1; }
     if [ -z "$key" ] && [ "$(printf '%s' "$sec" | jq -r '.r | length')" != 0 ]; then
-      printf 'config-integrity: approve: project-scoped %s items need a repo key and none resolved for %s; nothing written\n' "$leg" "${root:-the project}" >&2
-      return 1
+      _ci_approve_no no_repo_key "approve: project-scoped $leg items need a repo key and none resolved for ${root:-the project}"; return 1
     fi
     secs="${secs:+$secs,}\"$leg\":$sec"
   done <<CI_EOF
 $CI_LEG_ALL
 CI_EOF
   if ! declare -F ci_instr_plan >/dev/null 2>&1 || ! ci_instr_plan "$root" "$key"; then
-    printf 'config-integrity: approve: an instruction source is unreadable; nothing to approve, nothing written\n' >&2
-    return 1
+    _ci_approve_no source_unreadable 'approve: an instruction source is unreadable; nothing to approve'; return 1
   fi
   [ -n "$CI_INSTR_PLAN" ] && plan="$plan
 $CI_INSTR_PLAN"
+  # The fingerprint is computed from the very rows and records written below, never from a second read.
+  if [ -n "$host" ]; then
+    ci_expect_ok "$expect" "$root" "$key" || { _ci_approve_no review_moved 'approve: the setup is not the one that was reviewed'; return 1; }
+    ci_instr_drop_unreviewed || { _ci_approve_no failed 'approve: could not prepare the instruction files'; return 1; }
+    plan="$(grep -v ' report_only$' <<<"$plan")"   # those lines are not recorded here, so they are no change
+  fi
+  CI_AP_PLAN="$plan"
   printf 'approve: file %s\n' "$CI_APPROVED_FILE"
   printf 'approve: repo key %s\n' "${key:-none}"
   printf '%s\n' "$plan" | while IFS= read -r l; do printf 'approve: %s\n' "$l"; done
-  if ci_owner_terminal; then _ci_instr_show 1 1; else _ci_instr_show 0 1; fi
+  if [ -n "$host" ]; then :; elif ci_owner_terminal; then _ci_instr_show 1 1; else _ci_instr_show 0 1; fi
   [ -n "$root" ] && rr="$(ci_repo_requested "$root")"
   [ -n "$rr" ] && printf '%s\n' "$rr"
   if [ "$confirm" = 0 ]; then
@@ -949,21 +1001,25 @@ $CI_INSTR_PLAN"
       .[$e.key] = (((.[$e.key] // {}) | with_entries(select((.value | type) != "object" or .value.own != true))) + $e.value.g)
       | if $key == "" or ($e.value.r == {} and .repos[$key] == null) then .
         else .repos[$key] = ((.repos[$key] // {}) + {($e.key): $e.value.r}) end)' 2>/dev/null)" || json=""
+  # Who approved this repo's part, and by which path. A record, never compared and no proof.
+  [ -n "$json" ] && json="$(printf '%s' "$json" | jq --arg key "${key:-none}" --arg via "$via" --arg ts "$ts" --arg id "$expect" '
+    .approvals = ((.approvals | if type == "object" then . else {} end)
+      + {($key): {by: "owner", via: $via, at: $ts, review_id: (if $id == "" then null else $id end)}})' 2>/dev/null)" || json=""
   # The instruction leg: the approved copies first, then this run's baseline scopes (each replaced whole).
   if [ -n "$json" ]; then
-    ci_instr_store || { printf 'config-integrity: approve: could not store the approved instruction files (one may have changed meanwhile); nothing written\n' >&2; return 1; }
+    ci_instr_store || { _ci_approve_no file_moved 'approve: could not store the approved instruction files (one may have changed meanwhile)'; return 1; }
     json="$(printf '%s' "$json" | jq --slurpfile ib "$CI_INSTR_T/baseline.json" '.instruction_baseline = ((.instruction_baseline // {}) + $ib[0])' 2>/dev/null)" || json=""
   fi
-  [ -n "$json" ] || { printf 'config-integrity: approve: could not build the approved file; nothing written\n' >&2; return 1; }
+  [ -n "$json" ] || { _ci_approve_no failed 'approve: could not build the approved file'; return 1; }
   dir="${CI_APPROVED_FILE%/*}"
   tmp="$dir/.approved-config.json.tmp.$$"
   if ( umask 077; mkdir -p "$dir" && set -C && printf '%s\n' "$json" > "$tmp" ) 2>/dev/null && mv -f "$tmp" "$CI_APPROVED_FILE" 2>/dev/null; then
+    CI_AP_WROTE=1; CI_AP_AT="$ts"
     printf 'approve: wrote %s\n' "$CI_APPROVED_FILE"
     return 0
   fi
   rm -f "$tmp" 2>/dev/null
-  printf 'config-integrity: approve: could not write %s; nothing written\n' "$CI_APPROVED_FILE" >&2
-  return 1
+  _ci_approve_no write_failed "approve: could not write $CI_APPROVED_FILE"
 }
 
 ci_main() {
