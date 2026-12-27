@@ -77,7 +77,7 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # ---- pool groups (part-groups-lib.sh) ----
 # One process took 484-585 s on CI and ran past the pool's 900 s per-test cap on a slow runner (2026-12-26). The
-# pool runs the parts as three groups at once: group 1 from this file, group <g> from test-config-integrity.<g>.sh.
+# pool runs the TCI_GROUPS below at once: group 1 from this file, group <g> from test-config-integrity.<g>.sh.
 # `00-core` is the 08a section of this file; every other part is test-config-integrity.d/<part>.sh, listed by name
 # (never globbed). 06 and 07 use 05's helpers, so the three stay together.
 # usage: test-config-integrity.sh [--group <g> | --all]
