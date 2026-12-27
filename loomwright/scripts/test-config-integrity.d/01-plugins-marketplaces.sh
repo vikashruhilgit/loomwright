@@ -29,58 +29,7 @@ declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "
 #   plus: the pre-08b approved file fails closed, project-scoped marketplaces live in repos.<key>,
 #       an unprintable plugin id prints a placeholder, a missing part reads unreadable, approve's plan lines
 
-FX="$HERE/fixtures/config-integrity"
-DOC="$PLUGIN/docs/result-schemas/config-integrity.md"
-
-# sha_hex — a SHA-256 hasher for the test's own recomputation (independent of sources.sh).
-sha_hex() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 | cut -d' ' -f1; else sha256sum | cut -d' ' -f1; fi; }
-# recompute <dir> — the schema doc's recipe, written out again here (never through the script).
-recompute() {
-  ( cd "$1" && {
-      find . -name .git -prune -o -type f -print | while IFS= read -r f; do
-        printf '%s  %s\n' "$(sha_hex < "$f")" "${f#./}"
-      done
-      find . -name .git -prune -o -type l -print | while IFS= read -r f; do
-        printf '%s  %s\n' "$(printf '%s' "$(readlink "$f")" | sha_hex)" "${f#./}"
-      done
-    } | env LC_ALL=C sort | sha_hex )
-}
-
-# The own root: a copy of the scripts the check needs, plus a fixture manifest.
-FX_OWN="$TMP/own-root"
-mkdir -p "$FX_OWN/scripts" "$FX_OWN/docs" "$FX_OWN/.claude-plugin"
-for f in config-integrity.sh run-root.sh guard-backstop.sh resolve-egress-config.sh classify-risk.sh; do cp "$HERE/$f" "$FX_OWN/scripts/$f"; done
-cp -R "$HERE/config-integrity.d" "$FX_OWN/scripts/config-integrity.d"
-cp "$FLOOR_FILE" "$FX_OWN/docs/cli-floor.json"
-printf '{"name":"loomwright","version":"fixture"}\n' > "$FX_OWN/.claude-plugin/plugin.json"
-FX_OWNP="$(cd "$FX_OWN" && pwd -P)"
 CI_BEFORE_PART="$CI"; CI="$FX_OWN/scripts/config-integrity.sh"
-
-# fx_case — new_case plus the fixture HOME: two installed + enabled plugin roots (P1 fixplug, P2 other),
-# a known marketplace (MK), the user settings; P1 gets a symlink, a copy of data.txt, a link out of the
-# root and a `.git/` dir.
-fx_case() {
-  new_case; mark
-  P1="$TMP/plugins$N/fixplug"; P2="$TMP/plugins$N/other"; MK="$TMP/mkt$N"; OUTSIDE="$TMP/outside$N"
-  mkdir -p "$TMP/plugins$N" "$OUTSIDE" "$H/.claude/plugins"
-  cp -R "$FX/plugin-root" "$P1"; cp -R "$FX/plugin-root" "$P2"; cp -R "$FX/marketplace" "$MK"
-  cp "$P1/nested/dir/data.txt" "$P1/nested/dir/copy.txt"
-  ln -s nested/dir/data.txt "$P1/link"
-  printf 'outside\n' > "$OUTSIDE/o.txt"; ln -s "$OUTSIDE" "$P1/ext"
-  mkdir -p "$P1/.git"; printf 'ref: refs/heads/main\n' > "$P1/.git/HEAD"
-  sed -e "s|@FIXPLUG_ROOT@|$P1|g" -e "s|@OTHER_ROOT@|$P2|g" "$FX/home/dot-claude/plugins/installed_plugins.json" > "$H/.claude/plugins/installed_plugins.json"
-  sed -e "s|@MARKETPLACE_ROOT@|$MK|g" "$FX/home/dot-claude/plugins/known_marketplaces.json" > "$H/.claude/plugins/known_marketplaces.json"
-  cp "$FX/home/dot-claude/settings.json" "$H/.claude/settings.json"
-}
-IP() { printf '%s' "$H/.claude/plugins/installed_plugins.json"; }
-KM() { printf '%s' "$H/.claude/plugins/known_marketplaces.json"; }
-US() { printf '%s' "$H/.claude/settings.json"; }
-jedit() { local f="$1"; shift; jq "$@" "$f" > "$TMP/jedit.json" && cp "$TMP/jedit.json" "$f"; } # <file> <jq args...>
-fx_approve() { EXTRA_ENV="HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty"; ci "$FLOOR" approve "$@"; EXTRA_ENV=""; }
-fx_check() { ci "$FLOOR" check --session-id "$S" --json; }
-item() { printf '%s' "$OUT" | jq -c --arg k "$1" --arg n "$2" 'first(.items[] | select(.kind == $k and .name == $n) | {kind, name, why}) // empty'; }
-argv_only_version() { eq "$1 (R2a: the stub claude logged only --version)" "" "$(grep -vx -- '--version' "$ARGV")"; }
-AF() { APPROVED; }
 
 echo "== 08b D1: the content-hash basis equals the schema doc's fixture-tree hash"
 HB="$TMP/hash-basis"; cp -R "$FX/hash-basis" "$HB"; ln -s a.txt "$HB/link"; mkdir -p "$HB/.git"; printf 'ref\n' > "$HB/.git/HEAD"

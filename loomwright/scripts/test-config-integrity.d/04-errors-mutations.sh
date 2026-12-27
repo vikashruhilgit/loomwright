@@ -21,33 +21,6 @@ declare -F mcp_case >/dev/null 2>&1 && declare -F hook_case >/dev/null 2>&1 \
   || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh after 02-mcp.sh and 03-hooks-codex.sh, never standalone" >&2; exit 2; }
 
 CI_BEFORE_04="$CI"
-REAL_CI="$FX_OWN/scripts/config-integrity.sh"
-NL='
-'
-# mutant <id> <path under scripts/> <old> <new> [<old> <new>]… — a copy of the own-root tree with each
-# <old> (first occurrence, in order) replaced by <new> in that one file. Sets MCI (empty on failure).
-mutant() {
-  local id="$1" rel="$2" d f s; shift 2
-  MCI=""; d="$TMP/mut-$id"; rm -rf "$d"; cp -R "$FX_OWN" "$d"; f="$d/scripts/$rel"
-  s="$(cat "$f")"
-  while [ $# -ge 2 ]; do
-    case "$s" in *"$1"*) ;; *) no "R2 mutant $id: anchor not found in $rel — re-anchor this mutation: ${1%%"$NL"*}"; return 1 ;; esac
-    s="${s/"$1"/"$2"}"
-    case "$s" in *"$2"*) ;; *) no "R2 mutant $id: the replacement did not land in $rel"; return 1 ;; esac
-    shift 2
-  done
-  printf '%s\n' "$s" > "$f"
-  MCI="$d/scripts/config-integrity.sh"
-}
-# mut_kill <label> <probe fn> <verdict on the real parts> — the probe sets PV.
-mut_kill() {
-  CI="$REAL_CI"; PV=""; "$2"; CI="$CI_BEFORE_04"
-  eq "R2 $1: the probe passes on the real parts" "$3" "$PV"
-  [ -n "$MCI" ] || return 0
-  CI="$MCI"; PV=""; "$2"; CI="$CI_BEFORE_04"
-  if [ "$PV" != "$3" ]; then ok "R2 $1: the mutant fails the probe ($PV)"; else no "R2 $1: the mutant SURVIVED (the probe still reads $PV)"; fi
-}
-
 # ---- the probes (each a fresh case; PV = the verdict) ----
 probe_argv() { # every source present, Codex present: argv must stay `--version` only
   hook_case

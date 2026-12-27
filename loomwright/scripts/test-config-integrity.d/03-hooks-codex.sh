@@ -1,7 +1,7 @@
 # test-config-integrity.d/03-hooks-codex.sh — the settings `hook` leg of config-integrity.sh
 declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone (it shares that runner's helpers and counters)" >&2; exit 2; }
 # (config-integrity.d/hooks.sh) and `hosts.codex`. Sourced by test-config-integrity.sh after
-# 02-mcp.sh; shares its helpers (and 01's fx_case, fx_approve, fx_check, item, jedit, r1, r1_approve,
+# 02-mcp.sh; shares its helpers (and 00-shared.sh's fx_case, fx_approve, fx_check, item, jedit, r1, r1_approve,
 # argv_only_version, sha_hex, recompute, IP, US) and counters. Never run standalone.
 #
 # The fixture hooks (hook_case): fixtures/config-integrity/home/dot-claude/settings-sessionstart-hook.json

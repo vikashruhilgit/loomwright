@@ -16,6 +16,7 @@
 #   config-integrity.sh check   [--project <root>] [--session-id <id>] [--json] [--report]
 #   config-integrity.sh approve [--project <root>] [--confirm]
 #   config-integrity.sh diff    [--project <root>]
+#   config-integrity.sh review  --json [--project <root>]
 #
 # check — prints ONE CONFIG_INTEGRITY_CHECK v1 result (one compact JSON object with --json, else text
 #   lines). Exit 0 = `match` | `absent`; exit 1 = a refusing status; exit 2 = a usage error (unknown
@@ -55,6 +56,14 @@
 #   removed-lines count. With the session variable (CI_SESSION_ENV) set it prints counts only and says to
 #   run it in a terminal. Writes nothing. Exit 0 = everything was read (drift or not); 1 = something could
 #   not be read; 2 = a usage error. Honest limit: a process that unsets that variable can read the lines.
+#
+# review — everything `approve` would record differently, as ONE CONFIG_INTEGRITY_REVIEW v1 JSON document for a
+#   program that shows it to the owner (config-integrity.d/review.sh): per change its kind, scope, name, added
+#   and removed lines, the spans that may hold a secret, and why it cannot be approved; plus `review_id`, one
+#   fingerprint of all of it. It needs no session id, writes nothing and approves nothing. With the session
+#   variable (CI_SESSION_ENV) set: names and counts only, no lines and no `review_id`. Exit 0 = everything was
+#   read (changes or not); 1 = something could not be read (`approve` would refuse too); 2 = a usage error.
+#   Honest limit: the one of `diff`.
 #
 # THE APPROVED FILE — `~/.claude/loomwright/approved-config.json`, mode 0600 (`umask 077` + temp +
 #   rename), `schema_version: 1`. (`instruction_baseline`, a separate top-level key: §INSTRUCTIONS.) Global sections (`cli`, plus one object per leg of CI_LEGS below,
@@ -130,7 +139,7 @@
 #   `approved_hash` / `actual_hash` on `changed` when no differing `cmp` key holds a hash (else the
 #   FIRST differing one is shown: a hex value, a `{sha256}` object, or a `[{path, sha256}]` list's first
 #   differing entry, so a change to one hashed file shows that file's two hashes — `ci_leg_diff`), `out`
-#   extra item keys (each a hash or a token),
+#   extra item keys (each a hash or a token), `show` (hooks, only when CI_WANT_TEXT=1) the hashed command text,
 #   `refuse` a token that keeps `approve` from recording it — check then adds one advisory line) and CI_LEG_BAD
 #   (`<kind>\t<name>\t<why>` lines, each an `unreadable` item). The compare (`ci_leg_diff`) is shared:
 #   loaded but not approved ⇒ `unlisted`, approved with a different `cmp` value ⇒ `changed`, approved
@@ -297,7 +306,7 @@ CI_INSTR_PLUGIN="${CI_INSTR_USER%% *} agents/ commands/ skills/ hooks/hooks.json
 # globbed: a stray file there is never sourced). sources.sh first: the leg parts use its readers; the
 # mcp_servers leg reads the plugin leg's loaded roots, so `plugins` runs before it. `instructions` is a
 # part but no CI_LEGS entry (§INSTRUCTIONS); it reads the plugin leg's roots too.
-CI_PARTS="sources plugins mcp hooks instructions"
+CI_PARTS="sources plugins mcp hooks instructions review"
 CI_LEGS="plugins:plugin marketplaces:marketplace mcp_servers:mcp_server hooks:hook"
 CI_PARTS_MISSING=""
 for _ci_part in $CI_PARTS; do
@@ -307,9 +316,10 @@ for _ci_part in $CI_PARTS; do
   else CI_PARTS_MISSING="$CI_PARTS_MISSING $_ci_part"; fi
 done
 unset _ci_part
+CI_WANT_TEXT=0  # 1 only in `review` outside a session: the hook leg then keeps each command's text on its item (`show`)
 CI_HOSTS="{}"   # `hosts` of the result: a leg that detects a host it does not cover sets it
 
-ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm] | diff [--project <root>]\n' >&2; return 2; }
+ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm] | diff [--project <root>] | review --json [--project <root>]\n' >&2; return 2; }
 
 # ci_sid_ok <id> — guard-backstop.sh's bs_valid_sid (the shape guard-arm.sh applies before an id is
 # used in a path) plus the `[A-Za-z0-9._:-]{1,128}` shape the /automate driver uses. A library that
@@ -513,7 +523,7 @@ CI_EOF
   printf '[]'
 }
 
-# ci_leg_diff <check|plan> <leg> <kind> <items JSON array> <repo key> — the one compare against
+# ci_leg_diff <check|plan|review> <leg> <kind> <items JSON array> <repo key> — the one compare against
 # CI_APPROVED_DOC (`<leg>` globally, then `repos.<key>.<leg>`; a repo-scoped item looks in its repo
 # section first). check prints `drift\t<kind>\t<name>\t<why>\t<extra JSON>` item lines and
 # `ADV\t<line>` advisory lines; plan prints `new | changed | unchanged | removed | kept | refused
@@ -524,6 +534,8 @@ CI_EOF
 # item's optional `out` object adds item keys to every drift line of it, each value a hex hash or a
 # `tok` token (never content). An unlisted or
 # changed item that carries `refuse` adds one advisory line: approve will not record it as it stands.
+# review (config-integrity.d/review.sh only) prints one JSON object per `new | changed | removed` item, with
+# both records and the raw name: content, which `ci_review` prints outside a session alone.
 ci_leg_diff() {
   jq -r -n --arg mode "$1" --arg leg "$2" --arg kind "$3" --argjson items "$4" --arg key "$5" \
     --argjson doc "$CI_APPROVED_DOC" "$(ci_jq_defs)"'
@@ -556,6 +568,14 @@ ci_leg_diff() {
           | "ADV\t\($kind):\(.i.name | tok) cannot be approved as configured (\(.i.refuse | tok)): approve does not record it, so it stays \(.st)"),
         ($g[] | if .a.own == true then (["drift", $kind, (.n | tok), "missing", "{}"] | join("\t"))
                 else "ADV\tapproved \($kind):\(.n | tok) is no longer loaded (missing): recorded, not refused" end)
+      elif $mode == "review" then
+        ($d[] | select(.st != "same") | {kind: $kind, name: (.i.name | tok), raw: .i.name, scope: .i.scope,
+           change: (if .st == "unlisted" then "new" else "changed" end), refuses: true,
+           refuse: (if .i.refuse == null then null else .i.refuse | tok end),
+           approved: (.a // null), actual: .i.record, show: (.i.show // null)} | tojson),
+        ($g[] | .n as $n | select(($ar | has($n)) or .a.own == true)
+          | {kind: $kind, name: (.n | tok), raw: .n, scope: (if $ar | has($n) then "repo" else "global" end), change: "removed",
+             refuses: (.a.own == true), refuse: null, approved: .a, actual: null, show: null} | tojson)
       else
         ($d[] | if .i.refuse != null then "refused \($kind):\(.i.name | tok) \(.i.refuse | tok)"
                 elif .st == "unlisted" then "new \($kind):\(.i.name | tok)"
@@ -955,6 +975,9 @@ ci_main() {
     diff)
       declare -F ci_diff >/dev/null 2>&1 || { printf 'config-integrity: diff: config-integrity.d/instructions.sh did not load\n' >&2; return 1; }
       ci_diff "$@" ;;
+    review)
+      declare -F ci_review >/dev/null 2>&1 || { printf 'config-integrity: review: config-integrity.d/review.sh did not load\n' >&2; return 1; }
+      ci_review "$@" ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$CI_SELF"; return 0 ;;
     *) ci_usage ;;
   esac

@@ -35,8 +35,9 @@
 #   plus: status precedence, usage errors (exit 2), the log never creates .supervisor/, --help
 #
 # The 08b and 08c legs (config-integrity.d/) are covered by the parts in test-config-integrity.d/, sourced
-# by this file in TCI_PARTS order and sharing its helpers and counters (not separate suites). Each
+# by this file in TCI_PARTS order, in two pool groups, and sharing its helpers and counters (not separate suites). Each
 # part's header lists the acceptance ids of the brief it covers (08b, or 08c where it says so):
+#   00-shared                the fixture setup and helpers of every group (no case of its own)
 #   01-plugins-marketplaces  the plugin / marketplace legs, the approve sections, the content hash and
 #                            its schema-doc fixture tree, the leg framework (H1-H3/H5/H6 plugin halves,
 #                            E2, R1 plugin / marketplace / settings sources, R2 (a) (b) (f), D1 hash basis)
@@ -48,6 +49,7 @@
 #                            that fails on it
 #   05-instructions          part 08c: the instruction leg, its baseline and `diff` (H2-H4, E1-E4, R1, R1b,
 #                            R2, R4, and R3's mutations below)
+#   07-review                `review --json`: the change list, its fingerprint, what it never prints or writes
 #
 # THE SEVEN MUTATIONS of R6 and the suite that pins each:
 #   (a)  an unreadable version treated as `ok`           — this suite (R1 garbage / fail / hang / no claude)
@@ -70,6 +72,17 @@
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
+# ---- pool groups (part-groups-lib.sh) ----
+# One process took 484-585 s on CI and ran past the pool's 900 s per-test cap on a slow runner (2026-12-26). The
+# pool runs the parts as two groups at once: group 1 from this file, group 2 from test-config-integrity.2.sh.
+# `00-core` is the 08a section of this file; every other part is test-config-integrity.d/<part>.sh, listed by name
+# (never globbed). 06 and 07 use 05's helpers, so the three stay together.
+# usage: test-config-integrity.sh [--group <g> | --all]
+TCI_PARTS="00-core 01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions 06-false-alarms 07-review"
+TCI_GROUPS="1=00-core,01-plugins-marketplaces,02-mcp,03-hooks-codex,04-errors-mutations 2=05-instructions,06-false-alarms,07-review"
+. "$HERE/part-groups-lib.sh"
+pg_select "$HERE/test-config-integrity.sh" "$TCI_PARTS" "$TCI_GROUPS" "$@" || exit 1
+set --
 PLUGIN="$(cd "$HERE/.." && pwd)"
 CI="$HERE/config-integrity.sh"
 FLOOR_FILE="$PLUGIN/docs/cli-floor.json"
@@ -147,6 +160,8 @@ ci() {
 jf() { printf '%s' "$OUT" | jq -r "$1" 2>/dev/null; }
 logn() { if [ -f "$R/.supervisor/logs/$S.jsonl" ]; then wc -l < "$R/.supervisor/logs/$S.jsonl" | tr -d ' '; else echo 0; fi; }
 
+if pg_want 00-core; then   # to the end of the 08a section (not re-indented)
+pg_tick 00-core
 echo "== H1: absent, the cli leg, one advisory, one log line, argv only --version"
 new_case; mark
 ci "$FLOOR" check --session-id "$S" --json
@@ -526,18 +541,23 @@ ci "$FLOOR" --help;                        eq "--help exit 0" 0 "$RC"
 has "--help prints the header" "$OUT" "CONFIG_INTEGRITY_CHECK"
 ( . "$CI"; declare -F ci_check >/dev/null ) && ok "sourcing defines the functions and runs nothing" || no "sourcing failed"
 
-# ---- the part-08b legs and the 08c instruction leg: test-config-integrity.d/<part>.sh, listed by name (never globbed) ----
+fi   # 00-core
+
+# ---- the part-08b legs and the 08c instruction leg: this group's parts, after the shared setup ----
 TCI_D="$HERE/test-config-integrity.d"
-TCI_PARTS="01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions 06-false-alarms"
-for _tci_p in $TCI_PARTS; do
+for _tci_p in 00-shared $TCI_PARTS; do
+  [ "$_tci_p" != 00-core ] || continue
+  [ "$_tci_p" = 00-shared ] || pg_want "$_tci_p" || continue
   if [ -f "$TCI_D/$_tci_p.sh" ] && [ -r "$TCI_D/$_tci_p.sh" ]; then
+    pg_tick "$_tci_p"
     # shellcheck source=/dev/null
     . "$TCI_D/$_tci_p.sh"
   else
     no "missing test part: test-config-integrity.d/$_tci_p.sh"
   fi
 done
+pg_tick
 
 echo ""
-echo "test-config-integrity: $PASS passed, $FAIL failed"
+echo "test-config-integrity ($PG_LABEL): $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

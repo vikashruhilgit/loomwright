@@ -1,7 +1,7 @@
 # test-config-integrity.d/06-false-alarms.sh — five things that change by themselves and are not a change
 declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone (it shares that runner's helpers and counters)" >&2; exit 2; }
 # of the owner's setup, each beside the near-miss that must still refuse. Sourced by test-config-integrity.sh
-# after 05-instructions.sh; shares its helpers (01's fx_case / fx_approve / fx_check / item / recompute,
+# after 05-instructions.sh; shares its helpers (00-shared.sh's fx_case / fx_approve / fx_check / item / recompute,
 # 05's instr_case / ckof / iwhy) and counters. Never run standalone.
 #
 #   F1  a session opening or closing: the host's `.in_use/<pid>` file (or its `.tmp.<hex>`) in a plugin root is not content

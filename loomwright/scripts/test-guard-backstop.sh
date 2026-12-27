@@ -8,7 +8,8 @@
 # Sections: arm-time manifest; re-hash after a tool call; digest checks; latch + escape hatch
 # (incl. the read-only safe character set); opt-out; the settings projection and the Husky
 # exclusion (incl. every SessionStart leaf replayed with telemetry on); inert path; the FILE-changing bypass forms (caught) and the non-file forms (shown NOT
-# caught — HOOKS.md's honest limits); linked worktrees; one predicate; mutation controls. A
+# caught — HOOKS.md's honest limits); linked worktrees; the printed
+# restore command, run as printed; main taken in; one predicate; mutation controls. A
 # mutation control copies the scripts into a scratch plugin dir, applies one `sed` to one file,
 # and expects its leg to go red; a sed that changed nothing reports `inconclusive` as a failure.
 # Exit 0 = all pass.
@@ -43,6 +44,11 @@ mk_repo() {  # mk_repo <dir> — protected: .husky/pre-commit (x), jest.config.j
       && git add -A && git commit -qm init
   ) >/dev/null 2>&1
 }
+# arm_in <plugin dir> <dir> [env...] — arm SID from <dir>, as that session's Bash tool would
+arm_in() {
+  local p="$1" d="$2"; shift 2
+  ( cd "$d" && env "$@" CLAUDE_PROJECT_DIR="$d" CLAUDE_CODE_SESSION_ID="$SID" bash "$p/guard-arm.sh" arm test ) >/dev/null 2>&1
+}
 # fresh <plugin dir> [arm|payload] — R: a new scratch repo, SID: its session, armed through <plugin dir>
 # (FRESH_SETUP: a command run in R before the arm)
 FRESH_SETUP=""
@@ -54,7 +60,7 @@ fresh() {
     ( cd "$R" && CLAUDE_PROJECT_DIR="$R" bash "$1/guard-arm.sh" arm-from-payload \
         <<<"$(jq -nc --arg s "$SID" '{session_id:$s, tool_input:{subagent_type:"loomwright:worker"}}')" ) >/dev/null 2>&1
   else
-    ( cd "$R" && CLAUDE_PROJECT_DIR="$R" CLAUDE_CODE_SESSION_ID="$SID" bash "$1/guard-arm.sh" arm test ) >/dev/null 2>&1
+    arm_in "$1" "$R"
   fi
 }
 in_r() { ( cd "${2:-$R}" && bash -c "$1" ) >/dev/null 2>&1; }
@@ -165,6 +171,60 @@ leg_worktree() {
   pre "$1" Bash 'ls' "$WT"                       # the PreToolUse guard records the new toplevel
   in_r 'rm -rf .husky' "$WT"
   post "$1" "$WT"; blocked && reason_has '.husky/pre-commit'
+}
+
+# leg_restore_printed — the printed restore command works EXACTLY as printed: from another directory,
+# in a shell without the session's environment, from the main checkout, from a linked worktree (armed
+# there or in the launch checkout) and in host mode (the host's state dir; the per-user one).
+RP_WHY=""
+rp_case() {  # rp_case <plugin dir> <hook env> <arm dir: main|wt> <work dir: main|wt> <restore env>
+  local wt a d cmd out orig
+  CNT=$((CNT + 1)); R="$TMP/r$CNT"; SID="sess-$CNT"; mk_repo "$R"; wt="$TMP/link $CNT"
+  git -C "$R" worktree add -q "$wt" -b "link$CNT" >/dev/null 2>&1 || return 1
+  a="$R"; d="$R"; [ "$3" = wt ] && a="$wt"; [ "$4" = wt ] && d="$wt"
+  arm_in "$1" "$a" $2
+  PRE_ENV="$2"; pre "$1" Bash ls "$d"; PRE_ENV=""
+  orig="$(cat "$d/jest.config.js")"; printf 'x' >> "$d/jest.config.js"
+  POST_ENV="$2"; post "$1" "$d"; POST_ENV=""
+  RP_WHY="no block"; blocked || return 1
+  cmd="$(restore_cmd)"
+  PRE_ENV="$2"; pre "$1" Bash "$cmd" "$d"; PRE_ENV=""
+  RP_WHY="denied: $cmd"; [ "$GRC" = 0 ] || return 1
+  out="$( cd / && env $5 bash -c "$cmd" 2>&1 )" || { RP_WHY="$out"; return 1; }
+  RP_WHY="bytes not restored"; [ "$(cat "$d/jest.config.js")" = "$orig" ] || return 1
+  POST_ENV="$2"; post "$1" "$d"; POST_ENV=""
+  RP_WHY="still latched: $POUT"; clean
+}
+leg_restore_worktree() { rp_case "$1" X=1 wt wt X=1; }
+leg_restore_host() {
+  local sd="$TMP/hs-${1##*/}" td="$TMP/htmp-${1##*/}" w
+  mkdir -p "$sd" "$td"
+  for w in main wt; do
+    rp_case "$1" "LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR=$sd" "$w" "$w" X=1 || return 1
+    rp_case "$1" "LOOMWRIGHT_HOST_MODE=1 TMPDIR=$td" "$w" "$w" X=1 || return 1
+  done
+}
+# leg_main_taken_in — a protected file somebody else changed on main, taken in by a merge, still
+# blocks and latches (nothing the session can read proves where the bytes came from: HOOKS.md's
+# "Taking in main"). The reason says the bytes are HEAD's committed ones, and an uncommitted edit,
+# a committed-then-edited file, a mode change or a mix never gets that sentence.
+NOTE_IN="versions committed in this checkout's HEAD"
+take_main() {  # take_main <plugin dir> [cmd run in R afterwards]
+  fresh "$1"
+  in_r "git checkout -q -b pr && git checkout -q main && printf '// from main\\n' >> jest.config.js && git commit -qam m2 && git update-ref refs/remotes/origin/main HEAD && git checkout -q pr"
+  post "$1"; clean || return 1
+  in_r "git merge -q origin/main${2:+ && $2}"; post "$1"
+}
+leg_main_taken_in() {
+  take_main "$1"; blocked && latched && reason_has "$NOTE_IN" && reason_has 'do not commit' || return 1
+  in_r "$(restore_cmd)"; post "$1"; clean && ! latched
+}
+leg_note_only_committed() {
+  local c
+  for c in 'printf y >> jest.config.js' 'chmod +x jest.config.js' 'printf y >> sub/pytest.ini' 'printf y > tox.ini' \
+           'rm sub/pytest.ini' 'git config core.hooksPath /dev/null' 'printf y > .git/hooks/pre-commit'; do
+    take_main "$1" "$c"; blocked && latched && ! reason_has "$NOTE_IN" || { RP_WHY="$c"; return 1; }
+  done
 }
 
 # ---- settings projection and the Husky exclusion (owner amendment 2026-11-30) -----------------
@@ -501,6 +561,39 @@ fresh "$HERE"; WT2="$TMP/wt2-$CNT"; git -C "$R" worktree add -q "$WT2" -b "wt2$C
 in_r 'rm -rf .husky' "$WT2"; post "$HERE" "$WT2" MultiEdit
 clean && ok "residual gap: a first call in a new worktree through an unmatched tool is recorded after it ran" || no "residual: rc=$PRC out=$POUT"
 
+echo "== the printed restore command works as printed =="
+rp() { local n="$1"; shift; if rp_case "$HERE" "$@"; then ok "restore as printed: $n"; else no "restore as printed: $n — $RP_WHY"; fi; }
+rp "main checkout" X=1 main main X=1
+rp "armed in the launch checkout, working in a linked worktree" X=1 main wt X=1
+rp "armed and working in a linked worktree, launched in the main checkout" X=1 wt wt X=1
+HS="$TMP/hs"; HT="$TMP/htmp"; HO="$TMP/hother"; mkdir -p "$HS" "$HT" "$HO"
+for w in main wt; do
+  E="LOOMWRIGHT_HOST_MODE=1 LOOMWRIGHT_HOST_STATE_DIR=$HS"
+  rp "host state dir ($w), the session's environment" "$E" "$w" "$w" "$E"
+  rp "host state dir ($w), a plain terminal" "$E" "$w" "$w" X=1
+  E="LOOMWRIGHT_HOST_MODE=1 TMPDIR=$HT"
+  rp "host per-user dir ($w), a plain terminal" "$E" "$w" "$w" X=1
+  rp "host per-user dir ($w), another TMPDIR" "$E" "$w" "$w" "LOOMWRIGHT_HOST_MODE=1 TMPDIR=$HO"
+done
+fresh "$HERE"; in_r 'printf x >> jest.config.js'
+( cd "$R" && bash "$HERE/guard-backstop.sh" restore "$R" "$SID" "$R" .supervisor ) >/dev/null 2>&1; rc=$?
+[ "$rc" = 64 ] && ok "restore refuses a relative state dir (usage)" || no "relative state dir rc=$rc"
+# a state dir of the caller's own making puts back nothing the real record accepts
+FAKE="$TMP/fake$CNT"; mkdir -p "$FAKE"; cp -R "$GD" "$FAKE/guard"
+bad="$(git -C "$R" hash-object --no-filters jest.config.js)"; good="$(git -C "$R" rev-parse HEAD:jest.config.js)"
+cp "$R/jest.config.js" "$FAKE/guard/$SID.snapshot/$bad"
+sed "s/$good/$bad/" "$GD/$SID.manifest" > "$FAKE/guard/$SID.manifest"
+sed "s/\"manifest_digest\": \"[0-9a-f]*\"/\"manifest_digest\": \"$(git hash-object --no-filters "$FAKE/guard/$SID.manifest")\"/" "$GD/$SID.json" > "$FAKE/guard/$SID.json"
+in_r 'git checkout -- jest.config.js'
+in_r "printf z >> jest.config.js; bash $HERE/guard-backstop.sh restore $R $SID $R $FAKE"
+[ "$(git -C "$R" hash-object --no-filters jest.config.js)" = "$bad" ] || no "forged state dir: the staged restore did not run (vacuous)"
+post "$HERE"; blocked && latched && ok "a restore from a forged state dir is still caught: the session's own record judges" || no "forged state dir accepted: rc=$PRC out=$POUT"
+
+echo "== main taken in: still blocks, and says so plainly =="
+leg_main_taken_in "$HERE" && ok "a protected file changed only by taking in main still blocks and latches; the reason names the commit; restore clears it" || no "main taken in: rc=$PRC $(reason)"
+leg_note_only_committed "$HERE" && ok "an edit, mode change, new, deleted or untracked file, or a hooksPath change never gets the committed-in-HEAD sentence" || no "the sentence was given for [$RP_WHY]"
+take_main "$HERE"; case "$(restore_cmd)" in "bash $HERE/guard-backstop.sh restore $R $SID "*) ok "the reason still ends with the exact restore command" ;; *) no "reason tail: $(reason)" ;; esac
+
 echo "== one predicate (AC2, AC24) =="
 leg_one_predicate "$HERE" && ok "the blocklist restates no table and denies every name in guard-backstop.sh's one table" || no "one-predicate leg"
 bash -c '. "$1"; is_protected_basename guard-backstop.sh' _ "$HERE/guard-backstop.sh" && ok "the protected-basename table names guard-backstop.sh" || no "guard-backstop.sh not protected"
@@ -562,7 +655,7 @@ control() {  # control <name> <leg> <file> <sed program>
   if ! clean || [ "$GRC" != 0 ]; then no "mutation ($1): inconclusive — the mutant is broken (post rc=$PRC out=$POUT, pre rc=$GRC)"; return; fi
   if "$2" "$MUTP"; then no "mutation ($1): $2 still passes against the mutant"; else ok "mutation ($1): $2 goes red against the mutant"; fi
 }
-for lg in leg_perm_no_latch leg_settings_disarm leg_husky leg_charset leg_deletion leg_newfile leg_hookspath leg_optout leg_handrun leg_stray_optout leg_unresolved_optout leg_latch_consulted leg_latch_clears leg_digest leg_one_predicate leg_worktree; do
+for lg in leg_perm_no_latch leg_settings_disarm leg_husky leg_charset leg_deletion leg_newfile leg_hookspath leg_optout leg_handrun leg_stray_optout leg_unresolved_optout leg_latch_consulted leg_latch_clears leg_digest leg_one_predicate leg_worktree leg_restore_worktree leg_restore_host leg_main_taken_in leg_note_only_committed; do
   "$lg" "$HERE" && ok "control baseline: $lg passes on the real scripts" || no "control baseline: $lg fails on the real scripts"
 done
 control deletions-ignored leg_deletion guard-backstop.sh 's/present:absent) bs_note_change deleted "\$k" ;;/present:absent) : ;;/'
@@ -590,6 +683,10 @@ else
   [ "$n_allowed" = "${#CHARSET_FORMS[@]}" ] && ok "mutation (charset-removed): all ${#CHARSET_FORMS[@]} charset legs go red against the mutant" \
     || no "mutation (charset-removed): only $n_allowed of ${#CHARSET_FORMS[@]} legs went red — allowed:$CS_ALLOWED"
 fi
+control restore-names-launch-dir leg_restore_worktree guard-backstop.sh '/# the record is in the session.s own checkout$/d'
+control restore-without-host-dir leg_restore_host guard-backstop.sh '/# host mode: name the state dir itself$/d'
+control taken-in-main-accepted leg_main_taken_in guard-backstop.sh 's/bs_from_head "\$top" && note=.*$/bs_from_head "$top" \&\& exit 0/'
+control note-for-any-change leg_note_only_committed guard-backstop.sh 's/^  bs_from_head "\$top" && note=/  BS_HEAD=x; note=/'
 control project-dir-not-cwd leg_worktree guard-backstop.sh 's/BS_CWD="\${cwd:-\$BS_PROJ}"/BS_CWD="$BS_PROJ"/'
 
 echo
