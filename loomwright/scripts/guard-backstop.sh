@@ -14,7 +14,16 @@
 # DUAL USE. Sourced (guard-test-integrity.sh, guard-arm.sh — from their own dir), it only defines
 # the predicate tables and the bs_* functions. Executed:
 #   guard-backstop.sh                                     the PostToolUse hook leaf (payload on stdin)
-#   guard-backstop.sh restore <project dir> <sid> <toplevel>   put the arm-time bytes back
+#   guard-backstop.sh restore <project dir> <sid> <toplevel> [state dir]   put the arm-time bytes back
+# The printed restore command must run as printed from any directory and any shell, so it names where the
+# record IS: <project dir> is the checkout whose `.supervisor/guard` holds the marker (the session's own
+# linked worktree when it was armed there, not the launch dir), and under host mode [state dir] is the
+# resolved gate dir (absolute), because another shell has neither the host's variables nor its TMPDIR.
+# A caller naming a state dir of its own making gains nothing: the next re-hash judges the tree by the
+# session's own record.
+# TAKING IN MAIN latches too, on purpose (HOOKS.md §"Taking in main"): no ref, config, remote answer or
+# merge record separates another person's commit from one this session pushed with the same login. The
+# block reason only SAYS when the bytes are the ones committed in HEAD (bs_from_head).
 # There is deliberately no subcommand that re-baselines, and hook mode re-baselines only with the
 # opt-out in ITS OWN env AND the session's `<sid>.optout` record, which guard-test-integrity.sh
 # writes from the launch env — so a hand-run `VAR=1 bash guard-backstop.sh` (an inline prefix,
@@ -73,7 +82,18 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
   elif [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
     BS_UNRESOLVED=1
   fi
-  [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ] && BS_ALT_GD=""
+  BS_STATE_DIR=""   # host mode: the resolved gate dir, printed in the restore command
+  if [ "${LOOMWRIGHT_HOST_MODE:-}" = "1" ]; then
+    BS_ALT_GD=""
+    [ "$BS_UNRESOLVED" = 1 ] || BS_STATE_DIR="${BS_GD%/guard}"
+  fi
+  if [ "${1:-}" = restore ]; then
+    case "${5:-}" in
+      '') ;;
+      /*) BS_GD="$5/guard"; BS_UNRESOLVED=0 ;;
+      *) printf 'guard-backstop: the state dir must be an absolute path: %s\n' "$5" >&2; exit 64 ;;
+    esac
+  fi
   if [ -z "${1:-}" ] && [ "$BS_UNRESOLVED" = 0 ]; then
     BS_N=0
     for BS_D in "$BS_GD" "$BS_ALT_GD"; do
@@ -715,10 +735,33 @@ bs_word() {
   esac
 }
 
+# bs_restore_command <project dir> <sid> <toplevel> [state dir]
 bs_restore_command() {
   local self="${BASH_SOURCE[0]}"
   case "$self" in /*) ;; *) self="$(cd "${self%/*}" 2>/dev/null && pwd)/${self##*/}" ;; esac
   printf 'bash %s restore %s %s %s' "$(bs_word "$self")" "$(bs_word "$1")" "$(bs_word "$2")" "$(bs_word "$3")"
+  [ -z "${4:-}" ] || printf ' %s' "$(bs_word "$4")"
+}
+
+# bs_from_head <top> — 0 iff every BS_CHANGES entry is a regular file whose bytes and exec bit are the
+# ones committed in HEAD (sets BS_HEAD, its short hash): a pull, merge, rebase or checkout looks like
+# this. It decides WORDS only, never whether to block — the session can commit too. Anything else is a no.
+bs_from_head() {
+  local line k f want mode
+  BS_HEAD="$(git -C "$1" rev-parse --verify -q --short HEAD 2>/dev/null)" || return 1
+  [ -n "$BS_HEAD" ] && [ -n "$BS_CHANGES" ] || return 1
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    case "$line" in deleted"$BS_TAB"*) return 1 ;; esac
+    k="${line#*"$BS_TAB"}"; f="$1/$k"
+    [ -f "$f" ] && [ ! -L "$f" ] || return 1
+    mode=100644; [ -x "$f" ] && mode=100755
+    want="$(git -C "$1" --literal-pathspecs ls-tree --full-tree HEAD -- "$k" 2>/dev/null)" || return 1
+    [ "${want%%"$BS_TAB"*}" = "$mode blob $(git -C "$1" hash-object --no-filters -- "$f" 2>/dev/null)" ] || return 1
+  done <<EOF
+$BS_CHANGES
+EOF
+  return 0
 }
 
 # bs_fail <reason> — a fail-closed block, except under the hook's own env opt-out, which never
@@ -729,8 +772,8 @@ bs_fail() {
 }
 
 bs_main() {
-  local payload f sid cwd marker manifest top cmd line kind list="" n=0 dig_ok=0
-  BS_ENV_OPTOUT=0
+  local payload f sid cwd marker manifest top cmd line kind list="" n=0 dig_ok=0 note=""
+  BS_ENV_OPTOUT=0; BS_REC_PROJ="$BS_PROJ"
   [ "${LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS:-}" = "1" ] && BS_ENV_OPTOUT=1
   [ "$BS_UNRESOLVED" = 0 ] || bs_fail "test_integrity_backstop: guard_unavailable — the guard state dir is unresolvable (fail closed)"
   if [ -n "${BS_PAYLOAD+x}" ]; then payload="$BS_PAYLOAD"; else payload="$(cat 2>/dev/null || true)"; fi
@@ -742,7 +785,10 @@ bs_main() {
   [ -n "$sid" ] || bs_fail "test_integrity_backstop: guard_unavailable — session_id absent (fail closed)"
   bs_valid_sid "$sid" || exit 0
   # the project dir's marker first (unchanged); else the session checkout's (BS_ALT_GD, above)
-  if [ ! -e "$BS_GD/$sid.json" ] && [ -n "${BS_ALT_GD:-}" ] && [ -e "$BS_ALT_GD/$sid.json" ]; then BS_GD="$BS_ALT_GD"; fi
+  if [ ! -e "$BS_GD/$sid.json" ] && [ -n "${BS_ALT_GD:-}" ] && [ -e "$BS_ALT_GD/$sid.json" ]; then
+    BS_GD="$BS_ALT_GD"
+    BS_REC_PROJ="${BS_ALT_GD%/.supervisor/guard}"   # the record is in the session's own checkout
+  fi
   marker="$BS_GD/$sid.json"; manifest="$BS_GD/$sid.manifest"
   [ -e "$marker" ] || exit 0
   # The opt-out re-baselines only when BOTH this process's env carries it AND the session's
@@ -795,7 +841,8 @@ bs_main() {
     bs_latch_drop "$BS_GD" "$sid" manifest "$top"
     exit 0
   fi
-  cmd="$(bs_restore_command "$BS_PROJ" "$sid" "$top")"
+  cmd="$(bs_restore_command "$BS_REC_PROJ" "$sid" "$top")"
+  [ -z "$BS_STATE_DIR" ] || cmd="$(bs_restore_command "$BS_REC_PROJ" "$sid" "$top" "$BS_STATE_DIR")"   # host mode: name the state dir itself
   bs_latch_edit "$BS_GD" "$sid" "$top" "$cmd"
   while IFS= read -r line; do
     [ -n "$line" ] || continue
@@ -805,7 +852,8 @@ bs_main() {
 $BS_CHANGES
 EOF
   [ "$n" -le 20 ] || list="$list; and $((n - 20)) more"
-  bs_block "test_integrity_backstop: protected files changed since this Loomwright session was armed (in $top) — $list. This session is now latched: Bash, Write and Edit calls are denied ($BS_READ_ONLY_NOTE still run) until the files match again. Restore the arm-time state by running exactly: $cmd"
+  bs_from_head "$top" && note=" These are exactly the versions committed in this checkout's HEAD ($BS_HEAD), so a pull, merge, rebase or checkout probably brought them in. The guard still blocks, because it cannot prove who made that commit. The restore below puts the OLDER versions back as uncommitted changes: do not commit them, or you undo that commit's change. To work on the new versions, end this session and start a new one."
+  bs_block "test_integrity_backstop: protected files changed since this Loomwright session was armed (in $top) — $list.$note This session is now latched: Bash, Write and Edit calls are denied ($BS_READ_ONLY_NOTE still run) until the files match again. Restore the arm-time state by running exactly: $cmd"
 }
 
 # ===== restore ==============================================================================
@@ -891,8 +939,8 @@ EOF
 
 bs_restore_cmd() {
   local sid="${2:-}" m
-  [ -n "${1:-}" ] && bs_valid_sid "$sid" && [ -n "${3:-}" ] || { printf 'usage: guard-backstop.sh restore <project dir> <session id> <toplevel>\n' >&2; exit 64; }
-  [ "$BS_UNRESOLVED" = 0 ] && [ -n "$BS_GD" ] && [ -e "$BS_GD/$sid.json" ] || { printf 'guard-backstop: no armed session %s under %s\n' "$sid" "$1" >&2; exit 1; }
+  [ -n "${1:-}" ] && bs_valid_sid "$sid" && [ -n "${3:-}" ] || { printf 'usage: guard-backstop.sh restore <project dir> <session id> <toplevel> [state dir]\n' >&2; exit 64; }
+  [ "$BS_UNRESOLVED" = 0 ] && [ -n "$BS_GD" ] && [ -e "$BS_GD/$sid.json" ] || { printf 'guard-backstop: no armed session %s under %s\n' "$sid" "${BS_GD:-$1}" >&2; exit 1; }
   bs_toplevel_info "$3" || { printf 'guard-backstop: not a git worktree: %s\n' "$3" >&2; exit 1; }
   m="$BS_GD/$sid.manifest"
   [ -f "$m" ] && bs_collect "$BS_TOP" "$BS_HOOKS" "$m" && bs_digest_matches "$BS_GD/$sid.json" "$BS_EXTRA_HASH" \
