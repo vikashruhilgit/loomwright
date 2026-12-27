@@ -291,6 +291,9 @@ w guard-path-containment.sh -
 w guard-lane-wait-armed.sh -
 # machine-care-rule.sh — prints the test-run rule for a starting session or subagent; no write construct.
 w machine-care-rule.sh -
+# leftover-check.sh — appends the processes it has named to <machine state dir>/leftovers/<session> (under ~/, out of
+# scope) and removes files there older than 7 days; no repo write.
+w leftover-check.sh -
 # guard-arm.sh — arm: `printf ... > "$tmp"; mv -f "$tmp" "$marker"`, marker="$GUARD_DIR/$sid.json",
 # preceded by guard-backstop.sh's `bs_arm_manifest` (<session>.manifest + <session>.snapshot/<hash>, as in
 # the guard-backstop.sh row above); disarm-session / stale sweep: `rm -f "$GUARD_DIR/$sid.json"` and

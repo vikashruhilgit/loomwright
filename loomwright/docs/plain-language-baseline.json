@@ -19,6 +19,7 @@
     "loomwright/scripts/guard-test-integrity.sh": 0,
     "loomwright/scripts/hook-dispatch-on-pr-create.sh": 0,
     "loomwright/scripts/host-mode.sh": 0,
+    "loomwright/scripts/leftover-check.sh": 0,
     "loomwright/scripts/machine-care-rule.sh": 0,
     "loomwright/scripts/notify-desktop.sh": 1,
     "loomwright/scripts/reproject-state-on-terminal.sh": 0,

@@ -154,6 +154,15 @@
             "command": "payload=$(cat); printf '%s' \"$payload\" | bash \"${CLAUDE_PLUGIN_ROOT}/scripts/emit-token-ledger.sh\" || true"
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/leftover-check.sh\" || true",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "Stop": [
@@ -170,6 +179,15 @@
           {
             "type": "command",
             "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/guard-lane-wait-armed.sh\" || true"
+          }
+        ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/leftover-check.sh\" || true",
+            "timeout": 15
           }
         ]
       }
