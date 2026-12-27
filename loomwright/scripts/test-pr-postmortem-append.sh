@@ -23,7 +23,9 @@ FLOW='{"launch_pad":1,"worker":0,"self_heal":0,"unknowable":0}'
 VERSION="$(jq -r .version "$HERE/../.claude-plugin/plugin.json")"
 F=.supervisor/postmortem/results.jsonl
 # run <dir> <stdin> <args…> — sets OUT RC
-run() { local d="$1" in="$2"; shift 2; mkdir -p "$d"; OUT="$(cd "$d" && printf '%s' "$in" | bash "$SUT" "$@" 2>&1)"; RC=$?; }
+# A here-string, never a pipe: the script can exit before it reads stdin, and under pipefail the writer's closed pipe
+# would then be the case's exit code.
+run() { local d="$1" in="$2"; shift 2; mkdir -p "$d"; OUT="$(cd "$d" && bash "$SUT" "$@" 2>&1 <<<"$in")"; RC=$?; }
 args() { printf '%s\n' --categories "$CATS" --self-heal-misses 0 --approach-challenges 0 --flow-stages "$FLOW" --summary "${1:-one line}"; }
 A=(); while IFS= read -r a; do A+=("$a"); done < <(args)
 
@@ -77,7 +79,7 @@ run "$T/d3h" "$G" "${A[@]}"
 nowrite "an unwritable .supervisor/ ⇒ trend append failed" "$T/d3h" "pr-postmortem: trend append failed (best-effort)"
 chmod u+w "$T/d3h/.supervisor"
 NOJQ="$T/nojq"; mkdir -p "$NOJQ"; for t in bash cat date dirname mkdir; do ln -s "$(command -v "$t")" "$NOJQ/$t"; done
-mkdir -p "$T/d3i"; OUT="$(cd "$T/d3i" && printf '%s' "$G" | PATH="$NOJQ" bash "$SUT" "${A[@]}" 2>&1)"; RC=$?
+mkdir -p "$T/d3i"; OUT="$(cd "$T/d3i" && PATH="$NOJQ" bash "$SUT" "${A[@]}" 2>&1 <<<"$G")"; RC=$?
 nowrite "no jq on PATH ⇒ jq unavailable" "$T/d3i" "pr-postmortem: jq unavailable"
 
 echo "== 4. append-only =="
