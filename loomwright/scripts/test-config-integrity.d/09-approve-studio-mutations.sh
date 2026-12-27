@@ -8,7 +8,7 @@ echo "== studio mutations"
 # refused_or — PV for a call that must be refused: `kept` when nothing was approved.
 refused_or() { st_ok "$ID"; if [ "$RC" = 1 ] && [ ! -e "$(AF)" ]; then PV=kept; else PV=approved; fi; }
 p_session() { st_case; EXTRA_ENV="$SESSION_ON"; refused_or; EXTRA_ENV=""; }
-p_claude() { st_case; procs "    1     0 /sbin/launchd\n  700     1 /x/claude\n  500   700 /opt/node/bin/node\n@SELF@   500 bash\n" 700 '/x/claude -p'; refused_or; }
+p_claude() { st_case; procs "    1     0 /sbin/launchd\n  700     1 /x/claude\n  500   700 /opt/node/bin/node\n@SELF@   500 bash\n" 700 /x/claude; refused_or; }
 p_detached() { st_case; procs "$KL"'@SELF@     1 bash\n'; refused_or; }
 p_unread() { st_case; rm -f "$SHAM/p/args.500"; refused_or; }
 p_nokernel() { st_case; rm -f "$SHAM/p/kernel"; refused_or; }

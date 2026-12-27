@@ -45,7 +45,7 @@ for first in yes no; do
   st_ok "$ID"; no2 claude_ancestor "$l the CLI run by node"
   procs "    1     0 /sbin/launchd\n  700     1 /Applications/Claude.app/Contents/MacOS/Claude\n@SELF@   700 bash\n" 700 /Applications/Claude.app/Contents/MacOS/Claude
   st_ok "$ID"; no2 claude_ancestor "$l the desktop app"
-  procs "    1     0 /sbin/launchd\n  700     1 /x/claude\n  500   700 /opt/node/bin/node\n@SELF@   500 bash\n" 700 '/x/claude -p'
+  procs "    1     0 /sbin/launchd\n  700     1 /x/claude\n  500   700 /opt/node/bin/node\n@SELF@   500 bash\n" 700 /x/claude
   st_ok "$ID"; no2 claude_ancestor "$l a kernel that a session started"
   procs "$KL"'@SELF@     1 bash\n'; st_ok "$ID"; no2 not_studio "$l detached from whatever started it"
   procs "$KL"'  600   500 git\n@SELF@   600 bash\n' 600 'git commit'; st_ok "$ID"; no2 not_studio "$l a git hook under the kernel"
