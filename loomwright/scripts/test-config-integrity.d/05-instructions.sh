@@ -1,8 +1,8 @@
 # test-config-integrity.d/05-instructions.sh — the instruction leg of config-integrity.sh
 declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone (it shares that runner's helpers and counters)" >&2; exit 2; }
 # (config-integrity.d/instructions.sh, part 08c). Sourced by test-config-integrity.sh after
-# 04-errors-mutations.sh; shares its helpers (new_case, ci, jf, ok/no/eq/has/hasnt, 01's fx_case,
-# fx_approve, fx_check, jedit, sha_hex, 02's repo_key, and 04's mutant / mut_kill) and counters. Never run standalone.
+# 04-errors-mutations.sh; shares its helpers (new_case, ci, jf, ok/no/eq/has/hasnt, 00-shared.sh's fx_case,
+# fx_approve, fx_check, jedit, sha_hex, repo_key, and mutant / mut_kill) and counters. Never run standalone.
 #
 # The fixture (instr_case): fx_case's HOME and two plugin roots (each with agents/a.md, skills/s/SKILL.md
 # and hooks/hooks.json), a user CLAUDE.md, skills/x/SKILL.md and this project's auto-memory MEMORY.md; a
