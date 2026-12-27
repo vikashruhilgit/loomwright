@@ -88,6 +88,7 @@ hl script     run-lock.sh            manual_only      status liveness probe
 hl script     guard-backstop.sh      manual_only
 hl script     janitor-report.sh      manual_only      --json --root
 hl script     guard-arm.sh           manual_only
+hl script     config-integrity.sh    manual_only      check diff review
 hl script     automate-next-step.sh  never_from_host
 hl subcommand gate-eval              never_from_host  automate-helpers.sh
 hl flag       --auto-merge           never_from_host
@@ -1001,7 +1002,7 @@ ck_err="$(jq -r --argjson hlr "$HOST_LIMIT_RULE" --slurpfile commands "$tmpd/com
       # actions
       + [ .actions | to_entries[] | .key as $i | .value as $a | "actions[\($i)]" as $w
           | if ($a | type) != "object" then "\($w): not an object" else
-            ( ($a | keys_ok($w; ["name", "command", "report", "script", "args", "effect", "manual_only", "never_from_host", "needs_input", "refuses"]; []))
+            ( ($a | keys_ok($w; ["name", "command", "report", "script", "args", "effect", "manual_only", "never_from_host", "needs_input", "refuses"]; ["owner_tap_only"]))
             + (if ($a.name | type) == "string" and ($a.name | length) > 0 then [] else ["\($w): name must be a non-empty string"] end)
             + ($a | script_ok($w))
             + (if $a.report == null or ($a.report | isin($rn)) then [] else ["\($w): report is not a declared report: \($a.report)"] end)
@@ -1026,6 +1027,9 @@ ck_err="$(jq -r --argjson hlr "$HOST_LIMIT_RULE" --slurpfile commands "$tmpd/com
                 + (if ($a.script | type) == "string" then (([$a.script] + $a.args | host_limit_of($hlr)) as $l | if ($l == "never_from_host" and $a.never_from_host != true) or ($l == "manual_only" and $a.manual_only != true) then ["\($w): action is weaker than the host-limit rule (\($l))"] else [] end) else [] end)
                 )
                else ["\($w): args and needs_input must be arrays of strings"] end)
+            # owner_tap_only (optional, only ever true) lifts never_from_host for one press of the owner alone, so a host that
+            # does not know the key still never runs the action by itself.
+            + (if ($a | has("owner_tap_only") | not) or ($a.owner_tap_only == true and $a.never_from_host == true) then [] else ["\($w): owner_tap_only must be true and requires never_from_host"] end)
             + (if $a.never_from_host == true and $a.manual_only != true then ["\($w): never_from_host requires manual_only"] else [] end)
             + (if $a.effect == "outward" and $a.manual_only != true then ["\($w): effect outward requires manual_only"] else [] end)
             + (if ($a | has("refuses")) and $a.refuses == null and $a.manual_only != true then ["\($w): refuses null requires manual_only"] else [] end)

@@ -35,7 +35,7 @@
 #   plus: status precedence, usage errors (exit 2), the log never creates .supervisor/, --help
 #
 # The 08b and 08c legs (config-integrity.d/) are covered by the parts in test-config-integrity.d/, sourced
-# by this file in TCI_PARTS order, in two pool groups, and sharing its helpers and counters (not separate suites). Each
+# by this file in TCI_PARTS order, in pool groups, and sharing its helpers and counters (not separate suites). Each
 # part's header lists the acceptance ids of the brief it covers (08b, or 08c where it says so):
 #   00-shared                the fixture setup and helpers of every group (no case of its own)
 #   01-plugins-marketplaces  the plugin / marketplace legs, the approve sections, the content hash and
@@ -50,6 +50,9 @@
 #   05-instructions          part 08c: the instruction leg, its baseline and `diff` (H2-H4, E1-E4, R1, R1b,
 #                            R2, R4, and R3's mutations below)
 #   07-review                `review --json`: the change list, its fingerprint, what it never prints or writes
+#   08-approve-studio        `approve --owner-host studio`: who may call it, `--expect`, two approves at once
+#   09-approve-studio-mutations  each of its guards taken out, and the case that then fails
+#   (00-studio holds the fixture 08 and 09 share)
 #
 # THE SEVEN MUTATIONS of R6 and the suite that pins each:
 #   (a)  an unreadable version treated as `ok`           — this suite (R1 garbage / fail / hang / no claude)
@@ -74,12 +77,12 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 # ---- pool groups (part-groups-lib.sh) ----
 # One process took 484-585 s on CI and ran past the pool's 900 s per-test cap on a slow runner (2026-12-26). The
-# pool runs the parts as two groups at once: group 1 from this file, group 2 from test-config-integrity.2.sh.
+# pool runs the TCI_GROUPS below at once: group 1 from this file, group <g> from test-config-integrity.<g>.sh.
 # `00-core` is the 08a section of this file; every other part is test-config-integrity.d/<part>.sh, listed by name
 # (never globbed). 06 and 07 use 05's helpers, so the three stay together.
 # usage: test-config-integrity.sh [--group <g> | --all]
-TCI_PARTS="00-core 01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions 06-false-alarms 07-review"
-TCI_GROUPS="1=00-core,01-plugins-marketplaces,02-mcp,03-hooks-codex,04-errors-mutations 2=05-instructions,06-false-alarms,07-review"
+TCI_PARTS="00-core 01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions 06-false-alarms 07-review 08-approve-studio 09-approve-studio-mutations"
+TCI_GROUPS="1=00-core,01-plugins-marketplaces,02-mcp,03-hooks-codex,04-errors-mutations 2=05-instructions,06-false-alarms,07-review 3=08-approve-studio 4=09-approve-studio-mutations"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-config-integrity.sh" "$TCI_PARTS" "$TCI_GROUPS" "$@" || exit 1
 set --

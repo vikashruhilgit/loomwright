@@ -684,6 +684,11 @@ hl_drop guard-arm script guard-arm.sh
 hl_pin manual_only guard-arm.sh
 hl_pin manual_only '${@R@}/scripts/GUARD-ARM.SH' status
 hl_pin manual_only 'true&&guard-arm.sh'
+# config-integrity.sh: only its three reading subcommands are exempt, never an approve in any form.
+hl_drop config-integrity script config-integrity.sh
+hl_pin manual_only config-integrity.sh
+hl_pin manual_only bash '${@R@}/scripts/config-integrity.sh' approve --confirm
+hl_pin manual_only bash scripts/config-integrity.sh approve --confirm --owner-host studio --expect x
 hl_drop next-step script automate-next-step.sh
 hl_pin never_from_host automate-next-step.sh
 hl_pin never_from_host bash '${@R@}/scripts/automate-next-step.sh' --json
@@ -1104,6 +1109,11 @@ rm -f "$tmp/ck/scripts/Zz-Case.sh"
 ck_mutant "run-lock.sh release --owner <owner> offered as manual_only false" 'action is weaker than the host-limit rule (manual_only)' \
   ".actions += [$LOCK_STATUS + {name: \"lock-release\", args: [\"release\", \"--owner\", \"<owner>\"], needs_input: [\"owner\"], effect: \"local-write\"}]"
 ck_mutant "never_from_host without manual_only" 'never_from_host requires manual_only' ".actions += [$LOCK_STATUS + {never_from_host: true}]"
+# owner_tap_only: a host that does not know the key must still read an action it never runs by itself
+ck_mutant "owner_tap_only without never_from_host" 'owner_tap_only must be true and requires never_from_host' ".actions += [$LOCK_STATUS + {manual_only: true, owner_tap_only: true}]"
+ck_mutant "owner_tap_only false" 'owner_tap_only must be true and requires never_from_host' ".actions += [$LOCK_STATUS + {manual_only: true, never_from_host: true, owner_tap_only: false}]"
+[ "$(jq -c '[.actions[] | select(has("owner_tap_only")) | {name, manual_only, never_from_host, owner_tap_only}]' "$(cd "$(dirname "$0")/.." && pwd)/capabilities.json")" = '[{"name":"config-approve","manual_only":true,"never_from_host":true,"owner_tap_only":true}]' ] \
+  && ok "(CK) config-approve is published, and is the only owner_tap_only action" || no "(CK) owner_tap_only actions in capabilities.json are not exactly config-approve"
 ck_mutant "effect outward without manual_only" 'effect outward requires manual_only' ".actions += [$LOCK_STATUS + {effect: \"outward\"}]"
 ck_mutant "refuses null without manual_only" 'refuses null requires manual_only' ".actions += [$LOCK_STATUS + {refuses: null}]"
 # reports only read

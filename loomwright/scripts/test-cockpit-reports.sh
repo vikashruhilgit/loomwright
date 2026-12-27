@@ -186,10 +186,12 @@ git -C "$co" -c user.email=t@example.invalid -c user.name=t commit -q -m seed >/
 while IFS= read -r a; do
   [ -n "$a" ] || continue
   name="$(jq -r .name <<<"$a")"; script="$(jq -r .script <<<"$a")"
-  args=()
+  args=(); home="${HOME:-}"
   while IFS= read -r x; do
     case "$x" in
       "<ids>") args+=("nosuch-00000000") ;;
+      # A well-formed fingerprint of no setup; and an approve never gets near the real approved file.
+      "<review_id>") args+=("$(printf '%064d' 0)"); home="$tmp/approve-home"; mkdir -p "$home" ;;
       "<runfile>") args+=("$notrun") ;;
       "<"*">") args+=("cockpit test value") ;;
       *) args+=("$x") ;;
@@ -197,7 +199,7 @@ while IFS= read -r a; do
   done < <(jq -r '.args[]' <<<"$a")
   before="$(snapshot)"
   # env -u CI: janitor's act is report-only when CI is set (GitHub Actions sets it on every step).
-  ( cd "$co" && env -u CI LOOMWRIGHT_HOLD_NOTIFY_CMD=true bash "$PLUGIN/$script" ${args[@]+"${args[@]}"} ) >"$tmp/act.out" 2>&1 </dev/null
+  ( cd "$co" && env -u CI HOME="$home" LOOMWRIGHT_HOLD_NOTIFY_CMD=true bash "$PLUGIN/$script" ${args[@]+"${args[@]}"} ) >"$tmp/act.out" 2>&1 </dev/null
   rc=$?
   # A usage error is exit 2; the refusal of the bogus target is a `refused` line in any case (janitor's act
   # reports a refused row id and exits 0, automate-hold exits 1, setup-routing prints `REFUSED (<reason>)`).
