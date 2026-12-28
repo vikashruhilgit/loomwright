@@ -31,6 +31,17 @@ jobs:
       AUTH_SECOND: ${{ vars.CLAUDE_AUTH_FIRST == 'oauth' && 'api' || 'oauth' }}
       FIRST_READY: ${{ (vars.CLAUDE_AUTH_FIRST == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN != '') || (vars.CLAUDE_AUTH_FIRST != 'oauth' && secrets.ANTHROPIC_API_KEY != '') }}
       SECOND_READY: ${{ (vars.CLAUDE_AUTH_FIRST == 'oauth' && secrets.ANTHROPIC_API_KEY != '') || (vars.CLAUDE_AUTH_FIRST != 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN != '') }}
+      # Helpers must finish before the review ends. Claude Code runs a helper agent (`Task`)
+      # in the background by default, and the action stops the session at its FIRST result
+      # (base-action/src/run-claude-sdk.ts @ cfc3eb22), so a reviewer that ends its turn while
+      # background work runs is cut off before it posts or returns its review. PR #1315
+      # (2026-12-24, "--json-schema was provided but Claude did not return structured_output")
+      # fits this: 2.0 s from the result to "Log saved", against 0.85 s at most in the 282 runs
+      # that posted (2026-12-19 to 2026-12-27). Its log does not show what was still running.
+      # With this set, helpers and commands run in the foreground and the reviewer waits for
+      # them. The allowlist and the job's permissions are unchanged.
+      # Same fix as vikashruhilgit/loomwright-studio#714.
+      CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: '1'
       # The review instructions and tool allowlist, shared by both attempts below.
       REVIEW_PROMPT: |
         REPO: ${{ github.repository }}
