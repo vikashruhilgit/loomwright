@@ -174,7 +174,7 @@ EOF
   has "$(head -n 1 "$STUB/stdin")" "REQUIREMENT 33333333333333333333333333333333 BEGINS" || bad "a token found in the text was used: $(head -n 1 "$STUB/stdin")"
 }
 c_quote() { # a stop with no hole or no true quote is invalid: kept, never counted, never marked
-  local s="$1" w
+  local s="$1" w text quote want
   for w in absent short nohole nowho; do
     fresh; turn_on "$s"
     case "$w" in
@@ -189,6 +189,22 @@ c_quote() { # a stop with no hole or no true quote is invalid: kept, never count
     refused "$s" "marking an invalid stop" mark right "$(the_id "$s")" --confirm
     judge "$s"; is "$(calls)" 1 "calls after an invalid stop is planned again"
   done
+  # word for word: a quote may not start or end inside a word, one whole match is enough, and its text is no pattern
+  while IFS='~' read -r want text quote; do
+    fresh; turn_on "$s"; printf '%s\n' "$text" >"$R/$REQ"; answer stop "$quote" "$HOLE"; judge "$s"
+    is "$(field .state)" "$want" "the quote '$quote' in '$text'"
+  done <<'EOF'
+invalid~We disallow the user to read private files.~allow the user to read private files
+invalid~Let the user read private files2 now.~the user read private file
+invalid~Let the user read private files2 now.~the user read private files
+invalid~Les réfugiés ont un accès libre.~fugiés ont un accès
+invalid~Tous ont un libre accèsé ici.~ont un libre accès
+judged~We disallow the user to read files; allow the user to read files.~allow the user to read files
+judged~xa b c a b c a.~a b c a
+judged~Tous ont un libre accès ici.~ont un libre accès
+judged~Run (any) [a-z]* $HOME\bin | x? {1} for all.~(any) [a-z]* $HOME\bin | x? {1} for
+invalid~Run any aaa for all.~any a.a for all
+EOF
 }
 c_failed() { # a check that could not run reads "not checked", never go, and is tried again
   local s="$1" w
@@ -392,11 +408,28 @@ c_list() { # model text is printed as one quoted line with its control character
   is "$(printf '%s' "$out" | env LC_ALL=C tr -d '\n' | env LC_ALL=C tr -cd '\000-\037\177' | wc -c | tr -d ' ')" 0 "control characters in the list"
   is "$(rq "$s" list --json | jq -r '.items[0].holes[0].who')" anyone "the JSON form"
 }
-c_paths() { # only a regular file inside the root, up to 200 KB
+c_paths() { # only a regular file inside the root, up to 200 KB, is read; any other file is named as not checked
   local s="$1" p
   fresh; turn_on "$s"; echo secret >"$C/outside.md"; ln -s "$C/outside.md" "$R/link.md"; ln -s "$C" "$R/up"
-  for p in ../outside.md "$C/outside.md" link.md up/outside.md .supervisor missing.md; do rq "$s" start "$p"; done; settle
-  is "$(calls) $(records)" "0 0" "files that may not be read"
+  for p in ../outside.md "$C/outside.md" link.md up/outside.md; do rq "$s" start "$p"; done; settle
+  is "$(calls) $(records)" "0 4" "files that may not be read"
+  is "$(field '"\(.state)|\(.verdict)|\(.text_sha256)|\(.reason)"' | sort -u)" "not_checked|null||the file is a symlink or outside the repository" "their records"
+  is "$(field .requirement | sort)" "$(printf '%s\n' ../outside.md "$C/outside.md" link.md up/outside.md | sort)" "their names"
+  ! grep -rq secret "$HOME" || bad "the text behind a refused path was stored"
+  is "$(tj "$s" '[.judged, .waiting, .not_checked] | join(" ")')" "0 0 4" "their tally"
+  for p in ./link.md "$R/link.md" .//././link.md up/./outside.md .supervisor missing.md; do rq "$s" start "$p"; done; settle
+  is "$(calls) $(records)" "0 4" "the same paths again, a folder and a missing file"
+  rm "$R/link.md"; echo 'A real file now.' >"$R/link.md"; rq "$s" start link.md; settle
+  is "$(tj "$s" '[.judged, .not_checked] | join(" ")')" "1 3" "a symlink replaced by a real file"
+  p="$(printf 'x\n"},..%%s.md')"; echo secret >"$R/$p"; rq "$s" start "$p"; settle
+  is "$(field 'select(.reason == "the path holds control characters") | .requirement')" 'x?"},..%s.md' "a path with a line break"
+  is "$(find "$HOME" -type f | grep -cvE '/requirement-check(\.json|/owner__repo/[0-9a-f]{16}\.json)$')" 0 "files outside the store"
+  fresh; turn_on "$s"; mv "$R/.supervisor" "$C/moved"; ln -s "$C/moved" "$R/.supervisor"; ln -s "$R" "$C/alias"
+  judge "$s"; rq "$s" start "$C/alias/$REQ" --root "$C/alias"; settle
+  is "$(calls) $(records) $(field '"\(.state) \(.requirement)"')" "0 1 not_checked $REQ" "a checkout whose .supervisor is a symlink"
+  fresh; turn_on "$s"; chmod 000 "$R/$REQ"
+  if [ ! -r "$R/$REQ" ]; then judge "$s"; is "$(calls) $(field '"\(.state) \(.reason)"')" "0 not_checked the file cannot be read" "a file without read permission"; fi
+  fresh; turn_on "$s"
   head -c 204801 /dev/zero | tr '\0' 'a' >"$R/$REQ"; judge "$s"
   is "$(calls) $(field '"\(.state) \(.reason)"')" "0 not_checked the file is larger than 200 KB" "a file one byte over"
   rm -rf "$DIR"; head -c 204800 /dev/zero | tr '\0' 'a' >"$R/$REQ"; judge "$s"
@@ -431,7 +464,7 @@ c_corrupt() { # a record that cannot be read costs only itself, and is named
 wired() {
   local r="$1" f s
   for f in agents/launch-pad.md commands/launch-pad.md; do
-    for s in start note; do
+    for s in "start <source_requirement> --root <project root>" "note --root <project root>"; do
       grep -qF "scripts/requirement-check.sh\" $s" "$r/$f" || { printf '%s does not run %s\n' "$f" "$s"; return 1; }
     done
   done
@@ -514,6 +547,10 @@ mutant end-items c_end "4 stops right, 0 wrong, 35 others" 's/^RC_END_ITEMS=40$/
 mutant max-misses c_misses "2 misses" 's/^RC_MAX_MISSES=1$/RC_MAX_MISSES=2/'
 mutant ratio c_ratio "3 stops right, 2 wrong" 's/\$stops \* 4 and/$stops * 3 and/'
 mutant quote-check c_quote "a stop with absent" 's/elif (\$quoted | not)/elif false/'
+mutant quote-mid-word c_quote "the quote 'allow the user" 's/^    | (if \$q\[0\] | test("\\\\A".*/    | "" as $before/'
+mutant quote-mid-word-end c_quote "the quote 'the user read private file'" 's/^    | (if \$q\[0\] | test(\$w + .*/    | "" as $after/'
+mutant refused-path-silent c_paths "files that may not be read" 's/^  if \[ -n "\$why" \]; then req=.*/  if [ -n "$why" ]; then return 0/'
+mutant symlink-read c_paths "files that may not be read" 's/^    if \[ -L "\$p" \]; then why=/    if false; then why=/'
 mutant foreground c_nowait "start waited" 's|</dev/null >/dev/null 2>&1 & )$|</dev/null >/dev/null 2>\&1 )|'
 mutant owner-guard c_owner "off with LOOMWRIGHT_RUN_ID" 's/^    \[ -z "\${!v:-}" \] || refuse .*/    :/'
 mutant always-on c_off "a fresh install" 's/^  \[ "\$(rc_trial)" = on \] || return 0$/  :/'
@@ -530,6 +567,13 @@ if out="$(wired "$HERE/..")"; then ok "the prompts run start, note and the owner
 # Each line whose loss must be noticed is dropped from a copy in turn: every one that names the script in the four
 # prompts (the see-also and usage lines of /backlog carry no call, so there only the asks and the calls count).
 W="$T/wiring"; dropped=0; missed=""
+for f in agents/launch-pad.md commands/launch-pad.md; do
+  for s in start note; do
+    for x in $WIRED; do mkdir -p "$W/${x%/*}"; cp "$HERE/../$x" "$W/$x"; done
+    sed "/requirement-check\.sh\" $s/s/ --root <project root>//" "$HERE/../$f" >"$W/$f"
+    if has "$(wired "$W")" "$f does not run $s"; then ok "$f: $s without the project root is caught"; else no "$f: $s without the project root is caught"; fi
+  done
+done
 for f in $WIRED; do
   for x in $WIRED; do mkdir -p "$W/${x%/*}"; cp "$HERE/../$x" "$W/$x"; done
   case "$f" in

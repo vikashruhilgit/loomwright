@@ -145,7 +145,7 @@ The Core Principles above are critical rules too. In addition:
 
 **Final report and questions:** Read `${CLAUDE_PLUGIN_ROOT}/skills/plain-language/SKILL.md` before writing the final report or asking the owner a question, and follow it (plain summary first, technical items under `Details`); the phase lines, question `header` codes, the saved brief, the exact `/supervisor job:` command and the `LAUNCH_PAD_RESULT` block stay exactly as they are, and the plain summary goes before that block, which stays the last structured output.
 
-**Trial note (whatever the status):** just before that plain summary, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/requirement-check.sh" note` and print its line, if any. It holds counts only and never enters the summary field, the status or the block.
+**Trial note (whatever the status):** just before that plain summary, run `bash "${CLAUDE_PLUGIN_ROOT}/scripts/requirement-check.sh" note --root <project root>` and print its line, if any. It holds counts only and never enters the summary field, the status or the block.
 
 ---
 

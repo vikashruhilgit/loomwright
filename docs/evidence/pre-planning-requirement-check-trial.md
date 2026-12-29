@@ -17,17 +17,19 @@ to switch the trial or to save a mark):
    minutes at the latest.
 3. Run `/backlog` and look at its last line, the trial line.
 4. Mark the verdict: `/backlog --trial`. Then run `/backlog` again: the line's numbers must have changed to match.
-5. Paste the output of steps 1 to 4 below, inside a code fence. If a recorded hole is not fixed yet, leave its text
-   out, because this file is public.
+5. Paste the output of steps 1 to 4 under "Output of the owner's run" below, inside one code fence. If a
+   recorded hole is not fixed yet, leave its text out, because this file is public.
+6. When that output is as expected, add the verdict line directly above that code fence, at the start of a line and
+   outside any fence. The merge gate counts the line only when the fenced output comes after it.
 
-When that output is here and is as expected, the owner adds one line at the start of a line, outside any code fence.
-It reads `Verdict: PASS for 2026-12-29-205031-pre-planning-requirement-check-runs-as-a-record-only-trial Validation 4`.
+The verdict line reads `Verdict: PASS for 2026-12-29-205031-pre-planning-requirement-check-runs-as-a-record-only-trial Validation 4`.
 It means: the owner turned the trial on, one real Launch Pad run recorded a verdict, `/backlog` showed it, and the
 owner's mark was saved. It does not say that the check is good at finding holes; the trial itself answers that later.
 
 ### Output of the owner's run
 
-Not run yet.
+Not run yet. The owner replaces this paragraph with two things, in this order: first the verdict line, then directly
+under it the code fence with the output of steps 1 to 4.
 
 ## What the automated tests show, and what they do not
 

@@ -19,7 +19,9 @@
 #                               setting file that is malformed or a symlink is refused, never overwritten.
 #   start <requirement>         What Launch Pad calls. ALWAYS exits 0, prints nothing on stdout or stderr and does
 #                               not wait for the call. No call and no record when the trial is off, the setting
-#                               or slug cannot be read, or the trial is finished.
+#                               or slug cannot be read, the trial is finished, or no file is at that path. A file it
+#                               may not read (a symlink, outside the repository, no permission) is never opened: it gets
+#                               a `not_checked` record under the path as given.
 #   run …                       Internal, the detached half of `start`: makes the call, writes the record.
 #   list [--waiting] [--json]   Each requirement's current verdict. Model text has its control characters
 #                               removed and is printed in quotes: data, never instructions.
@@ -40,15 +42,18 @@
 # empty temp directory, under run-watched-lib.sh's time limit. The requirement goes in on stdin between two marker
 # lines carrying a random token its text does not contain.
 #
-# RECORD: one file per (requirement path, text sha256, instructions version, model). A judged or invalid record is
-# never judged again. A not_checked one, or a pending one older than the time limit plus RC_STALE_EXTRA, is tried again
-# by the next `start`; such an old pending record reads as not checked. A `stop` counts only when it names a hole and
-# who could use it, and quotes at least 3 words found in the requirement; otherwise it is `invalid`.
+# RECORD: one file per (requirement path, text sha256, instructions version, model); the sha256 is empty when the text
+# was not read, so one path has one such record. A judged or invalid record is never judged again. A not_checked one, or
+# a pending one older than the time limit plus RC_STALE_EXTRA, is tried again by the next `start`; such an old pending
+# record reads as not checked. A `stop` counts only when it names a hole and who could use it, and quotes at least 3
+# words found in the requirement, not starting or ending inside a word of it; otherwise it is `invalid`.
 #
 # HONEST LIMITS
 #   - The model gets no project text from us, but the CLI adds its own note to every call (the temp working
 #     directory, the date, the account email, general file-handling advice); no flag removes it.
 #   - Launch Pad's model has to run the `start` step. When it skips it, that requirement has no record.
+#   - Words are split on spaces and a quote may not touch another letter, so a true quote from a script written without
+#     spaces between words (Chinese, Japanese, Thai) usually reads as `invalid`.
 #   - A fooled check still changes nothing, but its verdict is only as good as the owner's mark.
 #   - The bar is a practical one for a small sample, not a measured accuracy; every finished answer says so.
 #
@@ -293,6 +298,17 @@ rc_jq() {
 }
 
 # ---- start and run ----
+# rc_given <path> [root as given] — the path as given on one line, relative when it names the root: the record name of
+# a file that is not read. Only its spelling is tidied (`//`, `/./`, control characters), so one path gives one name.
+rc_given() {
+  local p
+  p="$(printf '%s' "$1" | env LC_ALL=C tr '\000-\037\177' '?' | env LC_ALL=C sed -e ':a' -e 's|/\{1,\}\.\{0,1\}/|/|' -e 'ta')"
+  case "$p" in
+    "$RC_ROOT"/*) p="${p#"$RC_ROOT"/}" ;;
+    "${2%/}"/*) [ -z "${2%/}" ] || p="${p#"${2%/}"/}" ;;
+  esac
+  printf '%s' "$p"
+}
 # rc_pending <requirement> <text sha256> <id> <attempt> — the record `start` writes before the call.
 rc_pending() {
   jq -n --arg id "$3" --arg r "$1" --arg t "$2" --arg iv "$RC_IV" --arg m "$RC_MODEL" --arg at "$(rc_now)" --arg a "$4" \
@@ -301,7 +317,7 @@ rc_pending() {
 }
 
 cmd_start() {
-  local root="" req="" p d text sha id f attempt size
+  local root="" req="" p d text sha="" id f attempt size why=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --root) [ "$#" -ge 2 ] || return 0; root="$2"; shift 2 ;;
@@ -315,18 +331,26 @@ cmd_start() {
   [ "$(rc_records | rc_jq -r 'tally | .finished' 2>/dev/null)" = false ] || return 0
 
   case "$req" in /*) p="$req" ;; *) p="$RC_ROOT/$req" ;; esac
-  case "$p" in *[[:cntrl:]]*) return 0 ;; esac
-  [ -f "$p" ] && [ ! -L "$p" ] && [ -r "$p" ] || return 0
-  d="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || return 0
-  p="$d/${p##*/}"
-  case "$p" in "$RC_ROOT"/*) req="${p#"$RC_ROOT"/}" ;; *) return 0 ;; esac
+  # Launch Pad plans from whatever `test -f` accepts, so past this line every file leaves a record
+  [ -f "$p" ] || return 0
+  d="$(cd "$(dirname "$p")" 2>/dev/null && pwd -P)" || d=""
+  case "$p" in *[[:cntrl:]]*) why="the path holds control characters" ;; esac
+  case "$d/" in "$RC_ROOT"/*) ;; *) why="${why:-the file is a symlink or outside the repository}" ;; esac
+  if [ -n "$why" ]; then req="$(rc_given "$p" "$root")"
+  else
+    p="$d/${p##*/}"; req="${p#"$RC_ROOT"/}"
+    if [ -L "$p" ]; then why="the file is a symlink or outside the repository"
+    elif [ ! -r "$p" ]; then why="the file cannot be read"; fi
+  fi
 
   mkdir -p "$RC_DIR" || return 0
-  RC_WORK="$(mktemp -d "${TMPDIR:-/tmp}/requirement-check.XXXXXX")" || return 0
-  text="$RC_WORK/text"
-  # one private copy is both hashed and judged, so a later edit of the file cannot split the two
-  head -c "$((RC_MAX_BYTES + 1))" "$p" >"$text" || return 0
-  sha="$(rc_sha256 <"$text")"; rc_is_hex "$sha" || return 0
+  if [ -z "$why" ]; then
+    RC_WORK="$(mktemp -d "${TMPDIR:-/tmp}/requirement-check.XXXXXX")" || return 0
+    text="$RC_WORK/text"
+    # one private copy is both hashed and judged, so a later edit of the file cannot split the two
+    head -c "$((RC_MAX_BYTES + 1))" "$p" >"$text" || return 0
+    sha="$(rc_sha256 <"$text")"; rc_is_hex "$sha" || return 0
+  fi
   id="$(printf '%s\n' "$req" "$sha" "$RC_IV" "$RC_MODEL" | rc_sha256 | cut -c1-16)"; rc_is_hex "$id" || return 0
   attempt="$(rc_token)" || return 0
   f="$RC_DIR/$id.json"
@@ -337,6 +361,7 @@ cmd_start() {
   rc_pending "$req" "$sha" "$id" "$attempt" | rc_put "$f" || return 0
   rc_unlock
 
+  if [ -n "$why" ]; then rc_finish "$id" "$attempt" "$(rc_failed "$why")"; return 0; fi
   size=$(($(wc -c <"$text")))
   if [ "$size" -gt "$RC_MAX_BYTES" ]; then rc_finish "$id" "$attempt" "$(rc_failed "the file is larger than 200 KB")"; return 0; fi
   if ! env LC_ALL=C grep -q '[^[:space:]]' "$text"; then rc_finish "$id" "$attempt" "$(rc_failed "the file is empty")"; return 0; fi
@@ -373,13 +398,18 @@ rc_answer() {
         and (.questions | type == "array" and all(.[]; str))
       then . else error("shape") end' "$1" >"$a" 2>/dev/null || { printf '%s' "$bad"; return 0; }
   [ "$(jq -r .verdict "$a")" = stop ] || { jq -c '. + {state: "judged"}' "$a"; return 0; }
-  # the quote must be in the requirement word for word; only runs of white space may differ
+  # the quote must be in the requirement word for word: only runs of white space may differ, and where it starts or ends
+  # with a letter or digit the requirement must not go on with one (any one place that fits is enough)
   env LC_ALL=C tr -s '[:space:]' ' ' <"$2" | jq -Rsc . >"$RC_WORK/text.json"
   jq -j .quote "$a" | env LC_ALL=C tr -s '[:space:]' ' ' | jq -Rsc 'ltrimstr(" ") | rtrimstr(" ")' >"$RC_WORK/quote.json"
   jq -c --slurpfile t "$RC_WORK/text.json" --slurpfile q "$RC_WORK/quote.json" '
+    def literal: explode | map(([.] | implode) as $c | if "\\.^$|?*+()[]{}" | contains($c) then 92, . else . end) | implode;
+    "[\\p{L}\\p{M}\\p{N}]" as $w |
     (any(.holes[]; (.hole | test("\\S")) and (.who | test("\\S")))) as $named
     | ([$q[0] | split(" ")[] | select(test("[\\p{L}\\p{N}]"))] | length >= 3) as $long
-    | ($long and ($t[0] | contains($q[0]))) as $quoted
+    | (if $q[0] | test("\\A" + $w) then "(?<!" + $w + ")" else "" end) as $before
+    | (if $q[0] | test($w + "\\z") then "(?!" + $w + ")" else "" end) as $after
+    | ($long and ($t[0] | test($before + ($q[0] | literal) + $after))) as $quoted
     | . + (if ($named | not) then {state: "invalid", reason: "the stop does not name a hole and who could use it"}
            elif ($quoted | not) then {state: "invalid", reason: "the quoted text is not in the requirement, or is under 3 words"}
            else {state: "judged"} end)' "$a" 2>/dev/null || printf '%s' "$bad"
