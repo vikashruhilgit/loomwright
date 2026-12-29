@@ -55,7 +55,7 @@ PATH="$T/bin:$PATH"
 
 # A PATH with the ordinary tools and no `claude` of any kind (the developer's real one included).
 FARM="$T/farm"; mkdir -p "$FARM"
-for s in bash env jq git awk sed tr cut head wc grep od mktemp mkdir mv rm cat chmod date find dirname nohup sleep ps perl shasum sha256sum openssl ls sort; do
+for s in bash env jq git awk sed tr cut head wc grep od mktemp mkdir mv rm cat chmod date find dirname nohup sleep ps perl python3 shasum sha256sum openssl ls sort; do
   p="$(command -v "$s" 2>/dev/null)" && ln -s "$p" "$FARM/$s"
 done
 
@@ -220,6 +220,7 @@ c_failed() { # a check that could not run reads "not checked", never go, and is 
     if [ "$w" = noclaude ]; then PATH="$FARM" rq "$s" start "$REQ"; settle; else judge "$s"; fi
     is "$(field '"\(.state) \(.verdict)"')" "not_checked null" "$w: the record"
     [ -n "$(field '.reason // ""')" ] || bad "$w: no reason"
+    [ "$w" != noclaude ] || is "$(field .reason)" "the claude command was not found" "$w: the reason"
     is "$(tj "$s" '[.judged, .waiting, .not_checked] | join(" ")')" "0 0 1" "$w: tally"
     has "$(rq "$s" line)" "1 not checked" || bad "$w: the line does not say not checked"
     has "$(rq "$s" list)" "  not checked  " || bad "$w: the list does not say not checked"
@@ -351,6 +352,16 @@ c_mark() { # which marks fit which verdict, and a mark can be changed
   is "$(rq "$s" list --waiting --json | jq -r '.items | map(.id) | join(" ")')" "$s2" "what still waits"
   is "$(find "$DIR" -type f ! -name '*.json' | wc -l | tr -d ' ')" 0 "files left beside the records"
 }
+c_wrong() { # wrong on a go or a concern counts as marked and as nothing else, so it cannot turn the answer
+  local s="$1" id
+  fresh; turn_on "$s"; versions "$s"; SEQ=0
+  plant 5 stop right; plant 13 go right; plant 1 go -; plant 1 concern -
+  is "$(tj "$s" '[.marked, .answer] | map(tostring) | join(" ")')" "18 null" "before the two marks"
+  for id in 0000000000100018 0000000000100019; do
+    is "$(rq "$s" mark wrong "$id" --confirm 2>&1)" "marked $id: wrong" "wrong on a $(jq -r .verdict "$DIR/$id.json")"
+  done
+  is "$(tj "$s" '[.marked, .stops_right, .stops_wrong, .misses, .waiting, .answer] | join(" ")')" "20 5 0 0 0 passed" "the count with two marked wrong"
+}
 # ending <script> <stops right> <stops wrong> <others right> <misses> <wanted answer>
 ending() {
   fresh; turn_on "$1"; SEQ=0
@@ -435,6 +446,45 @@ c_paths() { # only a regular file inside the root, up to 200 KB, is read; any ot
   rm -rf "$DIR"; head -c 204800 /dev/zero | tr '\0' 'a' >"$R/$REQ"; judge "$s"
   is "$(calls) $(field .state)" "1 judged" "a file of exactly 200 KB"
   rm -rf "$DIR"; printf ' \n' >"$R/$REQ"; judge "$s"; is "$(calls) $(field .reason)" "1 the file is empty" "an empty file"
+}
+c_swap() { # a file or folder swapped after the checks is not followed: the stub mktemp runs between the checks and the open
+  local s="$1" w out bin
+  bin="$(mktemp -d "$T/swap.XXXXXX")"; REAL_MKTEMP="$(command -v mktemp)"; export REAL_MKTEMP
+  cat >"$bin/mktemp" <<'EOF'
+#!/usr/bin/env bash
+case "$*" in
+  "-d "*/requirement-check.XXXXXX)
+    if [ ! -e "$SWAP_FILE.was" ] && [ ! -e "$SWAP_DIR.was" ]; then
+      case "$SWAP" in
+        folder) mv "$SWAP_DIR" "$SWAP_DIR.was"; ln -s "$SWAP_OUT" "$SWAP_DIR" ;;
+        *) mv "$SWAP_FILE" "$SWAP_FILE.was" ;;
+      esac
+      case "$SWAP" in
+        file) ln -s "$SWAP_OUT/item.md" "$SWAP_FILE" ;;
+        fifo) mkfifo "$SWAP_FILE" ;;
+      esac
+    fi ;;
+esac
+exec "$REAL_MKTEMP" "$@"
+EOF
+  chmod +x "$bin/mktemp"
+  for w in file folder fifo gone; do
+    fresh; turn_on "$s"; mkdir "$C/out"; echo secret >"$C/out/item.md"
+    export SWAP="$w" SWAP_FILE="$R/$REQ" SWAP_DIR="$R/.supervisor/requirements" SWAP_OUT="$C/out"
+    out="$(PATH="$bin:$PATH" rq "$s" start "$REQ" 2>&1)"; is "$?|$out" "0|" "start with a swapped $w"; settle
+    [ -e "$SWAP_FILE.was" ] || [ -e "$SWAP_DIR.was" ] || bad "control: the $w was never swapped"
+    is "$(calls) $(records)" "0 1" "calls and records with a swapped $w"
+    is "$(field '"\(.state)|\(.requirement)|\(.text_sha256)|\(.reason)"')" "not_checked|$REQ||the file or a folder above it was replaced before it could be read" "the record of a swapped $w"
+    case "$w" in file|folder) judge "$s"; is "$(calls) $(records)" "0 1" "the swapped $w planned again" ;; esac
+  done
+}
+c_nopython() { # without a working python3 nothing is read, and the record says why
+  local s="$1" w
+  fresh; turn_on "$s"; mkdir "$C/nopy"; for w in "$FARM"/*; do [ "${w##*/}" = python3 ] || ln -s "$w" "$C/nopy/"; done
+  PATH="$C/nopy" rq "$s" start "$REQ"; settle
+  is "$(field '"\(.state)|\(.text_sha256)|\(.reason)"')" "not_checked||python3 is not installed" "without python3"
+  printf '#!/bin/sh\nexit 1\n' >"$C/nopy/python3"; chmod +x "$C/nopy/python3"; PATH="$C/nopy" rq "$s" start "$REQ"; settle
+  is "$(records) $(field '"\(.state)|\(.text_sha256)|\(.reason)"')" "1 not_checked||python3 could not copy the file" "a python3 that does not work"
 }
 c_safe() { # what start, line and note do when nothing works; the other readers say so instead of printing nothing
   local s="$1" sub out rc
@@ -524,6 +574,7 @@ run_case "off by default, and a repository file cannot turn it on" c_off
 run_case "the setting file: other entries kept, a bad file never overwritten" c_setting
 run_case "on, off and mark refuse inside a run and without --confirm" c_owner
 run_case "marks: what fits which verdict, and changing one" c_mark
+run_case "wrong on a go or a concern counts as marked only" c_wrong
 run_case "19 marked is not finished, 20 is" c_items
 run_case "4 stops is not finished" c_stops
 run_case "39 marked is not the end, 40 is" c_end
@@ -534,6 +585,8 @@ run_case "versions are not added together" c_versions
 run_case "records are not published" c_publish
 run_case "the list prints model text as quoted data" c_list
 run_case "only a regular file inside the root is read" c_paths
+run_case "a file or folder swapped after the checks is not read" c_swap
+run_case "without a working python3 nothing is read" c_nopython
 run_case "start, line and note stay silent when nothing works" c_safe
 run_case "an unreadable record is named and costs only itself" c_corrupt
 
@@ -550,7 +603,11 @@ mutant quote-check c_quote "a stop with absent" 's/elif (\$quoted | not)/elif fa
 mutant quote-mid-word c_quote "the quote 'allow the user" 's/^    | (if \$q\[0\] | test("\\\\A".*/    | "" as $before/'
 mutant quote-mid-word-end c_quote "the quote 'the user read private file'" 's/^    | (if \$q\[0\] | test(\$w + .*/    | "" as $after/'
 mutant refused-path-silent c_paths "files that may not be read" 's/^  if \[ -n "\$why" \]; then req=.*/  if [ -n "$why" ]; then return 0/'
-mutant symlink-read c_paths "files that may not be read" 's/^    if \[ -L "\$p" \]; then why=/    if false; then why=/'
+mutant symlink-unnamed c_paths "their records" 's/^    if \[ -L "\$p" \]; then why=/    if false; then why=/'
+mutant follow-file c_swap "with a swapped file" 's/os\.O_NONBLOCK | os\.O_NOFOLLOW/os.O_NONBLOCK/'
+mutant follow-folder c_swap "with a swapped folder" '/open(folder,/s/ | os\.O_NOFOLLOW//'
+mutant wrong-as-miss c_wrong "the count with two marked wrong" 's/\.verdict != "stop" and \.mark == "miss"/.verdict != "stop" and .mark != "right"/'
+mutant wrong-as-stop c_wrong "the count with two marked wrong" 's/\.verdict == "stop" and \.mark == "wrong"/.mark == "wrong"/'
 mutant foreground c_nowait "start waited" 's|</dev/null >/dev/null 2>&1 & )$|</dev/null >/dev/null 2>\&1 )|'
 mutant owner-guard c_owner "off with LOOMWRIGHT_RUN_ID" 's/^    \[ -z "\${!v:-}" \] || refuse .*/    :/'
 mutant always-on c_off "a fresh install" 's/^  \[ "\$(rc_trial)" = on \] || return 0$/  :/'

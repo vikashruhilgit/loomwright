@@ -20,8 +20,9 @@
 #   start <requirement>         What Launch Pad calls. ALWAYS exits 0, prints nothing on stdout or stderr and does
 #                               not wait for the call. No call and no record when the trial is off, the setting
 #                               or slug cannot be read, the trial is finished, or no file is at that path. A file it
-#                               may not read (a symlink, outside the repository, no permission) is never opened: it gets
-#                               a `not_checked` record under the path as given.
+#                               may not read (a symlink, outside the repository, no permission) is never read: it gets a
+#                               `not_checked` record under the path as given. The copy follows no link below the root, so
+#                               a file or folder swapped for one after the checks is refused in the same way.
 #   run …                       Internal, the detached half of `start`: makes the call, writes the record.
 #   list [--waiting] [--json]   Each requirement's current verdict. Model text has its control characters
 #                               removed and is printed in quotes: data, never instructions.
@@ -57,7 +58,8 @@
 #   - A fooled check still changes nothing, but its verdict is only as good as the owner's mark.
 #   - The bar is a practical one for a small sample, not a measured accuracy; every finished answer says so.
 #
-# Portability: bash 3.2, BSD and GNU userland. Needs jq; without it the trial reads as off.
+# Portability: bash 3.2, BSD and GNU userland. Needs jq; without it the trial reads as off. `start` also needs python3
+# (bash cannot open a file without following links); without it every requirement is recorded as not checked.
 # Self-test: test-requirement-check.sh.
 
 set -uo pipefail
@@ -316,6 +318,36 @@ rc_pending() {
       verdict: null, holes: [], quote: "", questions: [], reason: null, mark: null, marked_at: null, attempt: $a}'
 }
 
+# rc_copy <path below RC_ROOT> — prints at most RC_MAX_BYTES + 1 bytes of that regular file. Each folder and the file are
+# opened from the one before without following a link, and what is read is what was opened, so a swap after the checks
+# in cmd_start cannot lead outside. Exit 3: something on the path is not what was checked; 4: it cannot be read.
+# Runs from / with -I: nothing in the checkout can choose or feed the interpreter.
+rc_copy() {
+  (cd / && exec python3 -I -c '
+import errno, os, stat, sys
+root, path, left = sys.argv[1], sys.argv[2], int(sys.argv[3])
+data = []
+try:
+    *folders, name = path.split("/")
+    at = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    for folder in folders:
+        at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at)
+    # O_NONBLOCK: opening a FIFO must not wait for a writer
+    fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=at)
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        sys.exit(3)
+    while left > 0:
+        part = os.read(fd, left)
+        if not part:
+            break
+        data.append(part)
+        left -= len(part)
+except OSError as e:
+    sys.exit(3 if e.errno in (errno.ELOOP, errno.EMLINK, errno.ENOTDIR, errno.ENOENT, errno.ENXIO) else 4)
+sys.stdout.buffer.write(b"".join(data))
+' "$RC_ROOT" "$1" "$((RC_MAX_BYTES + 1))")
+}
+
 cmd_start() {
   local root="" req="" p d text sha="" id f attempt size why=""
   while [ "$#" -gt 0 ]; do
@@ -340,7 +372,8 @@ cmd_start() {
   else
     p="$d/${p##*/}"; req="${p#"$RC_ROOT"/}"
     if [ -L "$p" ]; then why="the file is a symlink or outside the repository"
-    elif [ ! -r "$p" ]; then why="the file cannot be read"; fi
+    elif [ ! -r "$p" ]; then why="the file cannot be read"
+    elif ! command -v python3 >/dev/null 2>&1; then why="python3 is not installed"; fi
   fi
 
   mkdir -p "$RC_DIR" || return 0
@@ -348,8 +381,13 @@ cmd_start() {
     RC_WORK="$(mktemp -d "${TMPDIR:-/tmp}/requirement-check.XXXXXX")" || return 0
     text="$RC_WORK/text"
     # one private copy is both hashed and judged, so a later edit of the file cannot split the two
-    head -c "$((RC_MAX_BYTES + 1))" "$p" >"$text" || return 0
-    sha="$(rc_sha256 <"$text")"; rc_is_hex "$sha" || return 0
+    rc_copy "$req" >"$text"
+    case "$?" in
+      0) sha="$(rc_sha256 <"$text")"; rc_is_hex "$sha" || return 0 ;;
+      3) why="the file or a folder above it was replaced before it could be read" ;;
+      4) why="the file cannot be read" ;;
+      *) why="python3 could not copy the file" ;;
+    esac
   fi
   id="$(printf '%s\n' "$req" "$sha" "$RC_IV" "$RC_MODEL" | rc_sha256 | cut -c1-16)"; rc_is_hex "$id" || return 0
   attempt="$(rc_token)" || return 0
