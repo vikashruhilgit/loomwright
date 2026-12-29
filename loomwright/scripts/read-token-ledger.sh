@@ -7,7 +7,7 @@
 # Usage:
 #   read-token-ledger.sh --session <id>  [--root <checkout>]...
 #   read-token-ledger.sh --run-id  <run_id | run-file path> [--root <checkout>]...
-#   read-token-ledger.sh --per-item <run-file path | run_id> [--projects-dir <dir>] [--root <checkout>]... [--call-mix]
+#   read-token-ledger.sh --per-item <run-file path | run_id> [--projects-dir <dir>] [--root <checkout>]... [--call-mix | --json]
 #
 # --session / --run-id print exactly ONE line to stdout (--per-item is a
 # separate report, described at the end of this header):
@@ -83,18 +83,12 @@
 #     `.item.park`, `.item.pick_to_park.seconds`, `.item.autonomous.end` (the
 #     `ran /autonomous` line), `.item.owned_drains[]` and `.session_id` are read
 #     as-is; the segment rule is NOT re-derived here.
-#   * Session resolution (run file -> transcripts): the item's plugin session
-#     ids are phase-timing's `.session_id` plus every `session_id <sid> (<item>)`
-#     Progress line naming this item. Each <sid> contributes its
-#     `<logs>/<sid>.owner` `cc_session_id=` value, every distinct
-#     `"cc_session_id"` in `<logs>/<sid>.jsonl`, and <sid> itself (a lane run
-#     records the Claude Code id directly — so does the fresh-phase driver's own
-#     `session_id <sid> (<item>) phase=driver` line, the /automate coordinator
-#     session); a `run created (session <uuid>, …)` (or `…<uuid>)`) line adds <uuid>. Transcripts: `<projects>/*/<cc id>.jsonl` (main thread)
-#     and `<projects>/*/<cc id>/subagents/agent-*.jsonl` (agent type from the
-#     sibling `agent-*.meta.json` `agentType`, last `:` segment).
-#     <projects> = --projects-dir, else $LOOMWRIGHT_CC_PROJECTS_DIR, else the
-#     Claude Code projects directory under $HOME (PROJECTS_DEFAULT below).
+#   * Session resolution (run file -> sessions -> transcripts): run_sessions.py
+#     (the sibling lookup; its header is the spec), given phase-timing's record
+#     and `<root>/.supervisor/logs`. A run file's `phase=driver` line names the
+#     /automate coordinator session, so its own transcript counts too. The
+#     projects directory is --projects-dir, else $LOOMWRIGHT_CC_PROJECTS_DIR, else
+#     the Claude Code projects directory under $HOME (PROJECTS_DEFAULT below).
 #   * De-duplication: a transcript writes one message several times (and a
 #     forked/resumed session copies earlier messages), so usage is counted ONCE
 #     per `message.id` across every file read: the line with a non-null
@@ -133,6 +127,14 @@
 #     with no number in the table gets one call-mix row with its reason and `—`.
 #     Classifier unreadable ⇒ stderr `call_kinds_unreadable`, the tables still
 #     print, and no call-kind share is shown (never a guessed one).
+#   * --json (only with --per-item, never with --call-mix): the same report as ONE
+#     JSON object instead of the table (docs/result-schemas/per-item-tokens-json.md):
+#     same windows, same numbers, and a word (`not_recorded`, `no_usage`,
+#     `no_transcripts`, …) with null numbers where the table prints a sentinel. One
+#     deliberate difference: when the item's session logs are not under the root
+#     (the run worked in another checkout or a parallel lane), --json reads them from
+#     where run_sessions.py finds them and says so in `logs`, so it can fill a Build
+#     or Phase 4.5 row the table prints as `not recorded`.
 #   * Phases (by message timestamp, half-open windows): `picked` -> `launch-pad
 #     saved` (Launch Pad) -> `FINALIZE:` (Build) -> `ran /autonomous`
 #     (Phase 4.5, with one sub-row per `Phase 4.5 iter <n>` line, each the END
@@ -179,6 +181,7 @@
 #     between pick and the item end — ONE row with `no usage in window` in every
 #     cell and `—` in its model-call cells. Other stderr reasons:
 #     `run_file_unreadable`, `jq_unavailable`, `phase_timing_unavailable`,
+#     `session_lookup_unavailable` (run_sessions.py missing or not runnable),
 #     `not_picked`, `picked_in_lane`, `tmpdir_unavailable`, `work_after_park`
 #     (informational — the row still prints), `call_kinds_unreadable` (--call-mix
 #     only; the tables still print, without call-kind shares).
@@ -197,13 +200,14 @@ set -u
 JQ="${LOOMWRIGHT_JQ_BIN:-jq}"
 
 die_usage() {
-  echo "usage: read-token-ledger.sh --session <id> | --run-id <run_id> | --per-item <run file> [--projects-dir <dir>] [--call-mix] [--root <checkout>]..." >&2
+  echo "usage: read-token-ledger.sh --session <id> | --run-id <run_id> | --per-item <run file> [--projects-dir <dir>] [--call-mix | --json] [--root <checkout>]..." >&2
   exit 1
 }
 
 MODE=""
 ID=""
 CALL_MIX=0
+JSON=0
 NL='
 '
 ROOT=""
@@ -223,6 +227,7 @@ while [ $# -gt 0 ]; do
     --per-item) need_value "$@"; MODE="per-item"; ID="$2"; shift 2 ;;
     --projects-dir) need_value "$@"; PROJECTS_DIR="$2"; shift 2 ;;
     --call-mix) CALL_MIX=1; shift ;;
+    --json) JSON=1; shift ;;
     --root)    need_value "$@"; ROOT="$2"
                case "$NL$ROOTS$NL" in *"$NL$ROOT$NL"*) ;; *) ROOTS="${ROOTS:+$ROOTS$NL}$ROOT" ;; esac
                shift 2 ;;
@@ -234,6 +239,12 @@ done
 [ -n "$MODE" ] && [ -n "$ID" ] || die_usage
 # --call-mix belongs to the per-item report: --session / --run-id output never changes
 [ "$CALL_MIX" -eq 0 ] || [ "$MODE" = "per-item" ] || die_usage
+[ "$JSON" -eq 0 ] || { [ "$MODE" = "per-item" ] && [ "$CALL_MIX" -eq 0 ]; } || die_usage
+
+# pi_json_error <reason> — the whole --json document when there is no report (needs no jq)
+pi_json_error() {
+  printf '{"schema_version":1,"status":"error","error":"%s","run_id":null,"items":[]}\n' "$1"
+}
 
 # ---- resolve root (mirrors emit-token-ledger.sh's run-root anchoring) -------
 # No --root: run-root.sh's `lw_run_root` (the run's own checkout, or the one a
@@ -245,6 +256,7 @@ if [ -z "$ROOTS" ]; then
   if . "$(dirname "${BASH_SOURCE[0]:-$0}")/run-root.sh" 2>/dev/null; then
     main_root="$(lw_run_root)"; _rr_rc=$?
     if [ "$_rr_rc" -eq 3 ]; then
+      [ "$JSON" -eq 0 ] || pi_json_error run_root_unreadable
       [ "$MODE" = "per-item" ] || echo "INPUT=0 OUTPUT=0 CACHE_READ=0 CACHE_CREATE=0 TOTAL=0 EVENTS=0 LEDGER_UNREADABLE=1"
       exit 0
     fi
@@ -261,6 +273,7 @@ emit_zero() {
   # --per-item has no one-line sum: its fail-SAFE form is a named stderr reason.
   if [ "$MODE" = "per-item" ]; then
     echo "read-token-ledger: per-item: jq_unavailable — no report" >&2
+    [ "$JSON" -eq 0 ] || pi_json_error jq_unavailable
     exit 0
   fi
   echo "INPUT=0 OUTPUT=0 CACHE_READ=0 CACHE_CREATE=0 TOTAL=0 EVENTS=0 LEDGER_UNREADABLE=1"
@@ -364,71 +377,37 @@ pi_items_picked() {
   grep -oE '^- [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z picked [^ ]+' "$1" 2>/dev/null | awk '{print $4}' | sed 's#^\./##'
 }
 
-# pi_cc_ids <logs dir> <run file> <item> <phase-timing json> — the Claude Code
-# session ids the item's plugin sessions resolve to (one per line, sanitized).
-pi_cc_ids() {
-  local logs="$1" rf="$2" item="$3" ptj="$4" sid sids
-  sids="$(
-    printf '%s' "$ptj" | "$JQ" -r '.session_id // empty | strings' 2>/dev/null
-    # every `session_id <sid> (<item>)` line naming THIS item (a resumed item can have several)
-    awk -v it="$item" '{
-      i = index($0, "session_id "); if (!i) next
-      rest = substr($0, i + 11); n = index(rest, " ("); if (!n) next
-      tail = substr(rest, n + 2); sub(/^\.\//, "", tail)
-      if (substr(tail, 1, length(it) + 1) == it ")") print substr(rest, 1, n - 1)
-    }' "$rf" 2>/dev/null
-  )"
-  {
-    printf '%s' "$ptj" | "$JQ" -r '.cc_session_id // empty | strings' 2>/dev/null
-    # the engine writes `run created (session <uuid>, plugin …)`: the id ends at `,` or `)`
-    grep -oE 'run created \(session [A-Za-z0-9_-]+[,)]' "$rf" 2>/dev/null | sed 's/^run created (session //; s/[,)]$//'
-    while IFS= read -r sid; do
-      [ -n "$sid" ] || continue
-      printf '%s\n' "$sid"
-      [ -f "$logs/$sid.owner" ] && sed -n 's/^cc_session_id=//p' "$logs/$sid.owner" 2>/dev/null
-      [ -f "$logs/$sid.jsonl" ] && "$JQ" -R -r 'fromjson? | objects | .cc_session_id // empty | strings' "$logs/$sid.jsonl" 2>/dev/null
-    done <<< "$sids"
-  } | tr -cd 'A-Za-z0-9_\n-' | awk 'NF && !seen[$0]++'
+# pi_lookup <logs dir> <run file> <item> <phase-timing json> <projects dir> — the item's
+# sessions and transcripts, as run_sessions.py prints them; non-zero when it cannot run.
+pi_lookup() {
+  [ -f "$SESSIONS_PY" ] || return 1
+  printf '%s' "$4" | python3 "$SESSIONS_PY" lookup --run "$2" --item "$3" --logs-dir "$1" --projects-dir "$5" 2>/dev/null
 }
 
-# pi_extract <projects dir> <cc ids> <out file> — append one compact usage record
+# pi_extract <pi_lookup output> <out file> — append one compact usage record
 # per transcript line carrying message.usage; prints the transcript-file count.
 # Each record names its instance (the transcript: a main session's cc id, or the
 # agent file's `agent-<id>`) and its tool uses as {id, k} — the tool_use id and
 # its call kind (PI_KIND_DEFS; null when --call-mix is off), never the command text.
 pi_extract() {
-  local projects="$1" ccids="$2" out="$3" cc f at kind inst n=0
-  local had_nullglob=0
-  shopt -q nullglob && had_nullglob=1
-  shopt -s nullglob
-  while IFS= read -r cc; do
-    [ -n "$cc" ] || continue
-    for f in "$projects"/*/"$cc".jsonl "$projects"/*/"$cc"/subagents/agent-*.jsonl; do
-      [ -f "$f" ] && [ -r "$f" ] || continue
-      n=$((n + 1))
-      case "$f" in
-        */subagents/agent-*.jsonl)
-          at="$("$JQ" -r '.agentType // empty | strings | split(":") | last' "${f%.jsonl}.meta.json" 2>/dev/null)"
-          [ -n "$at" ] || at="(unknown)"
-          inst="$(basename "$f" .jsonl)"
-          kind="sub" ;;
-        *) at=""; kind="main"; inst="$cc" ;;
-      esac
-      "$JQ" -R -c --arg kind "$kind" --arg at "$at" --arg inst "$inst" "$PI_KIND_DEFS"'
-        def n(x): if (x|type) == "number" then x else 0 end;
-        fromjson? | objects | select(.type == "assistant") | .message as $m
-        | select(($m|type) == "object" and ($m.id|type) == "string" and ($m.usage|type) == "object")
-        | {id: $m.id, ts: ((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z")), kind: $kind, at: $at,
-           inst: $inst, final: ($m.stop_reason != null),
-           in: n($m.usage.input_tokens), cc: n($m.usage.cache_creation_input_tokens),
-           cr: n($m.usage.cache_read_input_tokens), out: n($m.usage.output_tokens),
-           tools: [($m.content // []) | arrays | .[] | objects | select(.type == "tool_use")
-                   | {id: (if (.id | type) == "string" then .id else "noid:\(.name // "")" end),
-                      k: (try call_kind catch "other")}]}
-      ' "$f" >> "$out" 2>/dev/null || true
-    done
-  done <<< "$ccids"
-  [ "$had_nullglob" -eq 1 ] || shopt -u nullglob
+  local out="$2" tag kind inst at f n=0
+  # fields are split on 0x1f, not on the tab: read folds an empty tab-separated field away
+  while IFS=$'\037' read -r tag kind inst at f; do
+    [ "$tag" = "transcript" ] || continue
+    n=$((n + 1))
+    "$JQ" -R -c --arg kind "$kind" --arg at "$at" --arg inst "$inst" "$PI_KIND_DEFS"'
+      def n(x): if (x|type) == "number" then x else 0 end;
+      fromjson? | objects | select(.type == "assistant") | .message as $m
+      | select(($m|type) == "object" and ($m.id|type) == "string" and ($m.usage|type) == "object")
+      | {id: $m.id, ts: ((.timestamp // "") | tostring | sub("\\.[0-9]+Z$"; "Z")), kind: $kind, at: $at,
+         inst: $inst, final: ($m.stop_reason != null),
+         in: n($m.usage.input_tokens), cc: n($m.usage.cache_creation_input_tokens),
+         cr: n($m.usage.cache_read_input_tokens), out: n($m.usage.output_tokens),
+         tools: [($m.content // []) | arrays | .[] | objects | select(.type == "tool_use")
+                 | {id: (if (.id | type) == "string" then .id else "noid:\(.name // "")" end),
+                    k: (try call_kind catch "other")}]}
+    ' "$f" >> "$out" 2>/dev/null || true
+  done < <(printf '%s\n' "$1" | tr '\t' '\037')
   printf '%s' "$n"
 }
 
@@ -473,8 +452,20 @@ def first_by_inst: group_by(.inst) | map(sort_by(.ts, .id) | first | ctxof);
   # a window with a missing or inverted boundary is "not recorded"; one that holds no
   # usage record prints "no usage in window" (never a 0 that reads as a cheap phase).
   # The three model-call cells are appended after the original eight.
-  def row($label; $s; $e; $wall; $wincell):
-    if $s == null or $e == null or $e < $s then
+  # --json prints the same row as `JSON<TAB>{…}`: $id names the row (step, and n / result /
+  # fix_now where the label carries them), a sentinel becomes a status word with null numbers.
+  def jrow($id; $s; $e; $wall):
+    (if $s == null or $e == null or $e < $s then null else stats($s; $e) end) as $x
+    | "JSON\t" + ($id + {status: (if $x == null then "not_recorded" elif $x.n == 0 then "no_usage" else "recorded" end),
+        start: (if $x == null then null else $s end), end: (if $x == null then null else $e end),
+        wall_seconds: (if $x == null then null else $wall end),
+        tokens: (if $x == null or $x.n == 0 then null else
+          {context: $x.ctx, context_main: $x.mctx, output: $x.out, output_main: $x.mout,
+           turns_main: $x.turns, peak_context_main: $x.peak, calls: $x.n, calls_main: $x.mn,
+           by_agent_type: ($x.subs | map({agent_type: .at, context: .ctx, output: .out}))} end)} | tojson);
+  def row($id; $label; $s; $e; $wall; $wincell):
+    if $json == "1" then jrow($id; $s; $e; $wall)
+    elif $s == null or $e == null or $e < $s then
       "| \($label) | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |"
     else stats($s; $e) as $x
       | if $x.n == 0 then
@@ -570,20 +561,20 @@ def first_by_inst: group_by(.inst) | map(sort_by(.ts, .id) | first | ctxof);
     else
     # (the caller turns this sentinel into the named work_after_park stderr reason)
     (if $resumed then "WORK_AFTER_PARK\t\($park)\t\($iend.e)" else empty end),
-    row("**\($label)**"; $pick; $iend.e; $I.pick_to_park.seconds; (win($pick; $iend.e) + $iend.note)),
-    row("↳ Launch Pad"; $pick; $lp; secs($pick; $lp); win($pick; $lp)),
-    row("↳ Build"; $lp; $fin; secs($lp; $fin); win($lp; $fin)),
-    row("↳ Phase 4.5"; $fin; $ra; secs($fin; $ra); win($fin; $ra)),
+    row({step: "item", window_note: ($iend.note | if . == "" then null else (sub("^ \\("; "") | sub("\\)$"; "")) end)}; "**\($label)**"; $pick; $iend.e; $I.pick_to_park.seconds; (win($pick; $iend.e) + $iend.note)),
+    row({step: "launch_pad"}; "↳ Launch Pad"; $pick; $lp; secs($pick; $lp); win($pick; $lp)),
+    row({step: "build"}; "↳ Build"; $lp; $fin; secs($lp; $fin); win($lp; $fin)),
+    row({step: "phase_4_5"}; "↳ Phase 4.5"; $fin; $ra; secs($fin; $ra); win($fin; $ra)),
     (range(0; $iters | length) as $k
       | (if $k == 0 then $fin else $iters[$k - 1].ts end) as $s
-      | row("↳ ↳ iter \($iters[$k].n)"; $s; $iters[$k].ts; secs($s; $iters[$k].ts); win($s; $iters[$k].ts))),
+      | row({step: "phase_4_5_iteration", n: ($iters[$k].n | tonumber)}; "↳ ↳ iter \($iters[$k].n)"; $s; $iters[$k].ts; secs($s; $iters[$k].ts); win($s; $iters[$k].ts))),
     (if ($iters | length) > 0 and $ra != null and ($ra > ($iters | last | .ts)) then
        ($iters | last | .ts) as $s
-       | row("↳ ↳ after iter \($iters | last | .n) \(if ($iters | last | .hook) then "review (last fix + wrap-up)" else "(no iter line)" end)"; $s; $ra; secs($s; $ra); win($s; $ra))
+       | row({step: "phase_4_5_wrap_up"}; "↳ ↳ after iter \($iters | last | .n) \(if ($iters | last | .hook) then "review (last fix + wrap-up)" else "(no iter line)" end)"; $s; $ra; secs($s; $ra); win($s; $ra))
      else empty end),
     (range(0; $drains | length) as $k | $drains[$k] as $d
-      | row("↳ Drain \($k + 1)\(if $d.fix_now then " (fix-now re-drain)" else "" end)\(if $d.result then " — \($d.result)" else "" end)"; $d.start; $d.end; $d.seconds; win($d.start; $d.end))),
-    row("↳ Decide"; $decide_s; $park_eff; secs($decide_s; $park_eff); win($decide_s; $park_eff)),
+      | row({step: "drain", n: ($k + 1), result: $d.result, fix_now: ($d.fix_now == true)}; "↳ Drain \($k + 1)\(if $d.fix_now then " (fix-now re-drain)" else "" end)\(if $d.result then " — \($d.result)" else "" end)"; $d.start; $d.end; $d.seconds; win($d.start; $d.end))),
+    row({step: "decide"}; "↳ Decide"; $decide_s; $park_eff; secs($decide_s; $park_eff); win($decide_s; $park_eff)),
     # (the caller moves MIXROW / MIXNOTE lines into the call-mix table below the report)
     (if $mix != "1" then empty
      elif $pick == null or $iend.e == null or $iend.e < $pick then "MIXNONE\tnot recorded"
@@ -594,6 +585,7 @@ def first_by_inst: group_by(.inst) | map(sort_by(.ts, .id) | first | ctxof);
 per_item_report() {
   local rf="$ID" run_id pt projects tmp pairs="" first_plain="" r lrf lane lane_items="" line
   pt="$(dirname "$0")/phase-timing.sh"
+  SESSIONS_PY="$(dirname "$0")/run_sessions.py"
   # the one plan-end matcher (progress-line-match.sh); unreadable ⇒ no Launch Pad boundary, named
   PROGRESS_PLAN_END_JQ=""; . "$(dirname "$0")/progress-line-match.sh" 2>/dev/null
   [ -n "$PROGRESS_PLAN_END_JQ" ] || { PROGRESS_PLAN_END_JQ='def plan_end: false;'
@@ -617,10 +609,11 @@ per_item_report() {
   fi
   if [ ! -f "$rf" ] || [ ! -r "$rf" ]; then
     pi_note "run_file_unreadable — $ID"
+    [ "$JSON" -eq 0 ] || pi_json_error run_file_unreadable
     return 0
   fi
   run_id="$(basename "$rf" .md)"
-  tmp="$(mktemp -d 2>/dev/null)" || { pi_note "tmpdir_unavailable — no report"; return 0; }
+  tmp="$(mktemp -d 2>/dev/null)" || { pi_note "tmpdir_unavailable — no report"; [ "$JSON" -eq 0 ] || pi_json_error tmpdir_unavailable; return 0; }
 
   # (root, run file, lane label) pairs: the given run file against the first
   # root that is not a lane of this run; each lane root's own lane run file.
@@ -639,11 +632,28 @@ per_item_report() {
   [ -n "$first_plain" ] || first_plain="$(printf '%s\n' "$ROOTS" | head -1)"
   pairs="${first_plain}	${rf}	${NL}${pairs}"
 
+  # --json: the table's lines go nowhere, one object per item goes to items.jsonl (pi_json_item)
+  if [ "$JSON" -eq 1 ]; then : > "$tmp/items.jsonl"; exec 3>&1 1>/dev/null; fi
+  # pi_json_item <status> [<rows: JSON lines>] — the item's object; reads the loop's locals
+  pi_json_item() {
+    [ "$JSON" -eq 1 ] || return 0
+    printf '%s\n' "${2:-}" | sed -n 's/^JSON	//p' > "$tmp/rows.jsonl"
+    "$JQ" -n -c --arg item "$item" --arg lane "$lane" --arg st "$1" --arg inlane "$inlane" --arg logs "$logs_src" \
+      --arg ids "$ccids" --argjson n "${nfiles:-0}" --slurpfile rows "$tmp/rows.jsonl" '
+      ($rows | map(select(.step == "item")) | first) as $i
+      | {item: $item, lane: (if $lane == "" then null else $lane end),
+         status: (if $st == "recorded" and $i.status != "recorded" then ($i.status // "not_recorded") else $st end),
+         picked_in_lane: (if $inlane == "" then null else $inlane end),
+         start: $i.start, end: $i.end, window_note: $i.window_note, wall_seconds: $i.wall_seconds, tokens: $i.tokens,
+         phases: ($rows | map(select(.step != "item"))),
+         sessions: ($ids | split("\n") | map(select(. != ""))), transcripts: $n,
+         logs: (if $logs == "" then null else $logs end)}' >> "$tmp/items.jsonl" 2>/dev/null
+  }
   echo "**Run \`$run_id\`** — per-item cost. Every token figure is **real usage** (\`message.usage\` from Claude Code transcripts, each message counted once by \`message.id\`); context = input + cache_creation + cache_read; no dollar figures; the proxy ledger is not mixed in. Phase rows need not add up to their item row: time and tokens in the gaps between phase boundaries belong to no phase."
   echo
   echo "| Item / phase | Window (UTC) | Wall | Context tokens (real usage) | Output tokens (real usage) | Turns (main) | Peak context (real usage, main) | Subagent tokens by type (real usage, context/output) | Model calls (main) | Avg context per call (main / agents) | First-call context (main / agents) |"
   echo "|---|---|---|---|---|---|---|---|---|---|---|"
-  local sess_notes="" root prf label item ptj ccids nfiles prog recs disp rendered nu_s nu_e inlane
+  local sess_notes="" root prf label item ptj lk logs logs_src ccids nfiles prog recs disp rendered nu_s nu_e inlane
   local mix_rows="" mix_notes="" mix_head mix_dash="" mix_n k
   # call-mix columns come from the classifier's own kind list (one column when it is unreadable)
   if [ "$CALL_MIX" -eq 1 ]; then
@@ -662,12 +672,18 @@ per_item_report() {
     while IFS= read -r item; do
       [ -n "$item" ] || continue
       if [ -n "$lane" ]; then disp="[$lane] $item"; else disp="$item"; fi
-      ptj=""
-      [ -f "$pt" ] && ptj="$(bash "$pt" --run "$prf" --item "$item" --logs-dir "$root/.supervisor/logs" 2>/dev/null)"
+      ptj=""; inlane=""; ccids=""; nfiles=0; logs="$root/.supervisor/logs"; logs_src=""
+      if [ "$JSON" -eq 1 ] && [ -f "$SESSIONS_PY" ]; then
+        # the table reads the root's own logs only; --json follows them to where they are
+        lk="$(python3 "$SESSIONS_PY" logs-dir --run "$prf" --item "$item" --root "$root" --projects-dir "$projects" 2>/dev/null)"
+        case "$lk" in *"	"*) logs_src="${lk%%	*}"; logs="${lk#*	}" ;; esac
+      fi
+      [ -f "$pt" ] && ptj="$(bash "$pt" --run "$prf" --item "$item" --logs-dir "$logs" 2>/dev/null)"
       if ! printf '%s' "$ptj" | "$JQ" -e '.kind == "item"' >/dev/null 2>&1; then
         pi_note "phase_timing_unavailable — $disp"
         echo "| **$disp** | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |"
         pi_mix_none "$disp" "not recorded"
+        pi_json_item phase_timing_unavailable
         continue
       fi
       if [ "$(printf '%s' "$ptj" | "$JQ" -r '.item.pick // empty')" = "" ]; then
@@ -675,22 +691,25 @@ per_item_report() {
         if [ -z "$lane" ] && grep -qxF "$item" <<<"$lane_items"; then continue; fi
         # a parallel wave's parent: the item was picked by a lane whose run file sits
         # next to this one as <run_id>-L<n>.md (costed there, never "not picked" here)
-        inlane=""
         [ -z "$lane" ] && inlane="$(pi_lane_of "$prf" "$item")"
         if [ -n "$inlane" ]; then
           pi_note "picked_in_lane — $disp ($inlane)"
           echo "| **$disp** | picked in lane $inlane | not recorded | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane | see lane run $inlane |"
           pi_mix_none "$disp" "see lane run $inlane"
+          pi_json_item picked_in_lane
           continue
         fi
         pi_note "not_picked — $disp"
         echo "| **$disp** | not picked | not recorded | not picked | not picked | not picked | not picked | not picked | not picked | not picked | not picked |"
         pi_mix_none "$disp" "not picked"
+        pi_json_item not_picked
         continue
       fi
-      ccids="$(pi_cc_ids "$root/.supervisor/logs" "$prf" "$item" "$ptj")"
+      lk="$(pi_lookup "$logs" "$prf" "$item" "$ptj" "$projects")" \
+        || pi_note "session_lookup_unavailable — $SESSIONS_PY (no session or transcript can be named)"
+      ccids="$(printf '%s\n' "$lk" | sed -n 's/^id	//p')"
       recs="$tmp/recs.jsonl"; : > "$recs"
-      nfiles="$(pi_extract "$projects" "$ccids" "$recs")"
+      nfiles="$(pi_extract "$lk" "$recs")"
       if [ "${nfiles:-0}" -eq 0 ]; then
         # no transcript at all: a named reason and a row with NO number (a 0
         # would read as a cheap item, a wall time as a costed one)
@@ -701,9 +720,10 @@ per_item_report() {
         fi
         echo "| **$disp** | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | no transcripts | — | — | — |"
         pi_mix_none "$disp" "no transcripts"
+        pi_json_item no_transcripts
       else
         rendered="$("$JQ" -r -n --argjson pt "$ptj" --slurpfile prog "$prog" --slurpfile recs "$recs" \
-          --arg item "$item" --arg label "$disp" --arg mix "$CALL_MIX" "$PROGRESS_PLAN_END_JQ$PI_KIND_DEFS$PI_JQ" 2>/dev/null)" \
+          --arg item "$item" --arg label "$disp" --arg mix "$CALL_MIX" --arg json "$JSON" "$PROGRESS_PLAN_END_JQ$PI_KIND_DEFS$PI_JQ" 2>/dev/null)" \
           || rendered="| **$disp** | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded | not recorded |
 MIXNONE	not recorded"
         # the call-mix lines leave the table for the call-mix section below it
@@ -720,17 +740,28 @@ MIXNONE	not recorded"
             IFS='	' read -r _ nu_s nu_e <<< "$rendered"
             pi_note "no_usage_in_window — $disp (${nfiles} transcript file(s) read; no assistant message.usage between $nu_s and $nu_e)"
             echo "| **$disp** | no usage in window | no usage in window | no usage in window | no usage in window | no usage in window | no usage in window | no usage in window | — | — | — |"
-            pi_mix_none "$disp" "no usage in window" ;;
+            pi_mix_none "$disp" "no usage in window"
+            pi_json_item no_usage_in_window ;;
           WORK_AFTER_PARK*)
             IFS='	' read -r _ nu_s nu_e <<< "${rendered%%"$NL"*}"
             pi_note "work_after_park — $disp (worked after its first parked line $nu_s; token window runs to $nu_e)"
-            printf '%s\n' "${rendered#*"$NL"}" ;;
-          *) [ -z "$rendered" ] || printf '%s\n' "$rendered" ;;
+            printf '%s\n' "${rendered#*"$NL"}"
+            pi_json_item recorded "$rendered" ;;
+          JSON*) pi_json_item recorded "$rendered" ;;
+          *) [ -z "$rendered" ] || printf '%s\n' "$rendered"
+             pi_json_item not_recorded ;;
         esac
       fi
       sess_notes="${sess_notes}- \`$disp\`: session ids tried $(printf '%s' "$ccids" | awk 'NF{printf "%s%s", (n++ ? ", " : ""), $0}') — ${nfiles:-0} transcript file(s)${NL}"
     done < <(pi_items "$prf")
   done <<< "$pairs"
+  if [ "$JSON" -eq 1 ]; then
+    exec 1>&3 3>&-
+    "$JQ" -n -c --arg run "$run_id" --slurpfile items "$tmp/items.jsonl" \
+      '{schema_version: 1, status: "ok", error: null, run_id: $run, items: $items}' 2>/dev/null || pi_json_error report_failed
+    rm -rf "$tmp" 2>/dev/null
+    return 0
+  fi
   if [ -n "$sess_notes" ]; then
     echo
     printf '%s' "$sess_notes"

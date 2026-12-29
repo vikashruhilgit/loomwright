@@ -2467,6 +2467,17 @@
     },
     {
       "args": [
+        "report",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "reviewer-scores",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/reviewer-score.sh"
+    },
+    {
+      "args": [
         "status",
         "--json"
       ],
@@ -2488,6 +2499,16 @@
     },
     {
       "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "review-rounds",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/build-review-rounds.sh"
+    },
+    {
+      "args": [
         "--jsonl"
       ],
       "host_mode_safe": true,
@@ -2495,6 +2516,17 @@
       "schema_version": null,
       "scope": "checkout",
       "script": "scripts/build-loop-evidence.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "self-review-misses",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/build-self-review-misses.sh",
+      "typical_seconds": 60
     },
     {
       "args": [
@@ -2639,6 +2671,10 @@
       "schema_version": null
     },
     {
+      "name": "PER_ITEM_TOKENS_JSON",
+      "schema_version": 1
+    },
+    {
       "name": "PLAN_REVIEW_RESULT",
       "schema_version": 1
     },
@@ -2663,12 +2699,24 @@
       "schema_version": 1
     },
     {
+      "name": "REVIEWER_SCORES_JSON",
+      "schema_version": 1
+    },
+    {
       "name": "REVIEW_HEAL_NEXT_STEP",
       "schema_version": null
     },
     {
       "name": "REVIEW_HEAL_RESULT",
       "schema_version": 2
+    },
+    {
+      "name": "REVIEW_ROUNDS_JSON",
+      "schema_version": 1
+    },
+    {
+      "name": "SELF_REVIEW_MISSES_JSON",
+      "schema_version": 1
     },
     {
       "name": "SETUP_STATUS_JSON",

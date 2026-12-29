@@ -60,6 +60,27 @@
       }
     },
     {
+      "name": "reviewer-scores",
+      "script": "scripts/reviewer-score.sh",
+      "args": [
+        "report",
+        "--json"
+      ],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string",
+          "/setting": "string",
+          "/runs": "object",
+          "/verdict/status": "string",
+          "/reviewers": "array"
+        }
+      }
+    },
+    {
       "name": "curation-status",
       "script": "scripts/curation-status.sh",
       "args": [
@@ -97,6 +118,27 @@
       }
     },
     {
+      "name": "review-rounds",
+      "script": "scripts/build-review-rounds.sh",
+      "args": [
+        "--json"
+      ],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string",
+          "/merged/state": "string",
+          "/rounds/state": "string",
+          "/causes/state": "string",
+          "/by_month": "array",
+          "/pr_list": "array"
+        }
+      }
+    },
+    {
       "name": "loop-evidence",
       "script": "scripts/build-loop-evidence.sh",
       "args": [
@@ -109,6 +151,28 @@
         "format": "jsonl",
         "fields": {
           "/type": "string"
+        }
+      }
+    },
+    {
+      "name": "self-review-misses",
+      "script": "scripts/build-self-review-misses.sh",
+      "args": [
+        "--json"
+      ],
+      "schema_version": 1,
+      "typical_seconds": 60,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string",
+          "/passed/state": "string",
+          "/escalated/state": "string",
+          "/ledger": "object",
+          "/by_month": "array",
+          "/run_list": "array"
         }
       }
     },

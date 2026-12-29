@@ -127,9 +127,21 @@ See [result-schemas/automate-hold-json.md](result-schemas/automate-hold-json.md)
 
 See [result-schemas/automate-queue-add-json.md](result-schemas/automate-queue-add-json.md).
 
+## REVIEW_ROUNDS_JSON
+
+See [result-schemas/review-rounds-json.md](result-schemas/review-rounds-json.md).
+
+## SELF_REVIEW_MISSES_JSON
+
+See [result-schemas/self-review-misses-json.md](result-schemas/self-review-misses-json.md).
+
 ## MACHINE_HEALTH_JSON
 
 See [result-schemas/machine-health-json.md](result-schemas/machine-health-json.md).
+
+## PER_ITEM_TOKENS_JSON
+
+See [result-schemas/per-item-tokens-json.md](result-schemas/per-item-tokens-json.md).
 
 ## MERGE_OVERLAP_JSON
 
@@ -146,6 +158,10 @@ See [result-schemas/status-line-json.md](result-schemas/status-line-json.md).
 ## SETUP_STATUS_JSON
 
 See [result-schemas/setup-status-json.md](result-schemas/setup-status-json.md).
+
+## REVIEWER_SCORES_JSON
+
+See [result-schemas/reviewer-scores-json.md](result-schemas/reviewer-scores-json.md).
 
 ## PR_SCORECARD
 
