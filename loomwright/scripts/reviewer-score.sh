@@ -233,7 +233,6 @@ EOF
 # ------------------------------------------------------------------------------- reading and counting
 # Input: a JSON array of raw records. runs: one object per run; score($r; $all): one reviewer role of a run.
 JQ_SCORE="$JQ_MATCH"'
-  def unk: if . == null then "unknown" else . end;
   def sum_known($key): [ .[] | $key as $k | if $k == "tokens" then (.tokens | if type == "object" then .total else null end) else .[$k] end
       | select(type == "number") ] as $n
     | {total: (if ($n | length) == 0 then "unknown" else ($n | add) end), rounds_known: ($n | length), rounds: length};
