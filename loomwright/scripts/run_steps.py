@@ -221,7 +221,8 @@ def outcomes(run, lines, plan, built, reviewed, drains, reviews):
 
     status = built.get("status")
     if status in ("completed", "completed_with_escalation", "failed", "aborted"):
-        good = status.startswith("completed") and built.get("subtasks_failed") in ("0", None)
+        lost = built.get("subtasks_failed")
+        good = status.startswith("completed") and (lost is None or blocks.as_int(lost)[0] == 0)
         again = sum(1 for _, p in run["named"] if p == "supervisor") - 1
         out["build"] = ("finished" if good else "failed", max(0, again))
         truth = built.get("ground_truth")
@@ -233,7 +234,7 @@ def outcomes(run, lines, plan, built, reviewed, drains, reviews):
         if decision in ("PASS", "ESCALATED"):
             out["self_review"] = ("finished" if decision == "PASS" else "failed",
                                   int(loops) if re.match(r"^\d{1,3}$", str(loops)) else None)
-        elif built.get("heal_loop_ran") == "false":
+        elif blocks.as_bool(built.get("heal_loop_ran"))[0] is False:
             out["self_review"] = ("switched_off" if good else "not_run", None)
         else:
             out["self_review"] = ("no_data", None)

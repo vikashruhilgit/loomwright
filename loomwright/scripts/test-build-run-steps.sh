@@ -114,6 +114,14 @@ is "…a check that failed did run; no entry is not in the sum" "$(step checks '
 is "self-review" "$(step self_review '.outcomes | "\(.finished) \(.failed) \(.switched_off) \(.no_data)"')" "3 1 1 1"
 is "build" "$(step build '.outcomes | "\(.finished) \(.failed) \(.no_data)"')" "4 1 1"
 
+project spelling
+for n in 1 2 3; do whole x $n | run automate-2026-01-01-01100$n; done
+built automate-2026-01-01-011001 1 completed 0 "${OFF/ran: false/ran: False}" pass
+built automate-2026-01-01-011002 2 completed +0 "${OFF/ran: false/ran: FALSE}" pass
+built automate-2026-01-01-011003 3 failed 1 "${OFF/ran: false/ran: False}" pass
+report
+is "every spelling of false and of 0 is read" "$(step build '"\(.outcomes.finished) \(.outcomes.failed)"') $(step self_review '"\(.outcomes.switched_off) \(.outcomes.not_run) \(.outcomes.no_data)"')" "2 1 2 1 0"
+
 echo "== R4. runs that stopped =="
 project stopped
 P='- 2026-01-01T01:00:00Z picked i.md'; L='- 2026-01-01T02:00:00Z session_id lpz (i.md) phase=launch-pad'
