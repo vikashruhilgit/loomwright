@@ -2467,6 +2467,17 @@
     },
     {
       "args": [
+        "report",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "reviewer-scores",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/reviewer-score.sh"
+    },
+    {
+      "args": [
         "status",
         "--json"
       ],
@@ -2660,6 +2671,10 @@
     },
     {
       "name": "REPLAY_EVAL_RESULT",
+      "schema_version": 1
+    },
+    {
+      "name": "REVIEWER_SCORES_JSON",
       "schema_version": 1
     },
     {

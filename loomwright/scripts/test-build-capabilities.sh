@@ -956,7 +956,9 @@ ck_mutant "a placeholder missing from needs_input" 'is not in needs_input' '.act
 ck_mutant "a needs_input field no arg uses" 'is not used in args' '.actions[0].needs_input = ["spare"]'
 # a report that takes input (fill-plan: lane-fill <runfile> --json) holds its placeholders to the action rule
 FP='.reports |= map(if .name == "fill-plan" then'
-ck_mutant "a report placeholder with no needs_input" 'reports[10]: args: token is not a plain word or placeholder: "<runfile>"' "$FP del(.needs_input) else . end)"
+# its position is looked up, so a report added above it does not break the expected message
+FP_AT="$(jq -r '[.reports[].name] | index("fill-plan")' "$PLUGIN/docs/cockpit.json")"
+ck_mutant "a report placeholder with no needs_input" "reports[$FP_AT]: args: token is not a plain word or placeholder: \"<runfile>\"" "$FP del(.needs_input) else . end)"
 ck_mutant "a report needs_input no arg uses" 'needs_input spare is not used in args' "$FP .needs_input += [\"spare\"] else . end)"
 ck_mutant "a report placeholder missing from needs_input" 'placeholder <run> is not in needs_input' "$FP .args[1] = \"<run>\" else . end)"
 ck_mutant "an empty report needs_input" 'needs_input must be a non-empty array of strings when present' "$FP .needs_input = [] | .args[1] = \"x\" else . end)"
