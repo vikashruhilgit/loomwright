@@ -223,3 +223,9 @@ loomwright/docs/result-schemas/automate-queue-add-json.md
 loomwright/docs/CAPABILITIES_CONTRACT.md
 loomwright/capabilities.json
 changelog.d/a-live-run-takes-more-items.md
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-29T05:48:35Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1254
