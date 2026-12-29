@@ -2488,6 +2488,16 @@
     },
     {
       "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "review-rounds",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/build-review-rounds.sh"
+    },
+    {
+      "args": [
         "--jsonl"
       ],
       "host_mode_safe": true,
@@ -2495,6 +2505,17 @@
       "schema_version": null,
       "scope": "checkout",
       "script": "scripts/build-loop-evidence.sh"
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "self-review-misses",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/build-self-review-misses.sh",
+      "typical_seconds": 60
     },
     {
       "args": [
@@ -2669,6 +2690,14 @@
     {
       "name": "REVIEW_HEAL_RESULT",
       "schema_version": 2
+    },
+    {
+      "name": "REVIEW_ROUNDS_JSON",
+      "schema_version": 1
+    },
+    {
+      "name": "SELF_REVIEW_MISSES_JSON",
+      "schema_version": 1
     },
     {
       "name": "SETUP_STATUS_JSON",
