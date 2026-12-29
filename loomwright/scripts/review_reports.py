@@ -194,8 +194,8 @@ class Repo:
 
     def labels(self, prs, now):
         """{pr: (label, reason)} from outcome-label.sh for PRs that landed on their own, inside a time budget.
-        A PR missing from the answer was not checked."""
-        prs = sorted(prs)
+        A PR missing from the answer was not checked; the newest are looked up first."""
+        prs = sorted(prs, reverse=True)
         chunks = [prs[i:i + LABEL_CHUNK] for i in range(0, len(prs), LABEL_CHUNK)]
         end = time.monotonic() + LABEL_BUDGET_S
 
