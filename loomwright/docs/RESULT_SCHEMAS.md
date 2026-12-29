@@ -127,6 +127,14 @@ See [result-schemas/automate-hold-json.md](result-schemas/automate-hold-json.md)
 
 See [result-schemas/automate-queue-add-json.md](result-schemas/automate-queue-add-json.md).
 
+## REVIEW_ROUNDS_JSON
+
+See [result-schemas/review-rounds-json.md](result-schemas/review-rounds-json.md).
+
+## SELF_REVIEW_MISSES_JSON
+
+See [result-schemas/self-review-misses-json.md](result-schemas/self-review-misses-json.md).
+
 ## MACHINE_HEALTH_JSON
 
 See [result-schemas/machine-health-json.md](result-schemas/machine-health-json.md).
