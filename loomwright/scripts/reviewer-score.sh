@@ -128,7 +128,7 @@ claude_facts() {
       model="$(grep '"assistant"' "$t" 2>/dev/null | "$JQ_BIN" -R -n -r '
         [ inputs | try fromjson catch null | select(type == "object" and .type == "assistant") | .message.model?
           | select(type == "string" and . != "<synthetic>") ] | unique | if length == 1 then .[0] else empty end' 2>/dev/null)" || model=""
-      break
+      [ -z "$model" ] || break
     done
   fi
   printf '%s' "$row" | "$JQ_BIN" -c --arg m "$model" '{tokens, ended_at, model: (if $m == "" then "unknown" else $m end)}' 2>/dev/null

@@ -13,6 +13,7 @@
 #   8  a record that cannot be written exits 0 with one line; bad input writes nothing
 #   9  the minimum of 10 runs, both verdicts, providers kept apart
 #  10  matching: one to one, closest first, the edge of the window, no line number
+# 10b  the closing sentence of the run table, each remaining wording
 #  11  local only: no description on disk, git-ignored, never published by meta-sync
 #  12  no data, off and unreadable are told apart and none reads as 0
 
@@ -203,6 +204,23 @@ eq "10 the closest pair is taken first, whatever the order" 0 \
   "$(only2 "$(arr "$(f a 8 p survived true)" "$(f a 14 q survived true)")" "$(arr "$(f a 11 y survived true)" "$(f a 14 z survived true)")")"
 eq "10 no line number: other words are two problems" 1 "$(only2 "$(arr "$(f a null x survived true)")" "$(arr "$(f a null y survived true)")")"
 eq "10 no line number: the same words are one" 0 "$(only2 "$(arr "$(f a null x survived true)")" "$(arr "$(f a null X survived true)")")"
+
+echo "== 10b =="
+# The run table's closing sentence, one case per wording not covered in 1 and 3.
+last() { bash "$SCRIPT" run --run-id "$1" --root "$R"; }
+fresh
+rec apart 1 "$(arr "$(f a 10 x survived true)")" '{"ran":false,"reason":"task_error"}'
+jq -cn --argjson b "$(arr "$(f b 20 y survived true)")" '{run_id:"apart",pr:7,iteration:2,reviewed_sha:"sha2",
+  first:{ran:false,reason:"task_error"}, second:{ran:true,findings:$b}}' | bash "$SCRIPT" record --root "$R"
+T="$(last apart)"
+has "10b never in the same round: not compared" "The two reviewers never ran in the same round, so they cannot be compared." "$T"
+hasnt "10b never in the same round: no claim that it added something" "The second reviewer added" "$T"
+rec refuted 1 '[]' "$(ran "$(arr "$(f b 20 y refuted false)" "$(f c 20 z survived false)")")"
+T="$(last refuted)"
+has "10b its own problems, none survived and fixed" "The second reviewer raised 2 problems the first did not, but none of them both survived the check and was fixed." "$T"
+hasnt "10b and no claim that it added something" "The second reviewer added" "$T"
+rec same 1 "$(arr "$(f a 10 x survived true)")" "$(ran "$(arr "$(f a 11 y survived true)")")"
+has "10b only shared problems: it added nothing" "The second reviewer added nothing the first did not also raise." "$(last same)"
 
 echo "== 11 =="
 fresh
