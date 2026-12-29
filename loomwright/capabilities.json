@@ -2543,6 +2543,17 @@
         "--json"
       ],
       "host_mode_safe": true,
+      "name": "run-steps",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/build-run-steps.sh",
+      "typical_seconds": 10
+    },
+    {
+      "args": [
+        "--json"
+      ],
+      "host_mode_safe": true,
       "name": "setup-status",
       "schema_version": 1,
       "scope": "checkout",
@@ -2712,6 +2723,10 @@
     },
     {
       "name": "REVIEW_ROUNDS_JSON",
+      "schema_version": 1
+    },
+    {
+      "name": "RUN_STEPS_JSON",
       "schema_version": 1
     },
     {
