@@ -977,6 +977,17 @@ pi_run "$SUT" --per-item "$PI/nope.md" --root "$PI/p" --projects-dir "$PIP" --js
 [ "$PI_RC" -eq 0 ] && [ "$(pj '[.schema_version, .status, .error, .items] | @json')" = '[1,"error","run_file_unreadable",[]]' ] && ok "missing run file" || no "missing run file: rc=$PI_RC $PI_OUT"
 PI_OUT="$(LOOMWRIGHT_JQ_BIN=/nonexistent/jq bash "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --json 2>/dev/null)"
 [ "$(pj '[.status, .error] | @json')" = '["error","jq_unavailable"]' ] && ok "jq unavailable" || no "no jq: $PI_OUT"
+# pj_err <reason> <status> — the last run printed the error object for that reason and exited 0
+pj_err() { [ "$2" -eq 0 ] && [ "$(pj '[.schema_version, .status, .error, .items] | @json')" = "[1,\"error\",\"$1\",[]]" ] && ok "$1" || no "$1: rc=$2 $PI_OUT"; }
+PJB="$(mktemp -d)"; pj_real_jq="$(command -v jq)"
+printf '#!/bin/sh\nexit 1\n' > "$PJB/mktemp"
+printf '#!/bin/sh\ncase " $* " in *" --slurpfile items "*) exit 5 ;; esac\nexec "%s" "$@"\n' "$pj_real_jq" > "$PJB/jq-no-final"
+chmod +x "$PJB/mktemp" "$PJB/jq-no-final"
+PI_OUT="$(PATH="$PJB:$PATH" bash "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --json 2>/dev/null)"; pj_err tmpdir_unavailable $?
+PI_OUT="$(LOOMWRIGHT_JQ_BIN="$PJB/jq-no-final" bash "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --json 2>/dev/null)"; pj_err report_failed $?
+cp "$SUT" "$PJB/"; printf 'lw_run_root() { return 3; }\n' > "$PJB/run-root.sh"
+PI_OUT="$(bash "$PJB/read-token-ledger.sh" --per-item "$PIF/run.md" --projects-dir "$PIP" --json 2>/dev/null)"; pj_err run_root_unreadable $?
+rm -rf "$PJB"
 
 echo "== PJ5. --json is refused with --call-mix and outside --per-item =="
 for pj_m in "--per-item $PIF/run.md --call-mix" "--session s1" "--run-id r1"; do
