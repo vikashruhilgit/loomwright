@@ -50,3 +50,9 @@
 1. `test-automate-lanes.sh` (K1, AN14, W6c and the new typed-answer group) passes.
 2. One end-to-end test: a lane answered with a typed answer resumes once, and the relay hook delivers the text as the question's answer.
 3. `bash scripts/ci-local.sh --affected` static gates pass on the PR (CI).
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-29T14:43:39Z
+- **Brief:** unknown
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1174
