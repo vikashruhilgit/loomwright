@@ -16,24 +16,22 @@ Run identity is build-feature-scorecard.sh's: the first 12 hex of the sha256 of 
 state dir, so one run has one id in every checkout of a repo and in every report.
 """
 
+import argparse
+import collections
+import concurrent.futures
+import datetime
+import glob
+import hashlib
+import json
+import os
+import re
+import signal
+import subprocess
 import sys
-
-sys.dont_write_bytecode = True  # a report writes nothing, not even __pycache__ beside itself
-
-import argparse  # noqa: E402
-import collections  # noqa: E402
-import concurrent.futures  # noqa: E402
-import datetime  # noqa: E402
-import glob  # noqa: E402
-import hashlib  # noqa: E402
-import json  # noqa: E402
-import os  # noqa: E402
-import re  # noqa: E402
-import signal  # noqa: E402
-import subprocess  # noqa: E402
-import time  # noqa: E402
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True  # a report writes nothing, not even __pycache__ beside itself
 sys.path.insert(0, HERE)
 import result_block_parser as rbp  # noqa: E402
 
