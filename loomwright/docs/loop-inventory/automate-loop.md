@@ -639,6 +639,7 @@ This file lists every branch and rule the `/automate` engine prose states — th
 | AL-583 | skills/automate-loop/per-item-loop.md | q: Each phase session runs with `LOOMWRIGHT_RUN_LOCK_SESSION_ID` set to the coordinator's session id | a phase session's run-lock acquire / release | the acquire re-enters the coordinator's lock and writes nothing; its release frees nothing; a `--parallel` lane spawn strips the variable and `LOOMWRIGHT_PHASE_DIR` | deterministic | script:run-lock.sh acquire | script:run-lock.sh acquire | test-run-lock.sh |
 | AL-584 | skills/automate-loop/per-item-loop.md | q: Fresh phases: the owned drain is its own session | the owned-drain spawn without `--inline-phases` | a fresh `drain` phase (the same invocation, `REVIEW_HEAL_RESULT` to `<run_id>.review-heal-result.md`), still the pass's one owned drain; its report adds `session_id` ⇒ `phase=drain` line, on `no_terminal_block` too; the fix-now re-drain stays the coordinator's spawn | deterministic | script:automate-next-step.sh drain | script:automate-next-step.sh drain-result | test-automate-next-step.sh |
 | AL-609 | skills/automate-loop/per-item-loop.md | q: **Auto-answered gates at every stop.** | every `park` and every `done` whose status is not `running` | print `gate-auto.sh list <runfile>` verbatim: one `Auto-answered gates (<n>):` block (code, label, reason, item); nothing when the run had no auto-answer | deterministic | prose | script:gate-auto.sh list | test-lane-policy.sh |
+| AL-670 | skills/automate-loop/per-item-loop.md | q: **Requirement check trial at every stop.** | every `park` and every `done` whose status is not `running` | print `requirement-check.sh note` verbatim after the auto-answered block: at most one line of counts; nothing when the trial is off or has nothing for the owner; never changes a park, a status or a gate, and never marks or switches | deterministic | prose | script:requirement-check.sh note | test-requirement-check.sh |
 | AL-585 | skills/automate-loop/invariants.md | q: With fresh phase sessions (the default; automate-speed/09) the same gates are asked inside | a gate asks inside a phase session | the relay hook records it under the phase dir and the session defers; the coordinator re-asks verbatim and `phase-answer` resumes the same session; never answered by the coordinator; can't ask ⇒ the named status | rule | global | script:automate-lanes.sh relay-hook | test-automate-lanes.sh |
 | AL-586 | skills/automate-loop/invariants.md | q: **Fresh phases** (no `--inline-phases`): there is no inner `/autonomous` | fresh phases | `--non-interactive` on the Launch Pad and Supervisor phase prompts, `--cheap` / `--max-tokens N` on the Supervisor one; `--notify` is forwarded only under `--inline-phases` | deterministic | global | script:automate-next-step.sh run | GAP |
 | AL-587 | commands/automate.md | q: `run-file.md`, **Only when** the start resolves to a NEW run | a NEW run is starting, a run-file helper or a `next-step` call exits non-zero naming the run file, or the owner asks for a `# skipped:` / `# abandoned:` check-off | read the run-file split file (§3) once; never on a normal continue | rule | global | - | test-automate-loop-split.sh |
@@ -841,8 +842,8 @@ This file lists every branch and rule the `/automate` engine prose states — th
 149. AL-607 — story/rationale, no test; why the parallel intake lint is information only
 
 ## Counts
-- rows: 667
-- deterministic: 468
+- rows: 668
+- deterministic: 469
 - judgment: 14
 - rule: 140
 - story: 45

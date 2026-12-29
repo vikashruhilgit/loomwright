@@ -60,7 +60,7 @@
     "agent-help": {"budget": 26402, "measured": 24001, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "automate": {"budget": 7907, "measured": 7188, "note": "raised to live measured + ~10% (unattended runs refuse an unarmed test guard: the --skip-test-guard flag row and forward)"},
     "autonomous": {"budget": 4361, "measured": 3964, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
-    "backlog": {"budget": 2704, "measured": 2458, "note": "re-baselined to live measured + ~10% (dismissed-followups/01: follow_up state + followup-bundle docs)"},
+    "backlog": {"budget": 4171, "measured": 3791, "note": "raised to live measured + ~10% (requirement-check-trial: the --trial section, its three asks and the mark calls)"},
     "capability-check": {"budget": 6680, "measured": 6072, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},
     "code-reviewer": {"budget": 3253, "measured": 2957, "note": "raised to live measured + ~10% (plain-language rule: the final-report and questions pointer line)"},
     "dreaming": {"budget": 39945, "measured": 36313, "note": "re-baselined to live measured + ~10% (automate-speed/18)"},

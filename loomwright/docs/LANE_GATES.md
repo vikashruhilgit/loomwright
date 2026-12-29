@@ -111,5 +111,8 @@ Every decision leaves a record. `gate-auto.sh record <runfile> <code> <label> <r
 | `AN-ESCALATED` | human-only | `(free text)` | /autonomous review-heal ESCALATED | — |
 | `BL-VERIFY` | human-only | `Stamp done?` · `Stamp done with escalation?` · `Abandon` · `Skip` | /backlog --verify per-item stamp of an item with no merge evidence (the stamp options only when a merged PR is named; cannot ask ⇒ verify_requires_owner, nothing stamped) | — |
 | `BL-CONFLICT` | human-only | `Abandon` · `Keep open` · `Skip` | /backlog --verify per-item settle of a conflict item (an abandoned/skipped Queue row vs its own pending/ready; cannot ask ⇒ verify_requires_owner, nothing stamped) | — |
+| `BL-TSTOP` | human-only | `Right` · `Wrong` · `Skip` | /backlog --trial: the owner marks one stop verdict of the requirement check, shown with its quote and holes (cannot ask ⇒ trial_marks_require_owner, nothing marked) | — |
+| `BL-TREST` | human-only | `All right` · `One by one` · `Skip` | /backlog --trial: the owner marks the waiting go and concern verdicts together (cannot ask ⇒ trial_marks_require_owner, nothing marked) | — |
+| `BL-TONE` | human-only | `Right` · `Wrong` · `Missed a hole` · `Skip` | /backlog --trial: the owner marks one go or concern verdict (cannot ask ⇒ trial_marks_require_owner, nothing marked) | — |
 | `JAN-ACT` | human-only | `(free text)` | /janitor: which actionable report rows to act on (multi-select, nothing pre-selected), and the second confirmation before a force-unlock; cannot ask ⇒ report only, nothing acted on | — |
 <!-- lane-policy catalog: END -->

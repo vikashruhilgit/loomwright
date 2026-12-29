@@ -227,6 +227,12 @@ _lp_catalog_rows() {
     '/backlog --verify per-item stamp of an item with no merge evidence (the stamp options only when a merged PR is named; cannot ask ⇒ verify_requires_owner, nothing stamped)'
   _lp_row BL-CONFLICT  human-only 'Abandon|Keep open|Skip' \
     '/backlog --verify per-item settle of a conflict item (an abandoned/skipped Queue row vs its own pending/ready; cannot ask ⇒ verify_requires_owner, nothing stamped)'
+  _lp_row BL-TSTOP     human-only 'Right|Wrong|Skip' \
+    '/backlog --trial: the owner marks one stop verdict of the requirement check, shown with its quote and holes (cannot ask ⇒ trial_marks_require_owner, nothing marked)'
+  _lp_row BL-TREST     human-only 'All right|One by one|Skip' \
+    '/backlog --trial: the owner marks the waiting go and concern verdicts together (cannot ask ⇒ trial_marks_require_owner, nothing marked)'
+  _lp_row BL-TONE      human-only 'Right|Wrong|Missed a hole|Skip' \
+    '/backlog --trial: the owner marks one go or concern verdict (cannot ask ⇒ trial_marks_require_owner, nothing marked)'
   _lp_row JAN-ACT      human-only '(free text)' \
     '/janitor: which actionable report rows to act on (multi-select, nothing pre-selected), and the second confirmation before a force-unlock; cannot ask ⇒ report only, nothing acted on'
 }

@@ -761,6 +761,10 @@
           "via": "commands/supervisor.md"
         },
         {
+          "script": "requirement-check.sh",
+          "via": "skills/automate-loop/SKILL.md"
+        },
+        {
           "script": "resolve-base-branch.sh",
           "via": "commands/supervisor.md"
         },
@@ -841,6 +845,10 @@
           "via": "commands/supervisor.md"
         },
         {
+          "script": "requirement-check.sh",
+          "via": "commands/launch-pad.md"
+        },
+        {
           "script": "resolve-base-branch.sh",
           "via": "commands/supervisor.md"
         },
@@ -869,6 +877,9 @@
         },
         {
           "script": "meta-sync.sh"
+        },
+        {
+          "script": "requirement-check.sh"
         },
         {
           "script": "setup-memory.sh"
@@ -1016,6 +1027,9 @@
         },
         {
           "script": "read-rules.sh"
+        },
+        {
+          "script": "requirement-check.sh"
         }
       ],
       "mentions": [
@@ -1402,6 +1416,18 @@
     "prove-rule-check.sh": {
       "why": [
         "file_borne_commands"
+      ]
+    },
+    "requirement-check.sh": {
+      "why": [
+        "user_settings"
+      ],
+      "except": [
+        "line",
+        "list",
+        "note",
+        "start",
+        "tally"
       ]
     },
     "review-heal-next-step.sh": {

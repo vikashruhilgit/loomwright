@@ -51,6 +51,7 @@ This file lists every branch (condition → action) and every standing rule stat
 | LP-029 | agents/launch-pad.md | q: **Resolve requirement-file input (do FIRST):** | goal value is a .md path under .supervisor/requirements/ that passes test -f (relative to project root) | read it as the requirement source, carry forward its AC, record source_requirement; any other value is a literal goal, except a --source-requirement path (relative, no .., .md, test -f), which is recorded as source_requirement exactly as passed | deterministic | prose | - | GAP |
 | LP-030 | agents/launch-pad.md | q: If the file resolves but is empty or clearly not a requirement/story, stop and ask | resolved requirement file is empty or not a story | stop and ask rather than plan from it | judgment | prose | - | GAP |
 | LP-031 | agents/launch-pad.md | q: path that fails `test -f` falls back to literal-string handling and is noted | a .supervisor/requirements/ path fails test -f | fall back to literal-string handling and note it; never invent a file | deterministic | prose | - | GAP |
+| LP-549 | agents/launch-pad.md | q: **Requirement check trial (right after step 0, only when it recorded `source_requirement`):** | step 0 recorded a source_requirement | run `requirement-check.sh start <source_requirement>` once and go straight on; it exits 0 and prints nothing, and nothing it records changes a question, the brief, the result or the status; a literal-string goal runs none | deterministic | prose | script:requirement-check.sh start | test-requirement-check.sh |
 | LP-032 | agents/launch-pad.md | q: If goal is vague (no clear outcome or acceptance criteria) | goal is vague and no requirement file supplied criteria | apply product discovery and ask (max 2 rounds); cannot ask ⇒ status aborted, clarification_needed_non_interactive | judgment | prose | - | test-non-interactive-gates-seam.sh |
 | LP-033 | agents/launch-pad.md | q: If goal is clear (specific outcome described, or a requirement file was read) | goal is clear or a requirement file was read | extract acceptance criteria directly | judgment | prose | - | GAP |
 | LP-034 | agents/launch-pad.md | q: A criterion whose evidence would live in the PR body | a criterion's evidence would live in the PR body | write it in evidence-file form; its docs/evidence file joins the File Impact Map as a create (Criterion 20 FAILs otherwise) | rule | step-scoped | - | test-pr-body-evidence-seam.sh |
@@ -201,6 +202,7 @@ This file lists every branch (condition → action) and every standing rule stat
 | LP-173 | skills/supervisor-readiness/launch-pad/refine-save.md | q: Slug derived from goal (lowercase, hyphens, max 40 chars) | naming the brief | slug lowercase, hyphenated, at most 40 chars | rule | step-scoped | - | GAP |
 | LP-174 | skills/supervisor-readiness/launch-pad/refine-save.md | q: Date in ISO format (YYYY-MM-DD) | naming the brief | ISO date prefix | rule | step-scoped | - | GAP |
 | LP-175 | agents/launch-pad.md | h: ### Phase 7: EMIT LAUNCH_PAD_RESULT (Required, Non-Interactive) | every invocation, abort paths included | emit one LAUNCH_PAD_RESULT block as the last structured output | deterministic | prose | script:validate-launch-pad-result.py | test-result-validators.sh |
+| LP-550 | agents/launch-pad.md | q: **Trial note (whatever the status):** | every Phase 7, whatever the status | run `requirement-check.sh note` and print its line, if any, before the plain summary; counts only, never in the summary field, the status or the block | deterministic | prose | script:requirement-check.sh note | test-requirement-check.sh |
 | LP-176 | agents/launch-pad.md | q: **`saved`** — Phase 6 chose "Save and exit" OR "Override and save" | Save and exit or Override and save wrote the brief | status saved | deterministic | prose | - | GAP |
 | LP-177 | agents/launch-pad.md | q: **`discarded`** — Phase 6 chose "Discard"; no file written. | Phase 6 Discard | status discarded | deterministic | prose | - | GAP |
 | LP-178 | agents/launch-pad.md | q: **`blocked`** — Phase 1 had BLOCKERS that suppressed the save offer | Phase 1 BLOCKERS, or FAIL x3 then Refine offline / no choice | status blocked; an explicit Discard always wins (FAIL x3 then Discard is discarded) | deterministic | prose | - | GAP |
@@ -264,12 +266,14 @@ This file lists every branch (condition → action) and every standing rule stat
 | LP-236 | commands/launch-pad.md | q: **Can't-ask rule:** this run cannot ask when | flag set or running as a subagent | named can't-ask branches; must stay byte-identical to the agent's rule | deterministic | prose | - | test-non-interactive-gates-seam.sh |
 | LP-237 | commands/launch-pad.md | q: **Never invent files/APIs/paths** — ask if unsure | unsure about a file/API/path | ask; never invent | rule | global | - | GAP |
 | LP-543 | commands/launch-pad.md | q: **Phase lines:** every phase ends with | every phase ends (command mirror) | run launch-pad-phase.sh <id> <verdict>; Phase 7 runs it before LAUNCH_PAD_RESULT | rule | global | script:launch-pad-phase.sh | test-launch-pad-phase.sh |
+| LP-552 | commands/launch-pad.md | q: **Trial note (whatever the status):** | the end of every run (command mirror) | run `requirement-check.sh note` and print its line, if any, before the plain summary; counts only, never in the summary field, the status or the block | deterministic | prose | script:requirement-check.sh note | test-requirement-check.sh |
 | LP-238 | commands/launch-pad.md | q: **Feasibility gate (Phase 2.5)** — soft gate | NO-GO / CAUTION | stop (overridable) / feed Risk Assessment | deterministic | prose | - | GAP |
 | LP-239 | commands/launch-pad.md | h: ### Phase 1: VALIDATE (Environment Readiness) | start (command mirror) | environment checks | deterministic | prose | - | GAP |
 | LP-240 | commands/launch-pad.md | q: Report blockers (must fix) vs warnings (can proceed) | a check fails | BLOCKER must be fixed; WARNING may proceed | deterministic | prose | - | GAP |
 | LP-241 | commands/launch-pad.md | q: Skip if `--skip-validation` flag is set. | --skip-validation | skip Phase 1 | deterministic | prose | - | GAP |
 | LP-242 | commands/launch-pad.md | h: ### Phase 2: DISCOVER (Requirement Refinement) | after VALIDATE (command mirror) | requirement refinement | deterministic | prose | - | GAP |
 | LP-243 | commands/launch-pad.md | q: **Resolve requirement-file input (do FIRST):** | .md under .supervisor/requirements/ passing test -f | read it; any other value literal; a failing path falls back and is noted | deterministic | prose | - | GAP |
+| LP-551 | commands/launch-pad.md | q: **Requirement check trial (right after step 0, only when it recorded `source_requirement`):** | step 0 recorded a source_requirement (command mirror) | run `requirement-check.sh start <source_requirement>` once and go straight on; it exits 0 and prints nothing, and nothing it records changes a question, the brief, the result or the status; a literal-string goal runs none | deterministic | prose | script:requirement-check.sh start | test-requirement-check.sh |
 | LP-244 | commands/launch-pad.md | q: If goal is vague (and no requirement file supplied criteria) | vague goal | product discovery, max 2 rounds of questions | judgment | prose | - | GAP |
 | LP-245 | commands/launch-pad.md | q: If goal is clear (or a requirement file was read): extract acceptance criteria directly | clear goal | extract criteria directly | judgment | prose | - | GAP |
 | LP-246 | commands/launch-pad.md | q: a criterion whose evidence would live in the PR body (a carried-forward one included) is written in the evidence-file form instead | PR-body evidence criterion | evidence-file form, its file a File Impact Map create | rule | step-scoped | - | test-pr-body-evidence-seam.sh |
@@ -1013,8 +1017,8 @@ This file lists every branch (condition → action) and every standing rule stat
 
 ## Counts
 
-- rows: 548
-- deterministic: 347
+- rows: 552
+- deterministic: 351
 - judgment: 48
 - rule: 128
 - story: 25

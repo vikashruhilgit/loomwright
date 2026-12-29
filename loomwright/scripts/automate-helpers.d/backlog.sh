@@ -689,6 +689,8 @@ backlog_board() {
       (.[] | "  \(.item | split("/") | last)\t\(.state)\tsize: \(.right_size | d)\t\(if .lane then "lane \(.lane)" elif .run then .run else "-" end)\t\(if .pr_state == "unverified" then "\(.pr // "-") (unverified)" else "\(.pr | d)\(if .pr_state then " (\(.pr_state))" else "" end)" end)\t— \(.evidence)"))),
     "totals: \([.totals | to_entries[] | "\(.key) \(.value)"] | join(" · ")) = \(.totals | add) of \(.item_count) items",
     (if (.stale_runs | length) > 0 then "runs needing attention:", (.stale_runs[] | "  stale_run \(.run_file) — \(.reason)") else empty end)' <<<"$doc"
+  # the requirement check trial's one line, text board only; nothing when the trial is off or the script is absent
+  bash "$_BL_HERE/requirement-check.sh" line --root "$root" 2>/dev/null
   return 0
 }
 
