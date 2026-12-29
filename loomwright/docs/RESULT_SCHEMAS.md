@@ -147,6 +147,10 @@ See [result-schemas/status-line-json.md](result-schemas/status-line-json.md).
 
 See [result-schemas/setup-status-json.md](result-schemas/setup-status-json.md).
 
+## REVIEWER_SCORES_JSON
+
+See [result-schemas/reviewer-scores-json.md](result-schemas/reviewer-scores-json.md).
+
 ## PR_SCORECARD
 
 See [result-schemas/pr-scorecard.md](result-schemas/pr-scorecard.md).

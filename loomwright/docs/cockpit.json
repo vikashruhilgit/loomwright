@@ -60,6 +60,27 @@
       }
     },
     {
+      "name": "reviewer-scores",
+      "script": "scripts/reviewer-score.sh",
+      "args": [
+        "report",
+        "--json"
+      ],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string",
+          "/setting": "string",
+          "/runs": "object",
+          "/verdict/status": "string",
+          "/reviewers": "array"
+        }
+      }
+    },
+    {
       "name": "curation-status",
       "script": "scripts/curation-status.sh",
       "args": [

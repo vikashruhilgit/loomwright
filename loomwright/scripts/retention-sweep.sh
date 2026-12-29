@@ -134,6 +134,7 @@ policy_rows() {
   row history consumed - 'archive: cp copies of state.md at FINALIZE; no runtime reader — retained as provenance, read-only after creation' 'never'
   row insights consumed - 'curation-status.sh (dashboard.md mtime IS the /insights watermark), build-floor.sh' 'never'
   row heal-signal consumed - 'build-insights.sh confusion matrix, build-loop-evidence.sh' 'never'
+  row reviewer-scores consumed - 'reviewer-score.sh run / report' 'never'
   row eval consumed - 'build-insights.sh, run-eval.sh' 'never'
   row floor consumed - '/propose reads it (propose-work.sh); rebuilt by build-floor.sh' 'never'
   row handoff consumed - '/handoff output; rebuilt by build-handoff.sh' 'never'
