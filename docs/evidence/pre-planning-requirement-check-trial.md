@@ -8,19 +8,38 @@ Requirement: `2026-12-29-205031-pre-planning-requirement-check-runs-as-a-record-
 carries no pass verdict, and the pull request waits for one, with auto-merge on as well. An agent must not do these
 steps: turning the trial on and marking a verdict are the owner's.
 
-What the owner still has to do, in a session of their own, outside an `/automate` run (inside one the script refuses
-to switch the trial or to save a mark):
+What the owner still has to do. The installed plugin does not have this feature until the pull request merges, so all of
+steps 1 to 4 happen in one session that loads the plugin from this branch:
 
-1. Turn the trial on for this repository: `/backlog --trial on`.
-2. Run one real `/launch-pad` from a requirement file, for example
-   `/launch-pad goal: .supervisor/requirements/<file>.md`. The check runs in the background and stops itself after two
-   minutes at the latest.
-3. Run `/backlog` and look at its last line, the trial line.
-4. Mark the verdict: `/backlog --trial`. Then run `/backlog` again: the line's numbers must have changed to match.
-5. Paste the output of steps 1 to 4 under "Output of the owner's run" below, inside one code fence. If a
-   recorded hole is not fixed yet, leave its text out, because this file is public.
-6. When that output is as expected, add the verdict line directly above that code fence, at the start of a line and
-   outside any fence. The merge gate counts the line only when the fenced output comes after it.
+0. Wait until no `/automate` run is working in your main checkout of this repository (parked is fine). Use that
+   checkout, because the requirement files are not in git and a new clone has none. In a new terminal window, go to its
+   top folder and run:
+
+   ```bash
+   git fetch origin
+   git checkout feature/pre-planning-requirement-check-trial
+   git pull --ff-only
+   claude --plugin-dir "$PWD/loomwright"
+   ```
+
+   Do not type the next steps in a session an `/automate` run started: there the trial cannot be switched or marked.
+1. Turn the trial on for this repository: `/loomwright:backlog --trial on`. The answer must say that the trial is on for
+   `vikashruhilgit/loomwright`. If the command does not know `--trial`, the session did not load this branch: redo step 0.
+2. Pick a requirement file that exists (`ls .supervisor/requirements` shows them) and run
+   `/loomwright:launch-pad goal: ".supervisor/requirements/<file>.md"` with its real name. With a path that does not
+   exist nothing is checked. The check runs in the background and stops itself after two minutes at the latest.
+3. When Launch Pad has ended and those two minutes have passed, run `/loomwright:backlog` and look at the board's last
+   line, the trial line. It must say that a verdict waits for your mark. If it counts the requirement as `not checked`,
+   repeat step 2 with the same file; if as `invalid`, repeat it with another file.
+4. Run `/loomwright:backlog --trial` and answer its question with anything but `Skip`. Then run `/loomwright:backlog`
+   again: the trial line must count one more marked than in step 3.
+5. In this file, replace the paragraph under "Output of the owner's run" below with one code fence that holds: the answer
+   of step 1, the command of step 2, the trial line of step 3, and the report and the trial line of step 4. Leave out the
+   rest of the board. This file is public: if a recorded hole is not fixed yet, leave out its text, and the
+   requirement's name too if that gives it away.
+6. Only when every step went as described, add the verdict line directly above that code fence, at the start of a line
+   and outside any fence. The merge gate counts the line only when the fenced output comes after it.
+7. Commit this file on this branch and push it. The merge gate reads the pushed file, not the one on your disk.
 
 The verdict line reads `Verdict: PASS for 2026-12-29-205031-pre-planning-requirement-check-runs-as-a-record-only-trial Validation 4`.
 It means: the owner turned the trial on, one real Launch Pad run recorded a verdict, `/backlog` showed it, and the
@@ -29,7 +48,7 @@ owner's mark was saved. It does not say that the check is good at finding holes;
 ### Output of the owner's run
 
 Not run yet. The owner replaces this paragraph with two things, in this order: first the verdict line, then directly
-under it the code fence with the output of steps 1 to 4.
+under it the code fence with the output of steps 1 to 4 that step 5 names.
 
 ## What the automated tests show, and what they do not
 
