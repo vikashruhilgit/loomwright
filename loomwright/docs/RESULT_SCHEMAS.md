@@ -131,6 +131,10 @@ See [result-schemas/automate-queue-add-json.md](result-schemas/automate-queue-ad
 
 See [result-schemas/machine-health-json.md](result-schemas/machine-health-json.md).
 
+## PER_ITEM_TOKENS_JSON
+
+See [result-schemas/per-item-tokens-json.md](result-schemas/per-item-tokens-json.md).
+
 ## MERGE_OVERLAP_JSON
 
 See [result-schemas/merge-overlap-json.md](result-schemas/merge-overlap-json.md).

@@ -46,7 +46,11 @@
 #      single-tool share and look-up-after-look-up input, no-number rows,
 #      a group_by(.ts) de-dup mutation control, classifier absent/broken
 #      (call_kinds_unreadable), --call-mix outside --per-item, and the
-#      classifier's documented mapping. pi_row / pi_rows_after view the first
+#      classifier's documented mapping.
+#  PJ1-PJ6. --json: the same numbers as the table, words with null numbers for its
+#      sentinels, lanes, logs found outside the root, one valid object on every
+#      failure, usage errors, and run_sessions.py absent.
+#      pi_row / pi_rows_after view the first
 #      eight columns (pi_cut8) so the pins above keep checking those exactly.
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -394,7 +398,7 @@ grep -qF "| ↳ Launch Pad | 10-13 15:33:58 → 15:46:53 | 12m 55s | 1110 (main 
 
 echo "== PI3. MUTATION CONTROL: dropping the message-id de-duplication turns PI2 red (Validation 2) =="
 PIM="$(mktemp -d)"
-cp "$SUT" "$PIM/read-token-ledger.sh"; cp "$HERE/phase-timing.sh" "$HERE/progress-line-match.sh" "$PIM/"
+cp "$SUT" "$PIM/read-token-ledger.sh"; cp "$HERE/phase-timing.sh" "$HERE/run_sessions.py" "$HERE/progress-line-match.sh" "$PIM/"
 sed -i.bak 's/^def dedup_by_msg_id: .*$/def dedup_by_msg_id: .;/' "$PIM/read-token-ledger.sh"
 if [ -s "$PIM/read-token-ledger.sh" ] && bash -n "$PIM/read-token-ledger.sh" 2>/dev/null && ! diff -q "$PIM/read-token-ledger.sh" "$SUT" >/dev/null 2>&1; then
   pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP"
@@ -411,7 +415,7 @@ rm -rf "$PIM"
 
 echo "== PI3b. the plan-end matcher (progress-line-match.sh) unreadable ⇒ named note, Launch Pad not recorded =="
 PIM="$(mktemp -d)"
-cp "$SUT" "$PIM/read-token-ledger.sh"; cp "$HERE/phase-timing.sh" "$PIM/phase-timing.sh"
+cp "$SUT" "$PIM/read-token-ledger.sh"; cp "$HERE/phase-timing.sh" "$HERE/run_sessions.py" "$PIM/"
 pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP"
 { [ "$PI_RC" -eq 0 ] && grep -qF 'per-item: progress_matcher_unreadable — ' <<<"$PI_ERR" \
     && [ -n "$(pi_row '| ↳ Launch Pad | not recorded |')" ]; } \
@@ -838,17 +842,17 @@ pc_none ".supervisor/requirements/c.md" "no usage in window" "transcript with no
 grep -q 'per-item: no_usage_in_window — .supervisor/requirements/c.md' <<<"$PI_ERR" && ok "no_usage_in_window still named under --call-mix" || no "no_usage_in_window under --call-mix: $PI_ERR"
 pi_run "$SUT" --per-item "$PI/sib/run.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
 pc_none ".supervisor/requirements/e.md" "see lane run run-L1" "parent item picked by a sibling lane (PI17 fixture)"
-PIM="$(mktemp -d)"; cp "$SUT" "$HERE/token-ledger-call-kinds.sh" "$HERE/progress-line-match.sh" "$PIM/"
+PIM="$(mktemp -d)"; cp "$SUT" "$HERE/token-ledger-call-kinds.sh" "$HERE/progress-line-match.sh" "$HERE/run_sessions.py" "$PIM/"
 pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
 pc_none ".supervisor/requirements/a.md" "not recorded" "phase-timing.sh absent (phase_timing_unavailable)"
-cp "$HERE/phase-timing.sh" "$PIM/"; printf '%s\n' "PROGRESS_PLAN_END_JQ='def plan_end: ;'" > "$PIM/progress-line-match.sh"
+cp "$HERE/phase-timing.sh" "$HERE/run_sessions.py" "$PIM/"; printf '%s\n' "PROGRESS_PLAN_END_JQ='def plan_end: ;'" > "$PIM/progress-line-match.sh"
 pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
 pc_none ".supervisor/requirements/a.md" "not recorded" "the item renderer fails (a broken plan-end matcher)"
 rm -rf "$PIM"
 
 echo "== PC5. MUTATION CONTROL: de-duplicating by timestamp instead of message.id changes the call count (AC4) =="
 PIM="$(mktemp -d)"
-cp "$SUT" "$HERE/phase-timing.sh" "$HERE/progress-line-match.sh" "$HERE/token-ledger-call-kinds.sh" "$PIM/"
+cp "$SUT" "$HERE/phase-timing.sh" "$HERE/run_sessions.py" "$HERE/progress-line-match.sh" "$HERE/token-ledger-call-kinds.sh" "$PIM/"
 sed -i.bak 's/^def dedup_by_msg_id: group_by(\.id)/def dedup_by_msg_id: group_by(.ts)/' "$PIM/read-token-ledger.sh"
 if bash -n "$PIM/read-token-ledger.sh" 2>/dev/null && ! diff -q "$PIM/read-token-ledger.sh" "$SUT" >/dev/null 2>&1; then
   pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP"
@@ -865,7 +869,7 @@ rm -rf "$PIM"
 echo "== PC6. --call-mix fail SAFE: classifier absent or broken ⇒ call_kinds_unreadable, tables print, no share (AC7) =="
 for pc_case in absent broken; do
   PIM="$(mktemp -d)"
-  cp "$SUT" "$HERE/phase-timing.sh" "$HERE/progress-line-match.sh" "$PIM/"
+  cp "$SUT" "$HERE/phase-timing.sh" "$HERE/run_sessions.py" "$HERE/progress-line-match.sh" "$PIM/"
   [ "$pc_case" = broken ] && printf '%s\n' "CALL_KIND_JQ='def call_kind: ;'" > "$PIM/token-ledger-call-kinds.sh"
   pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --call-mix
   pc_main="$(grep -F '| **.supervisor/requirements/a.md** | main |' <<<"$PI_OUT")"
@@ -922,6 +926,73 @@ JSON
   && ok "call_kind: look-up / tests (by name and by tests/ dir; a redirect keeps tests) / wait / git / read / edit (incl. heredoc, >>, | tee file, a quoted target; not /dev/null quoted or not, 2>&1 or a quoted >) / quoted text and heredoc bodies never match (a quoted sleep or -i, tail -f in a string) / other for Bash; tool names; junk ⇒ other" \
   || no "call_kind: $(printf '%s' "$pc_ck" | tr '\n' ',')"
 [ -x /bin/bash ] && { /bin/bash -n "$HERE/token-ledger-call-kinds.sh" 2>/dev/null && ok "/bin/bash -n token-ledger-call-kinds.sh" || no "token-ledger-call-kinds.sh does not parse under /bin/bash"; }
+
+echo "== PJ1. --json: the table's numbers, phase by phase =="
+# pj <jq filter> — over the last run's stdout
+pj() { printf '%s' "$PI_OUT" | jq -r "$1" 2>/dev/null; }
+pi_run "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --root "$PI/l" --projects-dir "$PIP"
+pj_table="$PI_OUT"
+# item and phase rows with numbers, as "wall context (main) output (main) turns" in both forms
+pj_t="$(printf '%s\n' "$pj_table" | pi_cut8 | awk -F' [|] ' '/^\| (\*\*|↳)/ && $4 ~ /^[0-9]/ { print $4 "|" $5 "|" $6 }')"
+pi_run "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --root "$PI/l" --projects-dir "$PIP" --json
+pj_j="$(pj '.items[] | ., .phases[] | select(.tokens != null) | .tokens | "\(.context) (main \(.context_main))|\(.output) (main \(.output_main))|\(.turns_main)"')"
+[ "$PI_RC" -eq 0 ] && [ -n "$pj_t" ] && [ "$pj_t" = "$pj_j" ] && ok "every numbered row matches ($(printf '%s\n' "$pj_t" | wc -l | tr -d ' ') rows)" || no "table vs json: rc=$PI_RC table='$pj_t' json='$pj_j'"
+[ "$(printf '%s\n' "$PI_OUT" | wc -l | tr -d ' ')" = 1 ] && [ "$(pj '[.schema_version, .status, .error, .run_id] | @json')" = '[1,"ok",null,"run"]' ] && ok "one line, one versioned object" || no "envelope: $(pj 'del(.items)')"
+[ "$(pj '.items[0] | "\(.item) \(.wall_seconds) \(.start) \(.end)"')" = ".supervisor/requirements/a.md 33989 2026-10-13T15:33:58Z 2026-10-14T01:00:27Z" ] && ok "item a: window and wall seconds" || no "item a: $(pj '.items[0] | {item, wall_seconds, start, end}')"
+[ "$(pj '[.items[] | select(.lane == "L1") | .item] | length')" = 1 ] && ok "the lane root's item names its lane" || no "lane: $(pj '[.items[] | [.item, .lane]] | @json')"
+
+echo "== PJ2. --json: a sentinel is a word and null numbers, never 0 =="
+[ "$(pj '.items[] | select(.item | endswith("/c.md")) | "\(.status) \(.tokens) \(.wall_seconds) \(.phases | length)"')" = "no_transcripts null null 0" ] && ok "no_transcripts" || no "item c: $(pj '.items[] | select(.item | endswith("/c.md"))')"
+pi_run "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --json
+[ "$(pj '[.items[] | select(.status == "not_picked" or .status == "picked_in_lane") | [.tokens, .start, .transcripts]] | unique | @json')" = '[[null,null,0]]' ] && ok "not_picked carries no number" || no "not picked: $(pj '[.items[] | [.item, .status]] | @json')"
+[ "$(pj '.items[] | select(.item | endswith("/b.md")) | .phases[] | select(.step == "build") | "\(.status) \(.wall_seconds) \(.tokens)"')" = "not_recorded null null" ] && ok "a phase with a missing boundary is not_recorded" || no "item b build: $(pj '.items[1].phases')"
+[ "$(pj '[.items[] | select(.item | endswith("/b.md")) | .phases[] | select(.step == "drain") | [.n, .result, .fix_now]] | @json')" = '[[1,"READY",false],[2,"READY",true]]' ] && ok "two drains, the fix-now one marked" || no "drains: $(pj '.items[1].phases')"
+pi_run "$SUT" --per-item "$PI/sib/run.md" --root "$PI/p" --projects-dir "$PIP" --json
+[ "$(pj '[.items[] | select(.status == "picked_in_lane") | .picked_in_lane] | unique | @json')" = '["run-L1"]' ] && ok "picked_in_lane names the lane run" || no "picked_in_lane: $(pj '[.items[] | [.item, .status, .picked_in_lane]] | @json')"
+
+echo "== PJ3. --json follows the session logs to where the run wrote them; the table does not =="
+# the Supervisor session ran in another checkout: its log is there, not under the root
+PJD="$(cd "$(mktemp -d)" && pwd -P)"; PJR="$PJD/w"; PJS=77777777-0000-4000-8000-000000000001
+mkdir -p "$PJR/.supervisor/automate" "$PJR/.supervisor/logs" "$PJD/other/.supervisor/logs" "$PJD/proj/-x"
+cat > "$PJR/.supervisor/automate/r.md" <<EOF
+## Queue
+- [x] i.md
+## Progress
+- 2026-12-01T01:00:00Z picked i.md
+- 2026-12-01T01:10:00Z launch-pad saved b.md
+- 2026-12-01T02:00:00Z session_id $PJS (i.md) phase=supervisor
+- 2026-12-01T02:00:00Z ran /autonomous → PR https://github.com/acme/w/pull/9
+- 2026-12-01T02:10:00Z parked awaiting_merge
+EOF
+printf '{"event":"pr_created","ts":"2026-12-01T01:40:00Z","session_id":"%s"}\n' "$PJS" > "$PJD/other/.supervisor/logs/$PJS.jsonl"
+printf '{"type":"assistant","cwd":"%s","timestamp":"2026-12-01T01:20:00.000Z","message":{"id":"m1","stop_reason":"end_turn","usage":{"input_tokens":7,"output_tokens":3}}}\n' "$PJD/other" > "$PJD/proj/-x/$PJS.jsonl"
+pi_run "$SUT" --per-item r --root "$PJR" --projects-dir "$PJD/proj"
+grep -qF '| ↳ Build | not recorded |' <<<"$PI_OUT" && ok "the table is unchanged: Build not recorded" || no "table: $(grep -F Build <<<"$PI_OUT")"
+pi_run "$SUT" --per-item r --root "$PJR" --projects-dir "$PJD/proj" --json
+[ "$(pj '.items[0] | "\(.logs) \(.phases[] | select(.step == "build") | "\(.status) \(.wall_seconds) \(.tokens.context)")"')" = "run_checkout recorded 1800 7" ] && ok "--json: Build 1800 s, 7 tokens, logs run_checkout" || no "json: $(pj '.items[0]')"
+rm -rf "$PJD"
+
+echo "== PJ4. --json: one valid object on every failure, exit 0 =="
+pi_run "$SUT" --per-item "$PI/nope.md" --root "$PI/p" --projects-dir "$PIP" --json
+[ "$PI_RC" -eq 0 ] && [ "$(pj '[.schema_version, .status, .error, .items] | @json')" = '[1,"error","run_file_unreadable",[]]' ] && ok "missing run file" || no "missing run file: rc=$PI_RC $PI_OUT"
+PI_OUT="$(LOOMWRIGHT_JQ_BIN=/nonexistent/jq bash "$SUT" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" --json 2>/dev/null)"
+[ "$(pj '[.status, .error] | @json')" = '["error","jq_unavailable"]' ] && ok "jq unavailable" || no "no jq: $PI_OUT"
+
+echo "== PJ5. --json is refused with --call-mix and outside --per-item =="
+for pj_m in "--per-item $PIF/run.md --call-mix" "--session s1" "--run-id r1"; do
+  pi_run "$SUT" $pj_m --json --root "$PI/p"
+  [ "$PI_RC" -eq 1 ] && [ -z "$PI_OUT" ] && ok "${pj_m%% *} … ⇒ usage, exit 1" || no "$pj_m: rc=$PI_RC out=$PI_OUT"
+done
+
+echo "== PJ6. run_sessions.py absent ⇒ named reason, no number, exit 0 =="
+PIM="$(mktemp -d)"; cp "$SUT" "$HERE/phase-timing.sh" "$HERE/progress-line-match.sh" "$PIM/"
+for pj_m in "" --json; do
+  pi_run "$PIM/read-token-ledger.sh" --per-item "$PIF/run.md" --root "$PI/p" --projects-dir "$PIP" $pj_m
+  if [ -z "$pj_m" ]; then pj_r="$(pi_row '| **.supervisor/requirements/a.md** |')"; else pj_r="$(pj '.items[0].status')"; fi
+  case "$pj_r" in *"no transcripts"*|no_transcripts) pj_ok=1 ;; *) pj_ok=0 ;; esac
+  [ "$PI_RC" -eq 0 ] && [ "$pj_ok" = 1 ] && grep -qF 'per-item: session_lookup_unavailable' <<<"$PI_ERR" && ok "table${pj_m:+ $pj_m}: session_lookup_unavailable" || no "lookup absent $pj_m: rc=$PI_RC row=$pj_r err=$PI_ERR"
+done
+rm -rf "$PIM"
 
 echo "== PI11. existing modes unchanged by the per-item flags (AC5) =="
 mr_out="$(bash "$SUT" --session sa --root "$PI/p" --projects-dir "$PIP")"

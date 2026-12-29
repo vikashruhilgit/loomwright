@@ -188,7 +188,7 @@
 2	loomwright/scripts/test-read-postmortem.sh
 1	loomwright/scripts/test-read-product.sh
 6	loomwright/scripts/test-read-rules.sh
-29	loomwright/scripts/test-read-token-ledger.sh
+33	loomwright/scripts/test-read-token-ledger.sh
 13	loomwright/scripts/test-reconcile-jobs.sh
 2	loomwright/scripts/test-reconcile-resume-state.sh
 5	loomwright/scripts/test-release-refold.sh
