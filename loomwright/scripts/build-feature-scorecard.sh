@@ -47,8 +47,31 @@
 # --json CONTRACT (consumed by build-insights.sh and propose-scorecard.sh):
 #   {"schema_version":1, "status":"ok"|"error", "error":<string|null>, "since":<string|null>,
 #    "features":[{"id","critical","record_paths":[…],"runs_available","ran","caught","catch_rate",
-#                 "cost_total","cost_per_catch","last_fired","verdict"}],
-#    "needs_emitter":[ids], "unregistered":[ids]}
+#                 "cost_total","cost_per_catch","last_fired","verdict",
+#                 "name","about","state","activity","plain_verdict","by_month","run_set"}],
+#    "needs_emitter":[ids], "unregistered":[ids], "verdict_rule":{…}|null, "run_sets":[…]}
+#   Fields a host shows as they are, so it scores nothing itself:
+#     name, about    plain words from the registry (name falls back to the id, about to null).
+#     state          {value: on|off|unknown, source: built_in|setting|default|null, setting, reason,
+#                    runs_when} — the switch as it is NOW, never per window. unknown = the setting could
+#                    not be read or the registry names none; it never means off. One run's command-line
+#                    flag can override a setting and is not seen here.
+#     activity       ran | never_ran (records exist, it ran in none) | no_data (no record in the window)
+#                    | not_recorded (it leaves no record) | unreadable. With state this tells
+#                    "switched off", "never ran" and "no data yet" apart.
+#     plain_verdict  {value: helping|not_helping|not_enough_data|null, runs, caught, reason}. null = not
+#                    judged, see reason. runs/caught are the runs that could have caught something
+#                    (registry can_catch) and the catches among them. The rule is PV_* below, printed as
+#                    verdict_rule. `verdict` keeps its own older rule; the two may differ.
+#     by_month       [{month: "YYYY-MM"|null, runs_available, ran, could_catch, caught}], oldest first
+#                    (null = no readable date); the months add up to the totals. null when unreadable.
+#     run_set        the run_sets[].records value holding this feature's runs (null: no record).
+#   run_sets = [{records, count, ids}] — one per record glob. An id is the first 12 hex of the sha256 of
+#   the record's path below the state dir: the same run has the same id in every checkout of one repo,
+#   and no name or path is printed. Sorted. ids is null when no sha256 tool is present. Compare ids only between
+#   checkouts of the SAME repo: when one set holds all of the other's, use the larger checkout's report;
+#   otherwise show the two apart. Never add their counts.
+#   A record with no date in its name is dated by mtime, so its month can differ between checkouts.
 #   A missing/invalid registry, a bad --since or no jq ⇒ status "error", features [], one error
 #   line on stderr, exit 0. For a record-none or unreadable feature every count is null.
 #   "unregistered" = optional SUPERVISOR_RESULT fields (`# optional` keys of the first yaml block
@@ -80,6 +103,14 @@ V_CRIT="keep (critical)"
 V_INSUF="insufficient data"
 V_KEEP="keep"
 V_BAD_PREFIX="unreadable: "
+
+# ---------------------------------------------------------------------------- plain verdict rule
+# One catch in hundreds of runs is not "helping", and no catch in a handful is not "not helping". 60
+# runs: with none caught in 60, the true rate is below 5% with about 95% confidence (3/60).
+PV_MIN_RUNS=20       # below this nothing is judged
+PV_MIN_CATCHES=3     # helping needs at least this many catches …
+PV_MIN_RATE=5        # … in at least this percentage of the runs
+PV_MIN_RUNS_NOT=60   # not_helping (a lower rate) needs at least this many runs
 
 usage() {
   cat <<EOF
@@ -133,9 +164,9 @@ emit_error() {
     if [ "$HAVE_JQ" -eq 1 ]; then
       jq -cn --arg e "$1" --arg s "$SINCE" \
         '{schema_version:1, status:"error", error:$e, since:(if $s == "" then null else $s end),
-          features:[], needs_emitter:[], unregistered:[]}'
+          features:[], needs_emitter:[], unregistered:[], verdict_rule:null, run_sets:[]}'
     else
-      printf '%s\n' '{"schema_version":1,"status":"error","error":"jq unavailable","since":null,"features":[],"needs_emitter":[],"unregistered":[]}'
+      printf '%s\n' '{"schema_version":1,"status":"error","error":"jq unavailable","since":null,"features":[],"needs_emitter":[],"unregistered":[],"verdict_rule":null,"run_sets":[]}'
     fi
   fi
   exit 0
@@ -229,6 +260,24 @@ read_ledger() {
   return 0
 }
 
+# ---------------------------------------------------------------------------- settings (once)
+# The checkout's own config.json, the file the Supervisor reads these switches from. No content of it
+# is ever printed. CONFIG_JSON: an object ({} when the file is absent), or null when it cannot be read.
+CONFIG_JSON='null'
+if [ -d "$STATE_DIR" ]; then
+  if [ -e "$STATE_DIR/config.json" ] || [ -L "$STATE_DIR/config.json" ]; then
+    # Only the keys the registry names, as true/false/null or "invalid" — nothing else leaves the file.
+    CONFIG_JSON="$(jq -s -c --slurpfile reg "$REGISTRY" '
+      if length != 1 or (.[0] | type) != "object" then null else .[0] as $c
+      | [ $reg[0].features[] | .switch? | objects | .key? | strings ] | unique
+      | map({key: ., value: ($c[.] | if type == "boolean" or . == null then . else "invalid" end)})
+      | from_entries end' "$STATE_DIR/config.json" 2>/dev/null)"
+    [ -n "$CONFIG_JSON" ] || CONFIG_JSON='null'
+  else
+    CONFIG_JSON='{}'
+  fi
+fi
+
 # ---------------------------------------------------------------------------- record helpers
 # list_window <glob> <out.json> — in-window record files as [{f, ts}] (ts may be "").
 list_window() {
@@ -258,6 +307,43 @@ list_window() {
     [ split("\n")[] | select(. != "") | split("\t") | {f: .[0], ts: (.[1] // "")}
       | select($since == "" or (.ts != "" and .ts >= $since)) ]' "$_tsv2" > "$_out" 2>/dev/null \
     || printf '[]\n' > "$_out"
+}
+
+# window_for <glob> — sets FW to the glob's window file, read once however many features share it.
+SETS="$WORK/sets.txt"; : > "$SETS"; NSETS=0
+window_for() {
+  _k=0
+  while IFS= read -r _g; do
+    _k=$((_k + 1))
+    if [ "$_g" = "$1" ]; then FW="$WORK/window-$_k.json"; return 0; fi
+  done < "$SETS"
+  NSETS=$((NSETS + 1)); FW="$WORK/window-$NSETS.json"
+  printf '%s\n' "$1" >> "$SETS"
+  list_window "$1" "$FW"
+}
+
+# sha_files — sha256 of every file in the current directory, one call for all of them.
+sha_files() {
+  if command -v shasum >/dev/null 2>&1; then shasum -a 256 -- * 2>/dev/null
+  elif command -v sha256sum >/dev/null 2>&1; then sha256sum -- * 2>/dev/null
+  fi
+}
+
+# run_sets — [{records, count, ids}] for every glob read (contract in the header).
+run_sets() {
+  _k=0
+  while IFS= read -r _g; do
+    _k=$((_k + 1)); _d="$WORK/ids-$_k"; mkdir -p "$_d"; _i=0
+    jq -r '.[].f' "$WORK/window-$_k.json" 2>/dev/null > "$WORK/paths.txt"
+    while IFS= read -r _p; do
+      _i=$((_i + 1)); printf '%s' "${_p#"$STATE_DIR"/}" > "$_d/$_i"
+    done < "$WORK/paths.txt"
+    : > "$WORK/sha.txt"
+    [ "$_i" -eq 0 ] || ( cd "$_d" && sha_files ) > "$WORK/sha.txt"
+    jq -R -s -c --arg g "$_g" --argjson n "$_i" '
+      [ split("\n")[] | select(test("^[0-9a-f]{64} ")) | .[0:12] ] | sort
+      | {records: $g, count: $n, ids: (if length == $n then . else null end)}' "$WORK/sha.txt" 2>/dev/null
+  done < "$SETS" | jq -s -c '.' 2>/dev/null
 }
 
 # extract <format> <field> <header> <columns> <files.json> <out.lines>
@@ -351,11 +437,11 @@ extract() {
   return 0
 }
 
-# aggregate <files.json> <lines> <record json> <ran rule> <caught rule> — one metrics object:
-# {runs, bad: [...], ran, caught, last_fired}; exits non-zero when a registry rule cannot be evaluated.
+# aggregate <files.json> <lines> <record json> <ran rule> <caught rule> <can_catch rule|null> — one
+# metrics object: {runs, bad: [...], ran, could, could_caught, caught, last_fired, by_month}; exits non-zero when a registry rule cannot be evaluated.
 aggregate() {
   jq -n -c --slurpfile fs "$1" --rawfile raw "$2" --argjson rec "$3" \
-        --argjson ran "$4" --argjson caught "$5" '
+        --argjson ran "$4" --argjson caught "$5" --argjson can "$6" '
     def norm: gsub("^\\s+|\\s+$"; "")
       | if (length >= 2 and startswith("\"") and endswith("\"")) then .[1:-1] else . end;
     def present: (. != "" and . != "null" and . != "~");
@@ -389,8 +475,19 @@ aggregate() {
                     "value \"" + ($invalid[0] | .[0:60]) + "\" fails the registry valid pattern"
                   else null end),
             ran: ([ $vals[] | select(hit($ran)) ] | length > 0),
+            can: ($can == null or ([ $vals[] | select(hit($can)) ] | length > 0)),
             caught: ([ $vals[] | select(hit($caught)) ] | length > 0) } ] as $ev
-    | { runs: ($ev | length),
+    | def tally: { runs_available: length, ran: (map(select(.ran)) | length),
+                   could_catch: (map(select(.ran and .can)) | length),
+                   caught: (if $caught == "unknown" then "unknown"
+                            else (map(select(.ran and .caught)) | length) end) };
+    { runs: ($ev | length),
+        could: ([ $ev[] | select(.ran and .can) ] | length),
+        could_caught: (if $caught == "unknown" then "unknown"
+                       else ([ $ev[] | select(.ran and .can and .caught) ] | length) end),
+        by_month: ($ev | map(. + {mo: (if .ts == "" then null else .ts[0:7] end)}) | group_by(.mo)
+                   | map({month: .[0].mo} + tally)
+                   | map(select(.month != null)) + map(select(.month == null))),
         bad: [ $ev[] | select(.why != null) | ((.f | base) + ": " + .why) ],
         ran: ([ $ev[] | select(.ran) ] | length),
         caught: (if $caught == "unknown" then "unknown"
@@ -402,11 +499,54 @@ aggregate() {
 FEATURES="$WORK/features.jsonl"
 jq -c '.features[]' "$REGISTRY" > "$FEATURES" 2>/dev/null || : > "$FEATURES"
 
-# row <feature json> <verdict> [metrics json] [cost_total] [cost_per_catch] [record paths json]
+# row <feature json> <verdict> [metrics json] [cost_total] [cost_per_catch] [record paths json] [glob]
 row() {
   jq -n -c --argjson ft "$1" --arg v "$2" --argjson m "${3:-null}" \
-           --arg ct "${4:-}" --arg cpc "${5:-}" --argjson rp "${6:-[]}" '
+           --arg ct "${4:-}" --arg cpc "${5:-}" --argjson rp "${6:-[]}" \
+           --arg set "${7:-}" --argjson cfg "$CONFIG_JSON" --argjson minruns "$PV_MIN_RUNS" \
+           --argjson mincatch "$PV_MIN_CATCHES" --argjson minrate "$PV_MIN_RATE" --argjson minnot "$PV_MIN_RUNS_NOT" '
+    def text($x): if ($x | type) == "string" and $x != "" then $x else null end;
+    def times($n): "\($n) run" + (if $n == 1 then "" else "s" end);
     ($m != null) as $ok
+    | (if ($ft.switch | type) == "object" then $ft.switch else {} end) as $sw
+    | (text($sw.key)) as $key
+    | (if $sw.source == "built_in" then
+         {value: "on", source: "built_in", setting: null, reason: "It is built in and has no on/off setting."}
+       elif $sw.source == "config" and $key != null then
+         (if $cfg == null then
+            {value: "unknown", source: null, setting: $key, reason: "The settings of this checkout could not be read."}
+          elif ($cfg[$key] | type) == "boolean" then
+            {value: (if $cfg[$key] then "on" else "off" end), source: "setting", setting: $key,
+             reason: ("It is switched " + (if $cfg[$key] then "on" else "off" end) + " in the settings of this checkout.")}
+          elif $cfg[$key] == null and ($sw.default | type) == "boolean" then
+            {value: (if $sw.default then "on" else "off" end), source: "default", setting: $key,
+             reason: ("It has not been set here, and it is " + (if $sw.default then "on" else "off" end) + " unless switched " + (if $sw.default then "off." else "on." end))}
+          else {value: "unknown", source: null, setting: $key, reason: "Its setting is not a plain true or false."} end)
+       else {value: "unknown", source: null, setting: null, reason: "Loomwright does not say what switches it on."} end
+       | . + {runs_when: text($sw.when)}) as $state
+    | (if $ft.record == "none" then "not_recorded" elif ($ok | not) then "unreadable"
+       elif $m.runs == 0 then "no_data" elif $m.ran == 0 then "never_ran" else "ran" end) as $act
+    | (if text($ft.verdict_skip) != null then {value: null, reason: $ft.verdict_skip}
+       else ({value: "not_enough_data"} + (
+         if $act == "not_recorded" then {reason: "It leaves no record of its runs, so there is nothing to count."}
+         elif $act == "unreadable" then {reason: "Its records could not be read, so nothing was counted."}
+         elif $act == "no_data" then {reason: "There are no recorded runs yet."}
+         elif $act == "never_ran" then {reason: "It ran in none of the \(times($m.runs)) on record."}
+         elif $m.caught == "unknown" then {reason: "It ran in \(times($m.ran)), but what it caught is not recorded."}
+         elif $m.could < $minruns then
+           {reason: ((if $m.could < $m.ran
+                      then (if $m.could == 0 then "None" else "Only \($m.could)" end) + " of its \(times($m.ran)) can be judged"
+                           + (if text($ft.can_catch.why) != null then ": " + $ft.can_catch.why else "" end) + "."
+                      else "It caught something in \($m.could_caught) of \(times($m.could))." end)
+                     + " Judging it takes at least \($minruns).")}
+         else "It caught something in \($m.could_caught) of \(times($m.could))" as $n
+           | ($m.could_caught * 100 >= $minrate * $m.could) as $often
+           | if $often and $m.could_caught >= $mincatch then {value: "helping", reason: ($n + ".")}
+             elif ($often | not) and $m.could >= $minnot then {value: "not_helping", reason: ($n + ".")}
+             else {reason: ($n + ", which is too few to call either way.")} end
+         end)) end
+       | {value, runs: (if $ok then $m.could else null end),
+          caught: (if $ok then $m.could_caught else null end), reason}) as $plain
     | { id: $ft.id, critical: $ft.critical, record_paths: $rp,
         runs_available: (if $ok then $m.runs else null end),
         ran: (if $ok then $m.ran else null end),
@@ -418,10 +558,13 @@ row() {
         cost_total: (if $ok then $ct else null end),
         cost_per_catch: (if $ok then $cpc else null end),
         last_fired: (if $ok then $m.last_fired else null end),
-        verdict: $v }' >> "$ROWS" 2>/dev/null || true
+        verdict: $v,
+        name: (text($ft.name) // $ft.id), about: text($ft.about), state: $state, activity: $act,
+        plain_verdict: $plain, by_month: (if $ok then $m.by_month else null end),
+        run_set: (if $set == "" then null else $set end) }' >> "$ROWS" 2>/dev/null || true
 }
 
-FW="$WORK/window.json"; LINES="$WORK/lines.txt"; CLINES="$WORK/cost-lines.txt"
+FW=""; LINES="$WORK/lines.txt"; CLINES="$WORK/cost-lines.txt"
 OLDEST=""   # oldest in-window record date across every feature (table header only)
 while IFS= read -r ft; do
   [ -n "$ft" ] || continue
@@ -457,8 +600,9 @@ while IFS= read -r ft; do
     [ ($sd + "/" + $g) ]
     + (if ($ft.cost | type) == "object" and $ft.cost.source == "token_ledger" then [ $sd + "/logs/*.jsonl" ] else [] end)' 2>/dev/null)"
   [ -n "$rp" ] || rp='[]'
+  set=""   # an entry that is refused before its records are listed names no run set
   if [ "$shape" != "ok" ]; then
-    row "$ft" "${V_BAD_PREFIX}registry entry: ${shape:-unparseable}" null "" "" "$rp"
+    row "$ft" "${V_BAD_PREFIX}registry entry: ${shape:-unparseable}" null "" "" "$rp" "$set"
     continue
   fi
 
@@ -468,23 +612,24 @@ while IFS= read -r ft; do
   cols="$(printf '%s' "$rec" | jq -r '.columns // "" | tostring')"
   ranr="$(printf '%s' "$ft" | jq -c '.ran')"
   caughtr="$(printf '%s' "$ft" | jq -c '.caught')"
+  canr="$(printf '%s' "$ft" | jq -c '.can_catch // null')"
 
-  list_window "$glob" "$FW"
+  window_for "$glob"; set="$glob"
   _old="$(jq -r '[ .[].ts | select(. != "") ] | min // empty' "$FW" 2>/dev/null)"
   if [ -n "$_old" ]; then
     if [ -z "$OLDEST" ]; then OLDEST="$_old"
     else OLDEST="$(jq -n -r --arg a "$OLDEST" --arg b "$_old" '[$a, $b] | min')"; fi
   fi
   extract "$fmt" "$field" "$hdr" "$cols" "$FW" "$LINES"
-  m="$(aggregate "$FW" "$LINES" "$rec" "$ranr" "$caughtr" 2>/dev/null)"
+  m="$(aggregate "$FW" "$LINES" "$rec" "$ranr" "$caughtr" "$canr" 2>/dev/null)"
   if [ -z "$m" ]; then
-    row "$ft" "${V_BAD_PREFIX}registry rule could not be evaluated (check the ran/caught/valid patterns)" null "" "" "$rp"
+    row "$ft" "${V_BAD_PREFIX}registry rule could not be evaluated (check the ran/caught/valid patterns)" null "" "" "$rp" "$set"
     continue
   fi
   nbad="$(printf '%s' "$m" | jq '.bad | length')"
   if [ "${nbad:-0}" != "0" ]; then
     why="$(printf '%s' "$m" | jq -r '.bad[0] + (if (.bad | length) > 1 then " (+" + ((.bad | length) - 1 | tostring) + " more)" else "" end)')"
-    row "$ft" "${V_BAD_PREFIX}${why}" null "" "" "$rp"
+    row "$ft" "${V_BAD_PREFIX}${why}" null "" "" "$rp" "$set"
     continue
   fi
 
@@ -559,7 +704,7 @@ EOF
     case "$v" in "$V_NEVER"|"$V_COST") v="$V_CRIT" ;; esac
   fi
   VERDICT="$v"
-  row "$ft" "$VERDICT" "$m" "$cost_total" "$cost_per_catch" "$rp"
+  row "$ft" "$VERDICT" "$m" "$cost_total" "$cost_per_catch" "$rp" "$set"
 done < "$FEATURES"
 
 # ---------------------------------------------------------------------------- drift lists
@@ -587,9 +732,18 @@ fi
 
 # ---------------------------------------------------------------------------- emission
 if [ "$JSON" -eq 1 ]; then
-  jq -s -c --arg s "$SINCE" --argjson needs "$NEEDS" --argjson unreg "$UNREG" '
+  RUN_SETS="$(run_sets)"
+  [ -n "$RUN_SETS" ] || RUN_SETS='[]'
+  printf '%s\n' "$RUN_SETS" > "$WORK/run-sets.json"   # a file, not an argument: it grows with the store
+  jq -s -c --arg s "$SINCE" --argjson needs "$NEEDS" --argjson unreg "$UNREG" --slurpfile sets "$WORK/run-sets.json" \
+     --argjson minruns "$PV_MIN_RUNS" --argjson mincatch "$PV_MIN_CATCHES" --argjson minrate "$PV_MIN_RATE" \
+     --argjson minnot "$PV_MIN_RUNS_NOT" '
     {schema_version: 1, status: "ok", error: null, since: (if $s == "" then null else $s end),
-     features: ., needs_emitter: $needs, unregistered: $unreg}' "$ROWS" 2>/dev/null \
+     features: ., needs_emitter: $needs, unregistered: $unreg,
+     verdict_rule: {min_runs: $minruns, min_catches: $mincatch, min_rate_percent: $minrate, min_runs_not_helping: $minnot,
+       text: ("Helping: at least \($mincatch) catches, in at least \($minrate)% of \($minruns) or more runs. "
+              + "Not helping: catches in fewer than \($minrate)% of \($minnot) or more runs. Anything else is not enough data.")},
+     run_sets: $sets[0]}' "$ROWS" 2>/dev/null \
     || emit_error "could not assemble the JSON output"
   exit 0
 fi

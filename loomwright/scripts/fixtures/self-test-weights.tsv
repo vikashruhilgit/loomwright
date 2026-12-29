@@ -72,7 +72,7 @@
 116	loomwright/scripts/test-build-capabilities.2.sh
 168	loomwright/scripts/test-build-capabilities.3.sh
 253	loomwright/scripts/test-build-capabilities.sh
-20	loomwright/scripts/test-build-feature-scorecard.sh
+43	loomwright/scripts/test-build-feature-scorecard.sh
 48	loomwright/scripts/test-build-floor.sh
 8	loomwright/scripts/test-build-handoff.sh
 2	loomwright/scripts/test-build-loop-evidence.sh
