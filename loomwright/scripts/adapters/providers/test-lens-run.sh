@@ -4,11 +4,12 @@
 # test-webhook.sh's curl stub) and its
 # TMP-dir-plus-trap cleanup convention.
 #
-# The test writes its OWN provider-table entries into THIS directory
-# (lens-run.sh resolves $SCRIPT_DIR/provider-$NAME.sh from its own
-# BASH_SOURCE, so a stub provider must live here to be found at all) and
-# removes them in its own EXIT trap — no test-only file is left behind on a
-# clean exit (a SIGKILLed run can leave an untracked provider-teststub<n>.sh).
+# The test runs a scratch COPY of the plugin scripts (plugin-copy-lib.sh) and
+# writes its OWN provider-table entries beside that copy: lens-run.sh resolves
+# $SCRIPT_DIR/provider-$NAME.sh from its own BASH_SOURCE, so a stub provider
+# must live next to it to be found at all, and a file written into the checkout
+# would change the plugin root that a config-integrity test running at the same
+# time hashes.
 # Every per-run name — the provider-table entry provider-teststub<RUN_TAG>.sh
 # and the stub CLI binary loomwright-test-stub-cli-<RUN_TAG> — carries
 # RUN_TAG (this run's pid), so two suites running at once (two CI slots, or two
@@ -103,6 +104,12 @@ if [ ! -f "$LENS" ]; then
 fi
 
 TMP="$(mktemp -d)"
+# From here on HERE is a scratch copy of the providers folder: this suite writes provider files beside the
+# script it runs, and never into the checkout (plugin-copy-lib.sh says why).
+. "$HERE/../../plugin-copy-lib.sh"
+SCRIPTS="$(plugin_scripts_copy "$TMP/plugin")" || { echo "test-lens-run.sh: could not copy the plugin scripts"; echo "RESULT: 0 passed, 1 failed"; rm -rf "$TMP"; exit 1; }
+HERE="$SCRIPTS/adapters/providers"
+LENS="$HERE/lens-run.sh"
 # Per-run identity. RUN_TAG is digits only, so every derived name passes
 # lens-run.sh's provider-name allowlist [a-zA-Z0-9_-] (the basename of $TMP
 # would not: macOS mktemp -d yields tmp.XXXXXXXX, and `.` is refused).
@@ -148,7 +155,7 @@ cleanup() {
     wait "$L_LIVE_PID" 2>/dev/null
     L_LIVE_PID=""
   fi
-  rm -rf "$TMP"; rm -f "$PROVIDER_FILE" "$KB_PROVIDER_FILE" "$NG_PROVIDER_FILE" "$LG_PROVIDER_FILE" "$LU_PROVIDER_FILE" "$US_PROVIDER_FILE"
+  rm -rf "$TMP"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
@@ -187,7 +194,7 @@ write_provider() {
     cat <<'PROVIDER'
 #!/usr/bin/env bash
 # provider-teststub<RUN_TAG>.sh — TEST-ONLY provider-table entry, written by
-# test-lens-run.sh at test start and removed in its own EXIT trap. Not a real
+# test-lens-run.sh into its scratch copy of the plugin scripts. Not a real
 # provider; exists only to satisfy lens-run.sh's $SCRIPT_DIR/provider-<name>.sh
 # lookup convention. See lens-run.sh's own header for the per-provider-file
 # contract these globals/functions implement.

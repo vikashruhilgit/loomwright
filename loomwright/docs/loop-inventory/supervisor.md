@@ -815,6 +815,8 @@ This file lists every branch and rule the Supervisor loop states in prose — th
 | SV-796 | agents/supervisor.md | q: **Unattended guard gate:** a run is unattended when | unattended (--non-interactive / --subagent, or LOOMWRIGHT_PHASE_DIR non-empty), the guard unarmed, no --skip-test-guard | INIT: after the record, status failed, error test_guard_unarmed, job → failed/, nothing acquired; before each Phase 3 spawn: re-arm + marker read, unarmed ⇒ the record, status failed, error test_guard_unarmed, job → failed/; INIT and Phase 3 both decide on the marker read (armed / host-mode not_applicable proceed); attended ⇒ record and proceed | deterministic | script:supervisor-next-step.sh init-stop | script:supervisor-next-step.sh execute | test-supervisor-next-step.sh |
 | SV-797 | agents/supervisor.md | q: Unattended guard gate (`--non-interactive` / `--subagent` / an `/automate` phase session | unattended guard gate fires | SUPERVISOR_RESULT error test_guard_unarmed: status failed at INIT and before a Phase 3 spawn (job → failed/ both times) | deterministic | script:supervisor-next-step.sh init-stop | - | test-supervisor-next-step.sh |
 | SV-798 | agents/supervisor.md | q: **Driver path:** after the run-lock acquire below, the rest of Phase 0 | INIT, after the .supervisor/ bootstrap, before the pending/ → in-progress/ move: config-integrity.sh check says unreadable / cli_below_min / hooks_not_loaded / drift (or an answer that does not read) | unattended ⇒ status failed, error config_integrity_<status>, brief stays in pending/, nothing armed or acquired; attended ⇒ unreadable / cli_below_min park the same way, hooks_not_loaded / drift ⇒ one stderr warning + a config_integrity_<status> INIT record, then acquire; match / absent ⇒ nothing added; no flag, config key or env var skips it | deterministic | script:supervisor-next-step.sh init | script:config-integrity.sh check | test-supervisor-next-step.sh |
+| SV-799 | skills/self-heal-advisory/multi-voter.md | q: **Score record (every iteration with multi-voter on; measurement only):** | multi-voter on, end of each iteration | one `reviewer-score.sh record` call with both reviewers' findings; local, always exit 0, never changes the round or heal_decision | deterministic | script:reviewer-score.sh record | - | test-reviewer-score.sh |
+| SV-800 | skills/self-heal-advisory/completion-tail.md | q: **Reviewer scores (report only, `MULTI_VOTER_HEAL == true` only; otherwise skip):** | completion tail, multi-voter on | print `reviewer-score.sh run` as is in the Phase 4.5 report only; never in the PR, job file or SUPERVISOR_RESULT | deterministic | script:reviewer-score.sh run | - | test-reviewer-score.sh |
 
 ## Gap list (ordered by risk)
 1. SV-010 — branch-first principle only in prose
@@ -1342,8 +1344,8 @@ This file lists every branch and rule the Supervisor loop states in prose — th
 523. SV-794 — handover spawn lines only in prose
 
 ## Counts
-- rows: 798
-- deterministic: 428
+- rows: 800
+- deterministic: 430
 - judgment: 30
 - rule: 309
 - story: 31

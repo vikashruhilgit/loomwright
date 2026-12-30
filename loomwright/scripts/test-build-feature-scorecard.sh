@@ -22,6 +22,12 @@
 #        error with features [], exit 0 (AC10 script half).
 #   (7)  needs-an-emitter + unregistered lists (fixture schema doc via FEATURE_SCORECARD_SCHEMA_DOC).
 #   (8)  the shipped registry over a fixture state dir: one row per registry id, in order (AC1).
+#   (10) plain verdict: the rule at each of its edges, runs that could not have caught anything, a
+#        feature that is not judged, catches not recorded, and a loosened rule turning the suite red.
+#   (11) state: a setting that is true, false, absent, null, not a boolean or unreadable; a built-in
+#        feature; no switch in the registry ⇒ unknown, never off. Activity tells off / never ran / no data apart.
+#   (12) by_month adds up to the totals; run ids are the same in a copy of the records and carry no name.
+#   (13) a registry entry with none of the plain-word keys still appears; the shipped registry has them all.
 #   (9)  mutation control (AC12): a copy of the builder whose verdict rule is edited to always
 #        `keep` must turn the verdict assertions red — the mutant is gated on non-empty, differs
 #        from the original and `bash -n` clean before it is trusted.
@@ -288,7 +294,7 @@ check "(4) record paths name the record glob and the ledger" \
 check "(5) contract keys" "$(printf '%s' "$OUT" | jq -r '[.schema_version, .status, .error, .since] | map(tostring) | join(",")')" "1,ok,null,null"
 check "(5) feature keys exactly the --json contract" \
   "$(printf '%s' "$OUT" | jq -r '.features[0] | keys_unsorted | join(",")')" \
-  "id,critical,record_paths,runs_available,ran,caught,catch_rate,cost_total,cost_per_catch,last_fired,verdict"
+  "id,critical,record_paths,runs_available,ran,caught,catch_rate,cost_total,cost_per_catch,last_fired,verdict,name,about,state,activity,plain_verdict,by_month,run_set"
 check "(5) AC5 record-none counts are null, never 0" \
   "$(field f_none '[.runs_available, .ran, .caught, .catch_rate, .cost_total, .last_fired] | map(tostring) | unique | join(",")')" "null"
 check "(7) needs an emitter lists every record-none id" "$(printf '%s' "$OUT" | jq -r '.needs_emitter | join(",")')" "f_none"
@@ -391,6 +397,140 @@ check "(8) shipped registry: rubric 5/6 is a catch ⇒ keep" "$(field rubric_sco
 check "(8) shipped registry: unregistered is an array (drift report, not a gate)" "$(printf '%s' "$OUT" | jq -r '.unregistered | type')" "array"
 check "(8) shipped registry: min_sample is a positive integer" "$(jq -r '.min_sample | (type == "number" and . >= 1 and . == floor)' "$REAL_REGISTRY")" "true"
 
+# ---------------------------------------------------------------------------- (10)–(13) host fields
+# pv/<case>/: one-row TSV records. mk_runs <case> <runs> <catches>: the first <catches> files hold a
+# catch; the first half is dated October, the rest November. Column 2 = result, column 3 = baseline.
+PV="$ROOT/pv-sd"; mkdir -p "$PV"
+mk_runs() {
+  mkdir -p "$PV/$1"; _n=1
+  while [ "$_n" -le "$2" ]; do
+    _r=clean; [ "$_n" -le "$3" ] && _r=caught
+    _mo=10; [ $((_n * 2)) -gt "$2" ] && _mo=11
+    printf 'x\t%s\n' "$_r" > "$PV/$1/2026-$_mo-01-secret-title-$_n.tsv"
+    _n=$((_n + 1))
+  done
+}
+mk_runs r19c3 19 3; mk_runs r20c3 20 3; mk_runs r20c2 20 2; mk_runs r60c3 60 3
+mk_runs r61c3 61 3; mk_runs r59c0 59 0; mk_runs r60c0 60 0; mk_runs r100c1 100 1
+mkdir -p "$PV/base"; n=1
+while [ "$n" -le 25 ]; do
+  b=none; [ "$n" -le 4 ] && b=7
+  printf 'baseline: %s\n' "$b" > "$PV/base/2026-10-01-$n.txt"; n=$((n + 1))
+done
+printf 'multi_voter: off."\n' > "$PV/base/voter-2026-10-01.md"
+printf 'multi_voter: findings_raised=3 findings_refuted=1 findings_fixed=2\n' > "$PV/base/voter-2026-10-02.md"
+
+P_REG="$ROOT/pv-registry.json"
+jq -n --argjson mv "$(jq -c '.features[] | select(.id == "multi_voter_heal") | .record = (.record | del(.header) | .glob = "base/voter-*.md")' "$REAL_REGISTRY")" '
+  def f($id; $dir): {id: $id, critical: false, record: {glob: ($dir + "/*.tsv"), format: "tsv", field: "2"},
+                     ran: {present: true}, caught: {match: "^caught$"}, cost: "none"};
+  {schema_version: 1, min_sample: 5, not_features: [], features: (
+    [ "r19c3", "r20c3", "r20c2", "r60c3", "r61c3", "r59c0", "r60c0", "r100c1" | f(.; .) ]
+    + [ f("skipped"; "r20c3") + {verdict_skip: "It only sorts."},
+        f("uncaught"; "r20c3") + {caught: "unknown"},
+        f("empty"; "nowhere"),
+        f("sw_true"; "r20c3") + {switch: {source: "config", key: "k_true", default: false, when: "Always."}},
+        f("sw_false"; "nowhere") + {switch: {source: "config", key: "k_false", default: true}},
+        f("sw_absent"; "r20c3") + {switch: {source: "config", key: "k_absent", default: false}},
+        f("sw_null"; "r20c3") + {switch: {source: "config", key: "k_null", default: true}},
+        f("sw_text"; "r20c3") + {switch: {source: "config", key: "k_text", default: false}},
+        f("sw_nodefault"; "r20c3") + {switch: {source: "config", key: "k_absent"}},
+        f("built_in"; "r20c3") + {name: "Built in", about: "It is here.", switch: {source: "built_in"}},
+        {id: "based", critical: false, record: {glob: "base/*.txt", format: "text", field: "baseline"},
+         ran: {present: true}, caught: {match: "x"}, can_catch: {match: "^[0-9]", why: "there is nothing to compare with"}, cost: "none"},
+        {id: "voteless", critical: false, record: {glob: "base/*.txt", format: "text", field: "baseline"},
+         ran: {match: "^never$"}, caught: {match: "x"}, cost: "none"},
+        {id: "unrecorded", critical: false, record: "none"},
+        $mv ])}' > "$P_REG"
+printf '{"webhook_url":"https://private.example/x","k_true":true,"k_false":false,"k_null":null,"k_text":"yes"}\n' > "$PV/config.json"
+
+# Two small cuts of it, so the repeated runs below stay quick.
+RULE_REG="$ROOT/pv-rule.json"; jq '.features |= map(select(.id | test("^r[0-9]+c[0-9]+$")))' "$P_REG" > "$RULE_REG"
+SW_REG="$ROOT/pv-sw.json"; jq '.features |= map(select(.id == "sw_true" or .id == "sw_false" or .id == "built_in"))' "$P_REG" > "$SW_REG"
+pv_run() { OUT="$(bash "$1" --state-dir "${2:-$PV}" --registry "${3:-$P_REG}" --json 2>/dev/null)"; }
+pv() { field "$1" .plain_verdict.value; }
+plain_suite() {
+  pv_run "$1" "$PV" "$RULE_REG"
+  check "(10) 3 catches in 19 runs ⇒ too few runs" "$(pv r19c3)" "not_enough_data"
+  check "(10) 3 catches in 20 runs ⇒ helping" "$(pv r20c3)" "helping"
+  check "(10) 2 catches in 20 runs ⇒ too few catches" "$(pv r20c2)" "not_enough_data"
+  check "(10) 3 in 60 is exactly 5% ⇒ helping" "$(pv r60c3)" "helping"
+  check "(10) 3 in 61 is below 5% ⇒ not helping" "$(pv r61c3)" "not_helping"
+  check "(10) 0 in 59 ⇒ not enough data" "$(pv r59c0)" "not_enough_data"
+  check "(10) 0 in 60 ⇒ not helping" "$(pv r60c0)" "not_helping"
+  check "(10) one catch in 100 runs is not helping" "$(pv r100c1)" "not_helping"
+}
+plain_suite "$BUILDER"
+pv_run "$BUILDER"
+check "(10) the old verdict is untouched by the new one" "$(field r100c1 .verdict)" "keep"
+check "(10) the verdict carries its counts and reason" "$(field r100c1 '.plain_verdict | "\(.runs)/\(.caught)/\(.reason)"')" "100/1/It caught something in 1 of 100 runs."
+check "(10) verdict_skip ⇒ no verdict, with the reason" "$(field skipped '.plain_verdict | "\(.value)/\(.reason)"')" "null/It only sorts."
+check "(10) catches not recorded ⇒ not enough data" "$(field uncaught '.plain_verdict | "\(.value)/\(.caught)"')" "not_enough_data/unknown"
+check "(10) runs that could not catch anything are not counted" "$(field based '"\(.ran)/\(.plain_verdict.runs)/\(.plain_verdict.value)"')" "25/4/not_enough_data"
+check "(10) …and the reason says so" "$(field based .plain_verdict.reason)" \
+  "Only 4 of its 25 runs can be judged: there is nothing to compare with. Judging it takes at least 20."
+check "(10) the rule is printed with its numbers" \
+  "$(printf '%s' "$OUT" | jq -r '.verdict_rule | "\(.min_runs)/\(.min_catches)/\(.min_rate_percent)/\(.min_runs_not_helping)/\(.text | length > 0)"')" "20/3/5/60/true"
+check "(10) a summary that says multi_voter: off is not a run" "$(field multi_voter_heal '"\(.runs_available)/\(.ran)/\(.caught)"')" "2/1/1"
+
+st() { field "$1" '.state | "\(.value)/\(.source)/\(.setting)"'; }
+check "(11) setting true ⇒ on" "$(st sw_true)" "on/setting/k_true"
+check "(11) setting false ⇒ off, whatever the default" "$(st sw_false)" "off/setting/k_false"
+check "(11) setting absent ⇒ its default" "$(st sw_absent)" "off/default/k_absent"
+check "(11) setting null ⇒ its default" "$(st sw_null)" "on/default/k_null"
+check "(11) setting not a boolean ⇒ unknown, never off" "$(st sw_text)" "unknown/null/k_text"
+check "(11) no setting and no default ⇒ unknown, never off" "$(st sw_nodefault)" "unknown/null/k_absent"
+check "(11) built in ⇒ on" "$(st built_in)" "on/built_in/null"
+check "(11) no switch in the registry ⇒ unknown, never off" "$(st r20c3)" "unknown/null/null"
+check "(11) off with no records, never ran, no data and no record are four answers" \
+  "$(field sw_false '"\(.state.value)+\(.activity)"'),$(field voteless .activity),$(field empty .activity),$(field unrecorded .activity)" \
+  "off+no_data,never_ran,no_data,not_recorded"
+check "(11) nothing else of config.json is printed" "$(grep -c 'private.example' <<<"$OUT")" "0"
+
+TOTALS='[.features[] | select(.by_month != null) | select(
+    ([.by_month[].runs_available] | add // 0) != .runs_available or ([.by_month[].ran] | add // 0) != .ran
+    or (.caught != "unknown" and ([.by_month[].caught] | add // 0) != .caught)
+    or ([.by_month[].could_catch] | add // 0) != .plain_verdict.runs) | .id] | length'
+check "(12) the months add up to the totals for every feature" "$(printf '%s' "$OUT" | jq -r "$TOTALS")" "0"
+check "(12) one entry per month, oldest first" "$(field r20c3 '[.by_month[] | "\(.month):\(.ran):\(.caught)"] | join(",")')" "2026-10:10:3,2026-11:10:0"
+check "(12) an unrecorded feature has no months, not zeros" "$(field unrecorded .by_month)" "null"
+check "(12) features that share records share one run set" \
+  "$(printf '%s' "$OUT" | jq -r '[.run_sets[].records] | (length == (unique | length))')" "true"
+check "(12) every id is 12 hex and unique, one per record" \
+  "$(printf '%s' "$OUT" | jq -r '[.run_sets[] | (.ids | length) == .count and (.ids | unique | length) == .count and all(.ids[]; test("^[0-9a-f]{12}$"))] | all')" "true"
+check "(12) no record name is printed" "$(grep -c 'secret-title' <<<"$OUT")" "0"
+pv_run "$BUILDER" "$PV" "$RULE_REG"; ids_a="$(printf '%s' "$OUT" | jq -c '.run_sets')"
+cp -R "$PV" "$ROOT/pv-copy"; printf 'x\tcaught\n' > "$ROOT/pv-copy/r100c1/2026-10-01-secret-title-2.tsv"
+pv_run "$BUILDER" "$ROOT/pv-copy" "$RULE_REG"
+check "(12) a copy of the records has the same ids, even after one file changed" "$(printf '%s' "$OUT" | jq -c '.run_sets')" "$ids_a"
+pv_run "$BUILDER" "$ROOT/pv-copy/" "$RULE_REG"
+check "(12) a trailing slash on --state-dir changes no id" "$(printf '%s' "$OUT" | jq -c '.run_sets')" "$ids_a"
+
+for bad in '{"k_true": tru' '[]' '{} {}' ''; do
+  printf '%s' "$bad" > "$ROOT/pv-copy/config.json"
+  pv_run "$BUILDER" "$ROOT/pv-copy" "$SW_REG"
+  check "(11) config.json '$bad' ⇒ settings unknown, every row still there" \
+    "$(st sw_true),$(st built_in),$(printf '%s' "$OUT" | jq -r '.features | length')" "unknown/null/k_true,on/built_in/null,3"
+done
+rm -f "$ROOT/pv-copy/config.json"; pv_run "$BUILDER" "$ROOT/pv-copy" "$SW_REG"
+check "(11) no config.json ⇒ defaults" "$(st sw_true),$(st sw_false)" "off/default/k_true,on/default/k_false"
+pv_run "$BUILDER" "$ROOT/no-such-dir" "$SW_REG"
+check "(11) no state dir ⇒ unknown, never off" "$(st sw_true)" "unknown/null/k_true"
+
+run "$BUILDER" --json
+check "(13) an entry with none of the new keys: name is the id, about null" "$(field f_keep '"\(.name)/\(.about)"')" "f_keep/null"
+check "(13) unreadable records: no counts, no months, no verdict made up" \
+  "$(field f_tsv_bad '"\(.activity)/\(.plain_verdict.value)/\(.plain_verdict.runs)/\(.by_month)"')" "unreadable/not_enough_data/null/null"
+check "(13) the shipped registry has plain words and a switch for every feature" \
+  "$(jq -r '[.features[] | select(((.name // "") == "") or ((.about // "") | test("^[A-Z][^.]*\\.$") | not)
+      or (((.switch.when // "") | test("\\.$")) | not)
+      or ((.switch.source == "built_in" or (.switch.source == "config" and (.switch.key | type) == "string" and (.switch.default | type) == "boolean")) | not)) | .id] | join(",")' "$REAL_REGISTRY")" ""
+OUT="$(FEATURE_SCORECARD_SCHEMA_DOC= bash "$BUILDER" --state-dir "$RSD" --registry "$REAL_REGISTRY" --json 2>/dev/null)"
+check "(13) shipped registry: the risk check and the set-aside list are not judged" \
+  "$(printf '%s' "$OUT" | jq -r '[.features[] | select(.plain_verdict.value == null) | .id] | join(",")')" "risk_classification,heal_dismissed"
+OUT="$(bash "$BUILDER" --state-dir "$SD" --registry "$ROOT/missing.json" --json 2>/dev/null)"
+check "(13) an error keeps the two new top-level keys" "$(printf '%s' "$OUT" | jq -c '[.verdict_rule, .run_sets]')" "[null,[]]"
+
 # ---------------------------------------------------------------------------- (9) mutation control
 MUT="$ROOT/mutant/build-feature-scorecard.sh"; mkdir -p "$ROOT/mutant"
 awk -v a='VERDICT="$v"' -v b='VERDICT="keep"' '
@@ -408,6 +548,17 @@ else
   else
     no "(9) AC12 always-keep mutant passed every verdict assertion — the suite does not pin the verdict rule"
   fi
+fi
+# A looser plain-verdict rule (one catch at any rate is helping) must turn the plain-verdict edges red.
+sed -e 's/^PV_MIN_CATCHES=3 /PV_MIN_CATCHES=1 /' -e 's/^PV_MIN_RATE=5 /PV_MIN_RATE=0 /' "$BUILDER" > "$MUT"
+if [ "$(diff "$BUILDER" "$MUT" | grep -c '^>')" != 2 ] || ! bash -n "$MUT" 2>/dev/null; then
+  no "(9) plain-verdict mutant invalid — the mutation control cannot be trusted"
+else
+  MODE=count; MUT_FAILS=0
+  plain_suite "$MUT"
+  MODE=report
+  if [ "$MUT_FAILS" -gt 0 ]; then ok "(9) a rule that calls one catch helping turns the suite red ($MUT_FAILS assertions failed)"
+  else no "(9) a rule that calls one catch helping passed every plain-verdict assertion"; fi
 fi
 
 echo "RESULT: $pass passed, $fail failed"

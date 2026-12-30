@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "version": 1,
+  "about": "The eight steps of an /automate run: what each is for, and the rule that says when it did as expected. Read by scripts/build-run-steps.sh, so a rule is changed here and nowhere else; raise `version` with every change. The limits are a judgement, not a measurement: they were proposed on 2026-12-29 and the owner may change them. rule: `expected` (the rule in words, without its number), `at_least` (the share of judged runs that must meet it, 0 to 1), `met` and `not_met` (the outcomes that count for and against; a run with any other outcome is not judged), optional `only_if` (judge a run only when that step had one of these outcomes in it) and optional `without_question` (a run in which the step asked the owner one of `questions` counts against it). `rule: null` means no rule. `questions` are the question codes of docs/LANE_GATES.md that belong to the step; a trailing * matches the rest. A step with none has no question of its own there, so its questions read no data, never 0.",
+  "limits_are": "judgement",
+  "min_runs": 10,
+  "steps": [
+    {
+      "id": "requirement",
+      "name": "Reading the requirement",
+      "what_for": "Know what is wanted before planning",
+      "questions": ["LP-CLARIFY"],
+      "rule": {
+        "expected": "picked items go on to planning without a question about what is meant",
+        "at_least": 0.8,
+        "met": ["finished"],
+        "not_met": ["failed"],
+        "without_question": true
+      }
+    },
+    {
+      "id": "planning",
+      "name": "Planning",
+      "what_for": "Turn it into a plan that can be built",
+      "questions": ["LP-*"],
+      "rule": {
+        "expected": "started plans are saved",
+        "at_least": 0.9,
+        "met": ["finished"],
+        "not_met": ["failed"]
+      }
+    },
+    {
+      "id": "plan_review",
+      "name": "Plan review",
+      "what_for": "Catch gaps before building",
+      "questions": ["LP-FAIL", "LP-NEEDHUMAN", "LP-RULE-OVR", "LP-SAVE-NOTE"],
+      "rule": {
+        "expected": "saved plans have a pass as their last review",
+        "at_least": 1,
+        "only_if": {"planning": ["finished"]},
+        "met": ["finished"],
+        "not_met": ["failed", "not_run"]
+      }
+    },
+    {
+      "id": "build",
+      "name": "Building",
+      "what_for": "Write the change",
+      "questions": ["SUP-*"],
+      "rule": {
+        "expected": "started builds give a result with no failed part",
+        "at_least": 0.9,
+        "met": ["finished"],
+        "not_met": ["failed"]
+      }
+    },
+    {
+      "id": "checks",
+      "name": "Checks written in the plan",
+      "what_for": "Prove what the plan promised",
+      "questions": [],
+      "rule": {
+        "expected": "runs have a check that really ran",
+        "at_least": 0.9,
+        "met": ["finished", "failed"],
+        "not_met": ["skipped"]
+      }
+    },
+    {
+      "id": "self_review",
+      "name": "Self-review and fixing",
+      "what_for": "Find and fix problems before others see them",
+      "questions": [],
+      "rule": {
+        "expected": "self-reviews end in a pass",
+        "at_least": 0.8,
+        "met": ["finished"],
+        "not_met": ["failed"]
+      }
+    },
+    {
+      "id": "pr_review",
+      "name": "PR review",
+      "what_for": "Get the PR ready to merge",
+      "questions": [],
+      "rule": {
+        "expected": "PR reviews end ready",
+        "at_least": 0.9,
+        "met": ["finished"],
+        "not_met": ["failed"]
+      }
+    },
+    {
+      "id": "merge",
+      "name": "Merge",
+      "what_for": "Land the change",
+      "questions": [],
+      "rule": {
+        "expected": "ready PRs are merged",
+        "at_least": 0.9,
+        "only_if": {"pr_review": ["finished"]},
+        "met": ["finished"],
+        "not_met": ["waiting"]
+      }
+    }
+  ]
+}

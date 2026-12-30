@@ -1737,7 +1737,7 @@ ci_warned() {
     && [ "$(wc -l < "$CASE_DIR/nc.err" | tr -d ' ')" = 1 ] && grep -q "warning: config_integrity_$1 " "$CASE_DIR/nc.err" \
     && [ -f "$CASE_ROOT/.supervisor/jobs/in-progress/${TG_JOB##*/}" ]
 }
-ci_why() { printf '%s | %s' "$(printf '%s' "$NC_OUT" | head -c 260)" "$(head -c 200 "$CASE_DIR/nc.err" 2>/dev/null)"; }
+ci_why() { printf '%s | %s' "$(printf '%s' "$NC_OUT" | head -c 1600)" "$(head -c 200 "$CASE_DIR/nc.err" 2>/dev/null)"; }
 # H6 — unattended, the real check, the CLI one patch below the floor ⇒ cli_below_min, the check ran `claude --version` only
 ci_h6() { # <driver>
   ci_drive "$1" yes "printf '%s\n' \"\$CI_REAL\" \"CI_STUB_VERSION_LINE=$CI_BELOW\"" --non-interactive || return 1
@@ -1753,14 +1753,16 @@ else no "CI H6: $(ci_why)"; fi
 CI_SESSION_VAR="$(sed -n 's/^CI_SESSION_ENV=\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$HERE/config-integrity.sh" | head -n 1)"
 CI_BARE_VAR="$(sed -n 's/^CI_BARE_ENV=\([A-Za-z_][A-Za-z0-9_]*\).*/\1/p' "$HERE/config-integrity.sh" | head -n 1)"
 # ci_approve_home <config-integrity.sh> — approves $CASE_HOME + $CASE_ROOT with that script's real owner-terminal
-# `approve --confirm` (the TTY seam), then its control check; sets CI_UP_WHY and returns 1 unless that reads match
+# `approve --confirm` (the TTY seam), then its control check; sets CI_UP_WHY and returns 1 unless that reads match.
+# The plugin root judged is this live checkout, so a miss names the items and what changed since the approval.
 ci_approve_home() {
-  local sf="$CASE_DIR/ci-approve.env"
+  local sf="$CASE_DIR/ci-approve.env" out
   printf '%s\n' "PATH=$HERE/fixtures/config-integrity/bin:$CASE_BIN:$PATH" "CI_STUB_ARGV_LOG=$CASE_DIR/claude.argv" \
     "CI_STUB_VERSION_LINE=$CI_FLOOR" "$CI_SESSION_VAR=" "$CI_BARE_VAR=" HERMETIC_TEST_ENV=1 CONFIG_INTEGRITY_TTY_SEAM=tty > "$sf"
   if ! in_case "$sf" bash "$1" approve --project "$CASE_ROOT" --confirm >/dev/null 2>&1; then CI_UP_WHY="approve --confirm"; return 1; fi
-  if [ "$(in_case "$sf" bash "$1" check --project "$CASE_ROOT" --session-id "$CASE_SID" --json 2>/dev/null | jq -r '.status' 2>/dev/null)" != match ]; then
-    CI_UP_WHY="the control check after approve is not match"; return 1
+  out="$(in_case "$sf" bash "$1" check --project "$CASE_ROOT" --session-id "$CASE_SID" --json 2>/dev/null)"
+  if [ "$(jq -r '.status' <<<"$out" 2>/dev/null)" != match ]; then
+    CI_UP_WHY="the control check after approve is not match: items $(jq -c '.items' <<<"$out" 2>/dev/null) changed since the approval: $(find "$HERE/.." -newer "$sf" -print 2>/dev/null | head -n 10 | tr '\n' ' ')"; return 1
   fi
 }
 ci_upgrade() { # (eval'ed by ci_drive) the approved fixture HOME, then the upgrade; prints the seam lines only

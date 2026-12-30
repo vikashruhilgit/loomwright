@@ -72,7 +72,7 @@
 116	loomwright/scripts/test-build-capabilities.2.sh
 168	loomwright/scripts/test-build-capabilities.3.sh
 253	loomwright/scripts/test-build-capabilities.sh
-20	loomwright/scripts/test-build-feature-scorecard.sh
+43	loomwright/scripts/test-build-feature-scorecard.sh
 48	loomwright/scripts/test-build-floor.sh
 8	loomwright/scripts/test-build-handoff.sh
 2	loomwright/scripts/test-build-loop-evidence.sh
@@ -188,7 +188,7 @@
 2	loomwright/scripts/test-read-postmortem.sh
 1	loomwright/scripts/test-read-product.sh
 6	loomwright/scripts/test-read-rules.sh
-29	loomwright/scripts/test-read-token-ledger.sh
+33	loomwright/scripts/test-read-token-ledger.sh
 13	loomwright/scripts/test-reconcile-jobs.sh
 2	loomwright/scripts/test-reconcile-resume-state.sh
 5	loomwright/scripts/test-release-refold.sh
@@ -205,6 +205,7 @@
 106	loomwright/scripts/test-review-heal-next-step.4.sh
 65	loomwright/scripts/test-review-heal-next-step.5.sh
 94	loomwright/scripts/test-review-heal-next-step.sh
+15	loomwright/scripts/test-review-reports.sh
 0	loomwright/scripts/test-reviewer-interaction-lens.sh
 12	loomwright/scripts/test-rule-conformance-seam.sh
 7	loomwright/scripts/test-rules-audit-line.sh

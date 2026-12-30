@@ -253,6 +253,7 @@ One recorded verdict per directory (v15.68.0): **tracked** (committed; never tou
 | `history/` | consumed | archive: `cp` copies of `state.md` at FINALIZE; no runtime reader — retained as provenance, read-only after creation | never |
 | `insights/` | consumed | `curation-status.sh` (`dashboard.md` mtime IS the `/insights` watermark — deleting it resets pending to "every signal log"), `build-floor.sh` | never |
 | `heal-signal/` | consumed | `build-insights.sh` confusion matrix, `build-loop-evidence.sh` | never |
+| `reviewer-scores/` | consumed | `reviewer-score.sh run` / `report` | never |
 | `eval/` | consumed | `build-insights.sh`, `run-eval.sh` | never |
 | `floor/` | consumed | `/propose` reads it (`propose-work.sh`); rebuilt by `build-floor.sh` | never |
 | `handoff/` | consumed | `/handoff` output; rebuilt by `build-handoff.sh` | never |
@@ -940,7 +941,7 @@ Default model routing for plugin-invoked **async analysis** spawns — backward-
 ```
 read-token-ledger.sh --session <session_id> [--root <checkout>]
 read-token-ledger.sh --run-id  <automate_run_id | run-file path> [--root <checkout>]
-read-token-ledger.sh --per-item <run file | run id> [--projects-dir <dir>] [--root <checkout>]... [--call-mix]
+read-token-ledger.sh --per-item <run file | run id> [--projects-dir <dir>] [--root <checkout>]... [--call-mix | --json]
 ```
 
 `--per-item` prints a markdown per-item cost table from real Claude Code transcript usage, not a ledger sum — spec: `docs/OBSERVABILITY.md` §"Per-item `/automate` cost". The rest of this section is about `--session` / `--run-id`, which sum `token_ledger` JSONL events (`emit-token-ledger.sh`'s SubagentStop emissions, `.supervisor/logs/<session_id>.jsonl`) and print exactly one line:

@@ -6,8 +6,8 @@
 # Runs the REAL hook (never a hand-written copy of its output) in a scratch git
 # repo under a scratch HOME, then write-run.sh's --check-repo mode and its write
 # mode with a stub provider. Same harness conventions as test-write-run.sh: the
-# test writes its OWN provider-table entry beside write-run.sh and removes it in
-# its EXIT trap (every per-run name carries RUN_TAG, this run's pid), the stub
+# test writes its OWN provider-table entry beside a scratch copy of write-run.sh
+# (every per-run name carries RUN_TAG, this run's pid), the stub
 # CLI is baked per scenario, and HOME is a scratch dir whose user-scope
 # egress.json grants the stub provider for the scratch repo's pinned slug.
 #
@@ -44,7 +44,6 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 WRITE="$HERE/write-run.sh"
 HOOK="$(cd "$HERE/../.." && pwd)/set-otel-resource-attrs.sh"
-SCRIPTS="$(cd "$HERE/../.." && pwd)"
 BASH_BIN="$(command -v bash)"
 
 pass=0; fail=0
@@ -66,17 +65,21 @@ done
 
 TMP="$(mktemp -d)"
 TMP="$(cd "$TMP" && pwd -P)"
+# From here on HERE is a scratch copy of the providers folder: this suite writes provider files beside the
+# script it runs, and never into the checkout (plugin-copy-lib.sh says why).
+. "$HERE/../../plugin-copy-lib.sh"
+SCRIPTS="$(plugin_scripts_copy "$TMP/plugin")" || { echo "test-write-run-otel.sh: could not copy the plugin scripts"; echo "RESULT: 0 passed, 1 failed"; rm -rf "$TMP"; exit 1; }
+HERE="$SCRIPTS/adapters/providers"
+WRITE="$HERE/write-run.sh"
+HOOK="$SCRIPTS/set-otel-resource-attrs.sh"
 RUN_TAG="$$"
 CLI="loomwright-test-otel-cli-$RUN_TAG"
-# Digits only after `teststub` (the shape a concurrent test-setup-providers.sh
-# tolerates); the 8-digit suffix makes it longer than any pid, so it never
-# equals a name test-write-run.sh or test-lens-run.sh builds from its own pid.
+# Digits only, so the name passes write-run.sh's provider-name allowlist.
 P_MAIN="teststub${RUN_TAG}99000011"
 F_MAIN="$HERE/provider-$P_MAIN.sh"
 cleanup() {
   chmod -R u+rwx "$TMP" 2>/dev/null
   rm -rf "$TMP"
-  rm -f "$F_MAIN"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
