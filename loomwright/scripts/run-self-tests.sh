@@ -164,8 +164,8 @@ if [ "${#tests[@]}" -eq 0 ]; then
 fi
 
 # --shard: greedy longest-first by weight (ties: path order), each test to the least-loaded shard
-# (ties: the lowest shard). Deterministic for a given file set + weights file; the kept tests stay in
-# suite order.
+# (ties: the lowest shard). Deterministic for a given file set + weights file. The kept tests start
+# longest first: one long test started last leaves the shard's other CPUs idle until it ends.
 if [ "$shard_n" -gt 0 ]; then
   weights="$here/fixtures/self-test-weights.tsv"
   sel="$(printf '%s\n' "${tests[@]}" | awk -F'\t' -v k="$shard_k" -v n="$shard_n" -v wf="$weights" '
@@ -180,7 +180,7 @@ if [ "$shard_n" -gt 0 ]; then
       for (s = 1; s <= n; s++) load[s] = 0
       for (i = 1; i <= m; i++) { b = 1; for (s = 2; s <= n; s++) if (load[s] < load[b]) b = s
         own[o[i]] = b; load[b] += wt[o[i]] }
-      for (i = 1; i <= m; i++) if (own[i] == k) print t[i]
+      for (i = 1; i <= m; i++) if (own[o[i]] == k) print t[o[i]]
     }')"
   tests=()
   while IFS= read -r t; do [ -n "$t" ] && tests+=("$t"); done <<<"$sel"

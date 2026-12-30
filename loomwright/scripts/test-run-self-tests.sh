@@ -632,15 +632,56 @@ if [ "$rc" -eq 1 ] && [ "$(wc -l < "$T/m.red" | tr -d ' ')" = "$want_n" ] && gre
    && [ -z "$(awk -F'\t' '$3 != "loomwright/scripts/test-red.sh" && $1 != "0"' "$T/m.red")" ]; then
   ok "(SH) a red shard still writes a manifest naming every selected test with its rc (test-red.sh = 4)"
 else no "(SH) manifest: rc=$rc want=$want_n $(cat "$T/m.red" 2>/dev/null)"; fi
+# Longest first: with one shard the 50 s test leads, then the 40 s one, and the 5 s one is last.
+[ "$(bash "$SHR" --shard 1/1 --list | sed -n '1p;2p;$p' | tr '\n' ' ')" = "loomwright/scripts/test-a.sh loomwright/scripts/test-b.sh loomwright/scripts/test-c.sh " ] \
+  && ok "(SH) a shard starts its longest tests first" || no "(SH) order: $(bash "$SHR" --shard 1/1 --list | tr '\n' ' ')"
 # MUTATION CONTROL: a split that never assigns the heaviest test.
-sed 's/for (i = 1; i <= m; i++) if (own\[i\] == k) print t\[i\]/for (i = 1; i <= m; i++) if (own[i] == k \&\& i != 1) print t[i]/' "$SHR" > "$SH/loomwright/scripts/run-mut.sh"
+sed 's/for (i = 1; i <= m; i++) if (own\[o\[i\]\] == k) print t\[o\[i\]\]/for (i = 1; i <= m; i++) if (own[o[i]] == k \&\& i != 1) print t[o[i]]/' "$SHR" > "$SH/loomwright/scripts/run-mut.sh"
 if [ -s "$SH/loomwright/scripts/run-mut.sh" ] && ! cmp -s "$SHR" "$SH/loomwright/scripts/run-mut.sh" && bash -n "$SH/loomwright/scripts/run-mut.sh"; then
   union_ok "$SH/loomwright/scripts/run-mut.sh" 2 && no "(SH) MUTATION CONTROL: a split dropping a test passed the union check" \
     || ok "(SH) MUTATION CONTROL: a split that drops one test fails the union check"
 else no "(SH) MUTATION CONTROL: mutant not built"; fi
 
+echo "== (SC) ci.yml names one shard count everywhere =="
+shard_counts() {  # shard_counts <ci.yml> — "<matrix size, 0 unless it is 1..n> <N of --shard k/N> <SHARDS>"
+  awk '
+    /^        shard: \[/ { l = $0; gsub(/.*\[|\].*/, "", l); m = split(l, a, /, */); for (i = 1; i <= m; i++) if (a[i] != i) m = 0 }
+    /^        run: bash .*run-self-tests\.sh --shard / { n = $0; sub(/.*\//, "", n) }
+    /^          SHARDS: "/ { s = $2; gsub(/"/, "", s) }
+    END { print m + 0, n + 0, s + 0 }' "$1"
+}
+read -r sc_m sc_n sc_s < <(shard_counts "$CI_YML")
+[ "$sc_m" -gt 0 ] && [ "$sc_m" = "$sc_n" ] && [ "$sc_m" = "$sc_s" ] && ok "(SC) matrix, --shard k/N and SHARDS agree ($sc_m)" \
+  || no "(SC) shard counts disagree: matrix=$sc_m --shard=$sc_n SHARDS=$sc_s"
+# MUTATION CONTROL: one of the three left behind.
+sed 's/^          SHARDS: ".*"/          SHARDS: "99"/' "$CI_YML" > "$T/sc.yml"
+read -r mc_m mc_n mc_s < <(shard_counts "$T/sc.yml")
+[ "$mc_m" = "$sc_m" ] && [ "$mc_s" = 99 ] && ok "(SC) MUTATION CONTROL: a SHARDS left behind is seen" || no "(SC) MUTATION CONTROL: $mc_m $mc_n $mc_s"
+
+echo "== (SV) ci.yml runs the selvedge tests whenever a change could reach them =="
+awk '/- name: Decide whether the selvedge tests are needed/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r { exit }' "$CI_YML" > "$T/sv.sh"
+sv() {  # sv <event> <changed file>... — the step's answer for a two-commit repo whose last commit changes the files
+  local ev="$1" d="$T/sv-repo" f; shift
+  rm -rf "$d"; mkdir -p "$d"; : > "$T/sv.out"
+  ( cd "$d" && git init -q . && git config user.email t@example.com && git config user.name t && git commit -q --allow-empty -m base || exit 1
+    for f in "$@"; do mkdir -p "$(dirname "$f")" && echo x > "$f" || exit 1; done
+    git add -A && git commit -q --allow-empty -m change && EVENT="$ev" GITHUB_OUTPUT="$T/sv.out" bash -e "$T/sv.sh" ) > /dev/null 2>&1
+  sed -n 's/^run=//p' "$T/sv.out"
+}
+if [ -s "$T/sv.sh" ] && bash -n "$T/sv.sh"; then
+  [ "$(sv pull_request loomwright/scripts/a.sh docs/b.md)" = false ] && ok "(SV) a PR outside selvedge skips its tests" || no "(SV) loomwright-only PR: $(cat "$T/sv.out")"
+  for f in selvedge/src/a.ts .claude-plugin/marketplace.json .github/workflows/ci.yml; do
+    [ "$(sv pull_request loomwright/a.sh "$f")" = true ] && ok "(SV) a PR changing $f runs them" || no "(SV) $f: $(cat "$T/sv.out")"
+  done
+  [ "$(sv push loomwright/a.sh)" = true ] && ok "(SV) a push to main always runs them" || no "(SV) push: $(cat "$T/sv.out")"
+  [ "$(sv pull_request)" = true ] && ok "(SV) an empty diff runs them" || no "(SV) empty diff: $(cat "$T/sv.out")"
+  mkdir -p "$T/sv-nogit"; : > "$T/sv.out"
+  ( cd "$T/sv-nogit" && GIT_DIR="$T/none" EVENT=pull_request GITHUB_OUTPUT="$T/sv.out" bash -e "$T/sv.sh" ) > /dev/null 2>&1
+  grep -qx 'run=true' "$T/sv.out" && ok "(SV) an unreadable diff runs them" || no "(SV) unreadable diff: $(cat "$T/sv.out")"
+else no "(SV) could not extract the selvedge decision from $CI_YML"; fi
+
 echo "== (AG) ci.yml's aggregating ci job fails closed =="
-awk '/- name: Aggregate static \+ every shard/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r && !/^          / && NF { exit }' "$CI_YML" > "$T/agg.sh"
+awk '/- name: Aggregate static, selvedge \+ every shard/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r && !/^          / && NF { exit }' "$CI_YML" > "$T/agg.sh"
 AGT="$T/agg-temp"; AGM="$T/agg-m"
 agg_setup() {
   rm -rf "$AGT" "$AGM"; mkdir -p "$AGT"
@@ -650,8 +691,8 @@ agg_setup() {
     ( cd "$REPO_ROOT" && bash "$RUNNER" --shard "$k/3" --list ) | awk '{ printf "0\t1\t%s\n", $0 }' > "$AGM/self-test-manifest-$k/self-test-manifest.tsv"
   done
 }
-agg_run() {  # agg_run <static> <suite> — runs the extracted block from the repo root
-  ( cd "$REPO_ROOT" && STATIC_RESULT="$1" SUITE_RESULT="$2" MDIR="$AGM" SHARDS=3 RUNNER_TEMP="$AGT" bash "$T/agg.sh" ) > "$T/agg.out" 2>&1
+agg_run() {  # agg_run <static> <suite> [<selvedge>] — runs the extracted block from the repo root
+  ( cd "$REPO_ROOT" && STATIC_RESULT="$1" SUITE_RESULT="$2" SELVEDGE_RESULT="${3:-success}" MDIR="$AGM" SHARDS=3 RUNNER_TEMP="$AGT" bash "$T/agg.sh" ) > "$T/agg.out" 2>&1
 }
 if [ -s "$T/agg.sh" ] && grep -q 'comm -23' "$T/agg.sh" && bash -n "$T/agg.sh"; then
   agg_setup; agg_run success success; rc=$?
@@ -672,6 +713,9 @@ if [ -s "$T/agg.sh" ] && grep -q 'comm -23' "$T/agg.sh" && bash -n "$T/agg.sh"; 
   [ "$rc" -eq 1 ] && grep -q "job suite: failure" "$T/agg.out" && ok "(AG) a failed suite job ⇒ ci fails (not skipped)" || no "(AG) suite failure: rc=$rc"
   agg_setup; agg_run skipped success; rc=$?
   [ "$rc" -eq 1 ] && grep -q "job static: skipped" "$T/agg.out" && ok "(AG) a skipped static job ⇒ ci fails (skipped is not success)" || no "(AG) static skipped: rc=$rc"
+  agg_setup; agg_run success success failure; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "job selvedge: failure" "$T/agg.out" && ok "(AG) a failed selvedge job ⇒ ci fails" || no "(AG) selvedge failure: rc=$rc"
+  grep -qx '    needs: \[static, selvedge, suite\]' "$CI_YML" && ok "(AG) ci needs static, selvedge and suite" || no "(AG) ci's needs line changed"
 else no "(AG) could not extract the ci job's aggregation block from $CI_YML"; fi
 if grep -qx '  ci:' "$CI_YML" && [ "$(grep -c '^  [a-z][a-z_-]*:$' "$CI_YML")" -ge 3 ] && grep -q '^    if: always()$' "$CI_YML" \
    && grep -q '^      fail-fast: false$' "$CI_YML" && ! grep -q . < <(awk '/^  ci:$/ { f = 1 } f && /bash scripts\//' "$CI_YML"); then

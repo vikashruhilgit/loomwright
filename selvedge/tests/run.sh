@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# run.sh — the selvedge plugin's own gate. CI's `static` job runs `bash selvedge/tests/run.sh`.
+# run.sh — the selvedge plugin's own gate. CI's `selvedge` job runs `bash selvedge/tests/run.sh`.
 #
 # 1. check-release.sh on the real plugin (manifest valid, version == CHANGELOG.md top release).
 # 2. Every selvedge/tests/test-*.sh, each in its own bash; any failure fails the gate. Zero tests
