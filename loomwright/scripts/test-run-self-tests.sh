@@ -658,6 +658,28 @@ sed 's/^          SHARDS: ".*"/          SHARDS: "99"/' "$CI_YML" > "$T/sc.yml"
 read -r mc_m mc_n mc_s < <(shard_counts "$T/sc.yml")
 [ "$mc_m" = "$sc_m" ] && [ "$mc_s" = 99 ] && ok "(SC) MUTATION CONTROL: a SHARDS left behind is seen" || no "(SC) MUTATION CONTROL: $mc_m $mc_n $mc_s"
 
+echo "== (SV) ci.yml runs the selvedge tests whenever a change could reach them =="
+awk '/- name: Decide whether the selvedge tests are needed/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r { exit }' "$CI_YML" > "$T/sv.sh"
+sv() {  # sv <event> <changed file>... — the step's answer for a two-commit repo whose last commit changes the files
+  local ev="$1" d="$T/sv-repo" f; shift
+  rm -rf "$d"; mkdir -p "$d"; : > "$T/sv.out"
+  ( cd "$d" && git init -q . && git config user.email t@example.com && git config user.name t && git commit -q --allow-empty -m base || exit 1
+    for f in "$@"; do mkdir -p "$(dirname "$f")" && echo x > "$f" || exit 1; done
+    git add -A && git commit -q --allow-empty -m change && EVENT="$ev" GITHUB_OUTPUT="$T/sv.out" bash -e "$T/sv.sh" ) > /dev/null 2>&1
+  sed -n 's/^run=//p' "$T/sv.out"
+}
+if [ -s "$T/sv.sh" ] && bash -n "$T/sv.sh"; then
+  [ "$(sv pull_request loomwright/scripts/a.sh docs/b.md)" = false ] && ok "(SV) a PR outside selvedge skips its tests" || no "(SV) loomwright-only PR: $(cat "$T/sv.out")"
+  for f in selvedge/src/a.ts .claude-plugin/marketplace.json .github/workflows/ci.yml; do
+    [ "$(sv pull_request loomwright/a.sh "$f")" = true ] && ok "(SV) a PR changing $f runs them" || no "(SV) $f: $(cat "$T/sv.out")"
+  done
+  [ "$(sv push loomwright/a.sh)" = true ] && ok "(SV) a push to main always runs them" || no "(SV) push: $(cat "$T/sv.out")"
+  [ "$(sv pull_request)" = true ] && ok "(SV) an empty diff runs them" || no "(SV) empty diff: $(cat "$T/sv.out")"
+  mkdir -p "$T/sv-nogit"; : > "$T/sv.out"
+  ( cd "$T/sv-nogit" && GIT_DIR="$T/none" EVENT=pull_request GITHUB_OUTPUT="$T/sv.out" bash -e "$T/sv.sh" ) > /dev/null 2>&1
+  grep -qx 'run=true' "$T/sv.out" && ok "(SV) an unreadable diff runs them" || no "(SV) unreadable diff: $(cat "$T/sv.out")"
+else no "(SV) could not extract the selvedge decision from $CI_YML"; fi
+
 echo "== (AG) ci.yml's aggregating ci job fails closed =="
 awk '/- name: Aggregate static, selvedge \+ every shard/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r && !/^          / && NF { exit }' "$CI_YML" > "$T/agg.sh"
 AGT="$T/agg-temp"; AGM="$T/agg-m"

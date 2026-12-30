@@ -314,31 +314,50 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2  # the PR merge commit and its first parent, main: the next step diffs them
+
+      # A PR that changes nothing the selvedge tests read (selvedge/ and .claude-plugin/marketplace.json)
+      # skips them. Everything else runs them: a push to main, a workflow change, a diff that cannot be
+      # read or is empty. The reverse skip is NOT safe: loomwright suites such as
+      # test-no-pipefail-grep-q.sh scan every tracked script, selvedge's included.
+      - name: Decide whether the selvedge tests are needed
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = pull_request ] && files="$(git diff --no-renames --name-only HEAD^1 HEAD)" && [ -n "$files" ]; then
+            grep -qE '^(selvedge/|\.claude-plugin/|\.github/)' <<<"$files" || run=false
+          fi
+          echo "selvedge tests needed: $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
 
       - name: Check the selvedge plugin (its own release gate and tests)
+        if: steps.scope.outputs.run != 'false'
         run: bash selvedge/tests/run.sh
 
   suite:
     runs-on: ubuntu-latest
-    # Eight shards: beyond that the longest single tests set the time, not the split. Each is ~1/8 of the suite's weight (the total is the sum of
+    # Each of the six shards is ~1/6 of the suite's weight (the total is the sum of
     # loomwright/scripts/fixtures/self-test-weights.tsv; read it there, never restate it here) with
     # a floor of the longest single test in that same weights file. The count is written in three places
     # (the matrix, `--shard k/N`, SHARDS below); test-run-self-tests.sh fails when they disagree.
     # The cap is the backstop for anything outside run-self-tests.sh's per-test watchdog
     # (SELF_TEST_TIMEOUT 900 s, unstretched here: SELF_TEST_TIMEOUT_STRETCH=1 below).
     # No test is `serial` any more (iq02 T06), so hangs overlap inside the concurrent batch: one
-    # 900 s (15 min) watchdog window + a ~10 min shard + setup fits in 40.
+    # 900 s (15 min) watchdog window + a ~15 min shard + setup fits in 40.
     timeout-minutes: 40
     strategy:
       # Every shard reports even when one is red: the `ci` job needs ALL manifests to name each test.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run deterministic self-test suite, shard ${{ matrix.shard }}/8 (hard gate)
+      - name: Run deterministic self-test suite, shard ${{ matrix.shard }}/6 (hard gate)
         # Runs ONE shard of the WHOLE suite as a hard gate, CONCURRENTLY (one test per vCPU): the
         # shard is a deterministic greedy split of every test-*.sh and adapters/*/test-*.sh by the
         # committed weights — future tests are auto-included (default weight), anti-drift — and the
@@ -351,7 +370,7 @@ jobs:
         env:
           SELF_TEST_MANIFEST: ${{ runner.temp }}/self-test-manifest.tsv
           SELF_TEST_TIMEOUT_STRETCH: 1
-        run: bash loomwright/scripts/run-self-tests.sh --shard ${{ matrix.shard }}/8
+        run: bash loomwright/scripts/run-self-tests.sh --shard ${{ matrix.shard }}/6
 
       - name: Upload this shard's result manifest
         if: always()
@@ -389,7 +408,7 @@ jobs:
           SELVEDGE_RESULT: ${{ needs.selvedge.result }}
           SUITE_RESULT: ${{ needs.suite.result }}
           MDIR: ${{ runner.temp }}/manifests
-          SHARDS: "8"
+          SHARDS: "6"
         run: |
           set -euo pipefail
           bad=0
