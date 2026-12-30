@@ -247,7 +247,7 @@ One recorded verdict per directory (v15.68.0): **tracked** (committed; never tou
 | `salvage/` | consumed | the operator restoring rescued work (`worktree-salvage.sh`) | never — explicitly out of scope |
 | `jobs/` | consumed | Supervisor lifecycle, `reconcile-jobs.sh`, `stamp-requirement-status.sh`, `automate-helpers.sh brief-repair`, `/dreaming`, floor/handoff | never |
 | `requirements/` | consumed | user-authored intake; `/automate`, `stamp-requirement-status.sh`, `brief-pointer.sh` | never |
-| `automate/` | consumed | `/automate` RESUME state, `reconcile-jobs.sh`, `build-floor.sh`, `build-handoff.sh`, `build-feature-scorecard.sh` | never |
+| `automate/` | consumed | `/automate` RESUME state, `reconcile-jobs.sh`, `build-floor.sh`, `build-handoff.sh`, `build-feature-scorecard.sh`, `build-loop-evidence.sh` | never |
 | `autonomous/` | consumed | `session-resume.sh`, `build-handoff.sh`, `notify-desktop.sh`, `send-webhook.sh`, `hook-dispatch-on-pr-create.sh` | never |
 | `twin/` | consumed | `read-system-contract.sh` (provenance-gated), `/dreaming`, `build-insights.sh` | never |
 | `history/` | consumed | archive: `cp` copies of `state.md` at FINALIZE; no runtime reader — retained as provenance, read-only after creation | never |

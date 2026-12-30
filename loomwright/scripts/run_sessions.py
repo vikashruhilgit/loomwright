@@ -37,6 +37,7 @@ COMMAND LINE (one TSV line per fact; exit 0)
 import json
 import os
 import re
+import stat
 import sys
 
 TS = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"
@@ -58,6 +59,8 @@ def item_path(value):
 def read_text(path):
     """The file's text, or None when it cannot be read."""
     try:
+        if not stat.S_ISREG(os.stat(path).st_mode):   # opening a pipe would wait for its writer
+            return None
         with open(path, encoding="utf-8", errors="replace") as fh:
             return fh.read()
     except (OSError, ValueError):
@@ -85,6 +88,23 @@ def items(text):
             out += line[6:].split()[:1]
     out += _PICKED.findall(text)
     return list(dict.fromkeys(item_path(i) for i in out))
+
+
+def queue_rows(text):
+    """{item: {checked, mark, merged}} from the Queue. `mark` is the row's own `# abandoned:` or `# skipped:`
+    word, else None; `merged` is whether the row says `(PR #<n> MERGED`."""
+    out, queue = {}, False
+    for line in text.splitlines():
+        if line.startswith("## "):
+            queue = line.startswith("## Queue")
+            continue
+        m = re.match(r"- \[(.)\] (\S+)(.*)", line) if queue else None
+        if m:
+            mark = re.match(r"\s+# (abandoned|skipped):", m.group(3))
+            out[item_path(m.group(2))] = {
+                "checked": m.group(1) in "xX", "mark": mark.group(1) if mark else None,
+                "merged": bool(re.match(r"\s+\(PR #\d+ MERGED\b", m.group(3)))}
+    return out
 
 
 def picked_items(text):

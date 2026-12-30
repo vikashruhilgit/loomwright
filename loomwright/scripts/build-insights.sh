@@ -495,21 +495,23 @@ pass_rate="$(printf '%s' "$agg" | jq -r '(.total - .stranded) as $d | if $d>0 th
     case "${le_measured:-}" in ''|*[!0-9]*) le_measured=0 ;; esac
     echo "_Advisory only — never gates a PR or changes a heal decision. Bounded summary of \`scripts/build-loop-evidence.sh\` (the READ-ONLY unattended-quality funnel: **landed → clean → durable → cheap** per run; \"clean\" applies the false-zero rule, so drain-internal fix signals count against a 0-review-round PR). Computed with jq, never guessed._"
     echo
-    echo "- **Funnel headline:** $le_clean of $le_total runs verifiably clean ($le_clean of $le_measured measured runs — runs with review data; clean = yes, unverifiable runs count as not clean)"
+    echo "- **Funnel headline:** $le_clean of $le_total finished runs verifiably clean ($le_clean of $le_measured measured runs — runs with review data; clean = yes, unverifiable runs count as not clean)"
     echo
     echo "**Era buckets** (advisory surfaces: rules seams >=15.1.0, orientation memos >=15.12.0)"
     echo
     echo "| Era | Runs | Landed | Clean | Durable | Avg heal iters | Avg review rounds | fix_cycles | Root-cause class mix | Advisory tokens (compute-spend) |"
     echo "|---|---|---|---|---|---|---|---|---|---|"
     jq -s -r '
+      def avg($value; $runs): ($value // "-") + (if $runs then " (\($runs) runs)" else "" end);
       [.[] | select(type=="object" and .type=="era_bucket")] | .[]
-      | "| \(.era // "-") | \(.runs // "-") | \(.landed // "-")/\(.runs // "-") | \(.clean // "-")/\(.runs // "-") | \(.durable // "-")/\(.runs // "-") | \(.avg_heal_iterations // "-") | \(.avg_review_rounds // "-") | \(.fix_cycles // "-") | \(.class_mix // "-") | \(.advisory_tokens // "-") |"
+      | "| \(.era // "-") | \(.runs // "-") | \(.landed // "-")/\(.landed_known // .runs // "-") | \(.clean // "-")/\(.clean_known // .runs // "-") | \(.durable // "-")/\(.durable_known // .runs // "-") | \(avg(.avg_heal_iterations; .avg_heal_iterations_runs)) | \(avg(.avg_review_rounds; .avg_review_rounds_runs)) | \(.fix_cycles // "-") | \(.class_mix // "-") | \(.advisory_tokens // "-") |"
     ' "$le_jsonl" 2>/dev/null
     echo
+    echo "- Runs are the finished ones of \`.supervisor/automate/\` run files, plus sessions outside \`/automate\`. Each share is out of the runs where the answer is known; an average says how many runs it is from."
     echo "- **Advisory tokens (compute-spend)** here is a per-era proxy for the COST of running the loop (real usage tokens, else a transcript-byte stand-in — see build-loop-evidence.sh) — it is NOT a measure of how much advisory context was injected. For a per-run CONTEXT-SIZE measure across memos + rules + brain-context, see **Whole-stack advisory budget** under Token economics below — the two are DELIBERATELY DISTINCT and neither supersedes the other."
     echo "- Full per-run funnel table (deliberately NOT inlined — the dashboard stays skimmable): run \`bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/build-loop-evidence.sh\"\` directly (add \`--jsonl\` for machine-readable records)."
   else
-    echo "_No loop-evidence data yet (builder unavailable or no runs observable) — populate \`.supervisor/logs/*.jsonl\` via \`/supervisor\`, or run \`bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/build-loop-evidence.sh\"\` directly for the full (labeled) funnel readout._"
+    echo "_No loop-evidence data yet (builder unavailable or no runs observable) — finish a run with \`/automate\` or \`/supervisor\`, or run \`bash \"\${CLAUDE_PLUGIN_ROOT}/scripts/build-loop-evidence.sh\"\` directly for the full (labeled) funnel readout._"
   fi
   echo
   rm -f "$le_jsonl" 2>/dev/null
