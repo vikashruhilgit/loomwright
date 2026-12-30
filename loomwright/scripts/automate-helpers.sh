@@ -178,7 +178,9 @@ abort() { echo "automate-helpers: ABORT: $*" >&2; exit 2; }
 # `$0` stays this dispatcher, so every `$(dirname "$0")` sibling lookup is unchanged.
 _ah_source() {
   local _ah_f
-  _ah_f="$(dirname "$0")/automate-helpers.d/$1.sh"
+  # No `dirname`: this runs once per file on every start, and each call would start two processes.
+  case "$0" in */*) _ah_f="${0%/*}" ;; *) _ah_f=. ;; esac
+  _ah_f="$_ah_f/automate-helpers.d/$1.sh"
   { [ -f "$_ah_f" ] && [ -r "$_ah_f" ] && [ -s "$_ah_f" ]; } || die "missing family file: automate-helpers.d/$1.sh"
   . "$_ah_f"
 }
