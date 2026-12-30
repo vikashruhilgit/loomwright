@@ -658,6 +658,17 @@ sed 's/^          SHARDS: ".*"/          SHARDS: "99"/' "$CI_YML" > "$T/sc.yml"
 read -r mc_m mc_n mc_s < <(shard_counts "$T/sc.yml")
 [ "$mc_m" = "$sc_m" ] && [ "$mc_s" = 99 ] && ok "(SC) MUTATION CONTROL: a SHARDS left behind is seen" || no "(SC) MUTATION CONTROL: $mc_m $mc_n $mc_s"
 
+echo "== (CN) a new push cancels only that PR's older run, never a run on main =="
+cn_ok() {  # cn_ok <workflow> — the group is the PR number, else the run's own id, and older runs are cancelled
+  local b; b="$(awk '/^concurrency:/ {p=1; next} p && /^[^ ]/ {exit} p' "$1")"
+  grep -qxF '  group: ci-${{ github.event.pull_request.number || github.run_id }}' <<<"$b" && grep -qxF '  cancel-in-progress: true' <<<"$b"
+}
+cn_ok "$CI_YML" && ok "(CN) grouped by PR number, a main run by its own id" || no "(CN) ci.yml's concurrency block is missing or changed"
+sed 's/|| github.run_id/|| github.ref/' "$CI_YML" > "$T/cn.yml"
+if cmp -s "$CI_YML" "$T/cn.yml"; then no "(CN) MUTATION CONTROL: mutant not built"
+elif cn_ok "$T/cn.yml"; then no "(CN) MUTATION CONTROL: main runs sharing one group passed"
+else ok "(CN) MUTATION CONTROL: main runs sharing one group are caught"; fi
+
 echo "== (SV) ci.yml runs the selvedge tests whenever a change could reach them =="
 awk '/- name: Decide whether the selvedge tests are needed/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r { exit }' "$CI_YML" > "$T/sv.sh"
 sv() {  # sv <event> <changed file>... — the step's answer for a two-commit repo whose last commit changes the files
