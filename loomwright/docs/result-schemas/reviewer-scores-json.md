@@ -1,6 +1,6 @@
 ## REVIEWER_SCORES_JSON
 
-What `scripts/reviewer-score.sh report --json [--root <dir>]` prints: both self-heal reviewers scored over every recorded run, so the owner can see whether the second one helps. The script's header is the authority for the records it reads (`.supervisor/reviewer-scores/<run_id>.jsonl`), the counting rules and how a missing figure arises; this page is the output contract. `capabilities.json` declares it as the `reviewer-scores` report.
+What `scripts/reviewer-score.sh report --json [--root <dir>]` prints: both self-heal reviewers scored over every recorded run of this checkout and its parallel lanes, so the owner can see whether the second one helps. The script's header is the authority for the records it reads (`.supervisor/reviewer-scores/<run_id>.jsonl`), the counting rules and how a missing figure arises; this page is the output contract. `capabilities.json` declares it as the `reviewer-scores` report.
 
 > **Not a hook-validated result block.** This is a script's stdout. It is measurement only: nothing in the plugin gates, routes or switches a reviewer on or off from it.
 
