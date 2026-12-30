@@ -147,6 +147,10 @@ See [result-schemas/per-item-tokens-json.md](result-schemas/per-item-tokens-json
 
 See [result-schemas/run-steps-json.md](result-schemas/run-steps-json.md).
 
+## LOOP_EVIDENCE_JSONL
+
+See [result-schemas/loop-evidence-jsonl.md](result-schemas/loop-evidence-jsonl.md).
+
 ## REQUIREMENT_CHECK_JSON
 
 See [result-schemas/requirement-check-json.md](result-schemas/requirement-check-json.md).

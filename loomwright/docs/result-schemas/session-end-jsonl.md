@@ -48,8 +48,8 @@ records that a session stopped without writing its own `session_end`; most are i
 driver sessions whose result was recorded under another id. `failed` is still its `status`
 (state.md's status enum is closed), so every reader that counts outcomes must key on the `reason`:
 `build-insights.sh` reports these as their own Stranded bucket, outside Failed, the completion-rate
-denominator and the per-version table; `build-loop-evidence.sh` excludes them from the funnel and
-counts them under Data quality; `/handoff` labels the active session as a stranded close-out;
+denominator and the per-version table; `build-loop-evidence.sh` takes the endings
+of `/automate` runs from the run files, excludes these records and counts them under Data quality; `/handoff` labels the active session as a stranded close-out;
 `phase-timing.sh` already treats the record's timestamp as no completion endpoint. The close-out
 also carries `plugin_version`, read from the plugin manifest like every other `session_end`, and
 OMITTED (never `"unknown"`) when the manifest cannot be read.

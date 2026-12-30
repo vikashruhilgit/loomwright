@@ -2526,7 +2526,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "19.5.0",
+  "plugin_version": "19.5.1",
   "reports": [
     {
       "args": [
@@ -2790,6 +2790,10 @@
     {
       "name": "LAUNCH_PAD_RESULT",
       "schema_version": 1
+    },
+    {
+      "name": "LOOP_EVIDENCE_JSONL",
+      "schema_version": null
     },
     {
       "name": "MACHINE_HEALTH_JSON",

@@ -485,6 +485,160 @@ else
 fi
 
 # ============================================================================
+# Run endings come from the run files (.supervisor/automate/<run id>.md); a session log only adds what it
+# alone knows. Fixture R holds every ending a run file can state, no session log, and real merges in git.
+# A run is one item worked on in one run file.
+is() { if [ "$2" = "$3" ]; then ok "$1"; else no "$1 — got: $2 want: $3"; fi; }
+runs() { printf '%s\n' "$OUT" | jq -s -c "[.[] | select(.type==\"run\")] | $1" 2>/dev/null; }
+ends() { printf '%s\n' "$OUT" | jq -c "select(.type==\"run_endings\") | $1" 2>/dev/null; }
+U="https://github.com/acme/widgets/pull"
+rf() { # rf <dir> <run id> <status> <queue rows> <progress lines>
+  mkdir -p "$1/automate"
+  printf '# Automate Run: %s\n## Status: %s\n## Source\n- folder r\n## Run Config\n- mode: safe\n## Queue\n%s\n## Current\n- item: null | status: null | pr: null | branch: null\n- pause_reason: null\n## Progress\n%s\n' \
+    "$2" "$3" "$4" "$5" > "$1/automate/$2.md"
+}
+merged_item() { # merged_item <item> <pr> <hh>
+  printf -- '- 2026-12-01T%s:00:00Z picked %s\n- 2026-12-01T%s:10:00Z session_id s%s (%s) phase=supervisor\n- 2026-12-01T%s:20:00Z ran /autonomous → PR %s/%s (completed)\n- 2026-12-01T%s:30:00Z parked awaiting_merge — PR %s/%s READY\n- 2026-12-01T%s:40:00Z closeout %s/%s: closeout: synced — main at abc' \
+    "$3" "$1" "$3" "$2" "$1" "$3" "$U" "$2" "$3" "$U" "$2" "$3" "$U" "$2"
+}
+
+REPO3="$ROOT/repo3"; SD_R="$REPO3/.supervisor"; mkdir -p "$SD_R/postmortem"
+(
+  cd "$REPO3" || exit 1
+  git init -q; git config user.email t@t; git config user.name t
+  export GIT_AUTHOR_DATE="2026-12-01T10:00:00Z" GIT_COMMITTER_DATE="2026-12-01T10:00:00Z"
+  for n in 0 1 2 3; do echo "$n" > "f$n.txt"; git add "f$n.txt"; git commit -qm "feat: part $n (#20$n)"; done
+) >/dev/null 2>&1
+# One run with two items; a parent with two lanes; an item retired, one skipped, one never picked.
+rf "$SD_R" automate-2026-12-01-010000 "done" "- [x] r/a.md
+- [x] r/b.md
+- [x] r/gone.md  # abandoned: retired by the owner
+- [ ] r/later.md" "$(merged_item r/a.md 200 01)
+$(merged_item r/b.md 201 02)"
+rf "$SD_R" automate-2026-12-02-010000 "done" "- [x] r/c.md
+- [x] r/d.md  # skipped: retried by hand" "- 2026-12-02T01:00:00Z run created"
+rf "$SD_R" automate-2026-12-02-010000-L1 "done" "- [x] r/c.md" "$(merged_item r/c.md 202 03)"
+rf "$SD_R" automate-2026-12-02-010000-L2 "running" "- [ ] r/d.md" "- 2026-12-02T02:00:00Z picked r/d.md
+- 2026-12-02T03:00:00Z ran /autonomous — no PR: checkpoint (stopped)"
+# Still open: one waits for its merge, one is paused, one is working.
+rf "$SD_R" automate-2026-12-03-010000 "running" "- [ ] r/e.md" "- 2026-12-03T01:00:00Z picked r/e.md
+- 2026-12-03T01:20:00Z ran /autonomous → PR $U/300 (completed)
+- 2026-12-03T01:30:00Z parked awaiting_merge — PR $U/300 READY"
+rf "$SD_R" automate-2026-12-03-020000 "paused" "- [ ] r/f.md" "- 2026-12-03T02:00:00Z picked r/f.md"
+rf "$SD_R" automate-2026-12-03-030000 "running" "- [ ] r/g.md" "- 2026-12-03T03:00:00Z picked r/g.md"
+# Finished: one names no PR, one names a PR that neither the file nor history shows as merged.
+rf "$SD_R" automate-2026-12-04-020000 "done" "- [x] r/i.md" "- 2026-12-04T02:00:00Z picked r/i.md
+- 2026-12-04T02:20:00Z ran /autonomous → PR $U/500 (completed)"
+rf "$SD_R" automate-2026-12-04-010000 "done" "- [x] r/h.md" "- 2026-12-04T01:00:00Z picked r/h.md"
+cat > "$SD_R/postmortem/results.jsonl" <<'EOF'
+{"schema_version":1,"ts":"2026-12-01T12:00:00Z","repo":"acme/widgets","number":200,"review_rounds":3,"categories":[]}
+{"schema_version":1,"ts":"2026-12-01T12:00:00Z","repo":"acme/widgets","number":201,"review_rounds":0,"categories":[]}
+EOF
+
+echo "== (15) finished runs are counted from the run files when no log has an ending =="
+BEFORE="$(find "$SD_R" -type f -exec cksum {} \; | sort)"
+run_builder --state-dir "$SD_R" --jsonl
+is "five finished runs: two items, one lane, one without a PR, one with no merge on record (rc=$RC)" "$(runs '[length, ([.[].item]|sort)]')" '[5,["r/a.md","r/b.md","r/c.md","r/h.md","r/i.md"]]'
+is "each finished run once, a lane's item never again in its parent" "$(runs '[.[]|select(.item=="r/c.md")|.run_id]')" '["automate-2026-12-02-010000-L1"]'
+is "merged is known where the file or history says so" "$(runs '[.[]|{(.item):.landed}]|add')" '{"r/a.md":"yes","r/b.md":"yes","r/c.md":"yes","r/h.md":"insufficient_data(no_pr_url)","r/i.md":"insufficient_data(no_merge_record)"}'
+is "open, paused, waiting, skipped and never picked items are named, not counted as finished" \
+  "$(ends '[.finished,.merged,.not_finished,.never_picked]')" \
+  '[5,3,{"abandoned":0,"skipped":1,"paused":1,"waiting":1,"running":1,"not_done":0},{"abandoned":1,"skipped":0,"queued":1}]'
+is "the output says what a run is" "$(ends '.run_is|test("one item")')" 'true'
+
+echo "== (16) what only a log knows is no data without one, never 0, and never averaged as 0 =="
+is "no log: cost, repair rounds and self-review rounds are not recorded" \
+  "$(runs '[.[]|[.cheap,.fix_cycles,.heal_iterations,.rubric_score]]|unique')" '[["insufficient_data","-","-","-"]]'
+is "0 review rounds with no record of repairs is not called clean" "$(runs '.[]|select(.item=="r/b.md")|.clean')" '"insufficient_data(fix_rounds_not_recorded)"'
+is "an average says how many runs it is from" \
+  "$(printf '%s\n' "$OUT" | jq -c 'select(.type=="era_bucket")|[.runs,.avg_review_rounds,.avg_review_rounds_runs,.avg_heal_iterations,.avg_heal_iterations_runs,.fix_cycles,.advisory_tokens]')" \
+  '["5","1.5","2","-","0","-","insufficient_data"]'
+is "nothing under the state dir was written" "$(find "$SD_R" -type f -exec cksum {} \; | sort)" "$BEFORE"
+
+echo "== (17) a run in both a log and a run file is one run, and the log adds its own figures =="
+SD_J="$ROOT/joined/.supervisor"; mkdir -p "$ROOT/joined"; cp -R "$SD_R" "$SD_J"; mkdir -p "$SD_J/logs"
+cat > "$SD_J/logs/s200.jsonl" <<EOF
+{"ts":"2026-12-01T01:15:00Z","event":"token_ledger","proxy":false,"usage":{"output_tokens":700}}
+{"ts":"2026-12-01T01:20:00Z","event":"session_end","task_id":"task-a","session_id":"s200","status":"completed","pr_url":"$U/200","heal_iterations":2,"plugin_version":"19.0.0"}
+EOF
+# A session of an item the run file calls unfinished, and one the log alone has.
+printf '{"ts":"2026-12-03T01:20:00Z","event":"session_end","task_id":"task-e","status":"completed","pr_url":"%s/300"}\n' "$U" > "$SD_J/logs/s300.jsonl"
+printf '{"ts":"2026-12-05T01:20:00Z","event":"session_end","task_id":"task-z","status":"completed","pr_url":"%s/400"}\n' "$U" > "$SD_J/logs/s400.jsonl"
+# The same item without a PR in the log: joined by its session id.
+printf '{"ts":"2026-12-04T01:20:00Z","event":"session_end","task_id":"task-h","session_id":"sh","status":"failed"}\n' > "$SD_J/logs/sh.jsonl"
+printf -- '- 2026-12-04T01:10:00Z session_id sh (r/h.md) phase=supervisor\n' >> "$SD_J/automate/automate-2026-12-04-010000.md"
+# An item whose first PR was replaced: the session that made the first one is still the item's.
+sed -i.bak "s|^- 2026-12-01T02:20:00Z ran|- 2026-12-01T02:15:00Z ran /autonomous → PR $U/199 (replaced)\\
+&|" "$SD_J/automate/automate-2026-12-01-010000.md" && rm "$SD_J/automate/automate-2026-12-01-010000.md.bak"
+printf '{"ts":"2026-12-01T02:15:00Z","event":"session_end","task_id":"task-b","status":"completed","pr_url":"%s/199"}\n' "$U" > "$SD_J/logs/s199.jsonl"
+run_builder --state-dir "$SD_J" --jsonl
+is "six runs, not nine" "$(runs '[.[]|[.item,.source]]|sort')" \
+  '[["-","log"],["r/a.md","run_file+log"],["r/b.md","run_file+log"],["r/c.md","run_file"],["r/h.md","run_file+log"],["r/i.md","run_file"]]'
+is "the log's figures and its name for the run are kept" "$(runs '.[]|select(.item=="r/a.md")|[.run,.version,.cheap,.heal_iterations,.fix_cycles]')" \
+  '["task-a","19.0.0","real:700t","2","0"]'
+is "the session of an unfinished run is said, not counted" "$(ends '[.sessions_of_unfinished_runs,.not_finished.waiting]')" '[1,1]'
+grep -Fq "1 session log ending(s) belong to a run its run file does not call finished" < <(printf '%s\n' "$OUT") \
+  && ok "…with a note" || no "no note for the session of an unfinished run"
+
+echo "== (18) one PR in two run files, or an item checked off twice, is one run =="
+SD_K="$ROOT/twice/.supervisor"
+rf "$SD_K" automate-2026-12-01-010000 "done" "- [x] r/a.md" "$(merged_item r/a.md 200 01)"
+rf "$SD_K" automate-2026-12-02-010000 "done" "- [x] r/a.md" "$(merged_item r/a.md 200 05)"
+rf "$SD_K" automate-2026-12-03-010000 "done" "- [x] r/a.md" "- 2026-12-03T01:00:00Z picked r/a.md"
+run_builder --state-dir "$SD_K" --jsonl
+is "one run, and the two repeats are said" "$(runs length) $(ends .counted_once)" '1 2'
+
+echo "== (19) the result files add self-review and repair rounds, for their own PR only =="
+SD_L="$ROOT/results/.supervisor"
+rf "$SD_L" automate-2026-12-01-010000 "done" "- [x] r/a.md
+- [x] r/b.md" "$(merged_item r/a.md 200 01)
+$(merged_item r/b.md 201 02)"
+printf 'SUPERVISOR_RESULT:\n  schema_version: 1\n  status: completed\n  pr_url: "%s/201"\n  heal_iterations: 1\n  rubric_score: null\n' "$U" > "$SD_L/automate/automate-2026-12-01-010000.supervisor-result.md"
+printf 'REVIEW_HEAL_RESULT:\n  schema_version: 2\n  decision: READY\n  pr_url: "%s/201"\n  fix_cycles: 2\n' "$U" > "$SD_L/automate/automate-2026-12-01-010000.review-heal-result.md"
+run_builder --state-dir "$SD_L" --jsonl
+is "the last item has them, the earlier one has no data" "$(runs '[.[]|[.item,.heal_iterations,.fix_cycles,.rubric_score]]|sort')" \
+  '[["r/a.md","-","-","-"],["r/b.md","1","2","-"]]'
+
+echo "== (20) early run files, and files that are odd, half written or unreadable =="
+SD_O="$ROOT/odd/.supervisor"
+rf "$SD_O" automate-2026-07-01-010000 "done" "- [x] q/one.md
+- [x] q/two.md (PR #7 MERGED → abc1234)
+- [x] q/three.md  # abandoned: dropped" "- 2026-07-01 11:18 drain READY"
+rf "$SD_O" automate-2026-09-01-010000 "done" "- [x] long/path/short.md" "- 2026-09-01T01:00:00Z picked short.md"
+printf '# Automate Run: cut\n## Queue\n- [x' > "$SD_O/automate/automate-2026-12-01-020000.md"
+printf '\377\000\001## Queue\n' > "$SD_O/automate/automate-2026-12-01-030000.md"
+mkdir "$SD_O/automate/automate-2026-12-01-040000.md"
+mkfifo "$SD_O/automate/automate-2026-12-01-050000.md"
+printf '# Automate Run: x\n## Status: done\n## Queue\n- [x] r/\033[31m|pipe.md\n## Progress\n- 2026-12-01T06:00:00Z picked r/\033[31m|pipe.md\n' > "$SD_O/automate/automate-2026-12-01-060000.md"
+run_builder --state-dir "$SD_O" --jsonl
+is "an early file's checked items count, by its own words (rc=$RC)" "$(runs '[.[]|select(.run_id|startswith("automate-2026-07"))|[.item,.landed,.version]]|sort')" \
+  '[["q/one.md","insufficient_data(no_pr_url)","date_fallback:2026-07-01"],["q/two.md","yes(run_file)","date_fallback:2026-07-01"]]'
+is "a short name in a pick is the Queue's item, once" "$(runs '[.[]|select(.run_id|startswith("automate-2026-09"))|.item]')" '["long/path/short.md"]'
+is "a folder and a pipe in a run file's place are unreadable, not waited for" "$(ends .unreadable_run_files)" '2'
+is "no control character is printed" "$(runs '[.[]|select(.item|explode|any(. < 32))]|length')" '0'
+run_builder --state-dir "$SD_O"
+is "a table row keeps its six columns" "$(printf '%s\n' "$OUT" | sed -n '/^## Per-run/,/^## Era/p' | grep '^|' | awk -F'|' '{print NF}' | sort -u)" '8'
+
+echo "== (20b) a close-out belongs to the item whose PR it names, also when the next item was picked before it =="
+SD_N="$ROOT/late/.supervisor"
+rf "$SD_N" automate-2026-12-01-010000 "done" "- [x] r/a.md
+- [ ] r/b.md" "- 2026-12-01T01:00:00Z picked r/a.md
+- 2026-12-01T01:20:00Z ran /autonomous → PR $U/200 (completed)
+- 2026-12-01T02:00:00Z picked r/b.md
+- 2026-12-01T02:01:00Z closeout $U/200: closeout: synced — main at abc"
+rf "$SD_N" automate-2026-12-02-010000 "done" "- [x] new/place/c.md" "- 2026-12-02T01:00:00Z picked old/c.md"
+run_builder --state-dir "$SD_N" --jsonl
+is "the first item merged, the second is not done, and a moved item counts once" \
+  "$(runs '[.[]|[.item,.ending]]|sort') $(ends .not_finished.not_done)" '[["new/place/c.md","done"],["r/a.md","merged"]] 1'
+
+echo "== (21) without python3 the logs are still read, and the gap is said =="
+NOPY="$ROOT/nopy"; mkdir -p "$NOPY"
+printf '#!/bin/sh\nexit 127\n' > "$NOPY/python3"; chmod +x "$NOPY/python3"
+OUT="$(PATH="$NOPY:$PATH" bash "$BUILDER" --state-dir "$SD_J" --jsonl 2>/dev/null)"; RC=$?
+is "the log's runs, rc=0" "$RC $(runs length)" '0 5'
+grep -Fq "run files could not be read" < <(printf '%s\n' "$OUT") && ok "…with a note" || no "no note that the run files were not read"
+
+# ============================================================================
 echo ""
 echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ] || exit 1

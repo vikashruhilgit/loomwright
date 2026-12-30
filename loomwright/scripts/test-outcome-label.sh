@@ -28,7 +28,7 @@
 #   AC11 mutants                 file-level overlap, ignore list skipped, fix-before-revert precedence,
 #                                `#N` as a prefix, a missing list read as empty, an unanchored revert subject,
 #                                names_pr on a revert subject, an unclaimed --merge-sha accepted — each turns a case red
-#   AC12 build-loop-evidence.sh is byte-identical (pinned blob + `git diff --exit-code`)
+#   AC12 build-loop-evidence.sh keeps its frozen matching rule (pinned expressions)
 #   CLI  usage errors exit 2, `--summary` shape, sourcing defines functions and runs nothing
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
@@ -520,28 +520,17 @@ M="$(mutate unclaimed-accepted '_ol_claims "$_ol_k" "$pr" || { _OL_LANDING=""; _
 expect_red "an unclaimed non-merge --merge-sha accepted" "$M" chk_ac8_rebase
 
 # ---------------------------------------------------------------------------- AC12 old label untouched
-echo "build-loop-evidence.sh — AC12 byte-identity"
+echo "build-loop-evidence.sh — AC12 the old label's rule is frozen"
 BLE="$SCRIPT_DIR/build-loop-evidence.sh"
-# The blob of build-loop-evidence.sh at the base this label was built on. Its matcher is frozen for the
-# published SPIKE verdicts; if the owner ever changes it on purpose (switching it to this labeler is a
-# separate item), update this pin in that change.
-BLE_BLOB="a8f99d7ceb0fbe34c7f1c94c663f55bd335820ec"
-if [ "$(git hash-object "$BLE" 2>/dev/null)" = "$BLE_BLOB" ]; then ok "AC12 build-loop-evidence.sh blob is the pinned base blob"
-else no "AC12 build-loop-evidence.sh changed (blob $(git hash-object "$BLE" 2>/dev/null), pinned $BLE_BLOB)"; fi
-TOP="$(env -u GIT_CEILING_DIRECTORIES git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || true)"
-if [ -n "$TOP" ]; then
-  REF=""
-  for r in origin/main main HEAD; do
-    if env -u GIT_CEILING_DIRECTORIES git -C "$TOP" rev-parse --verify -q "$r^{commit}" >/dev/null 2>&1; then REF="$r"; break; fi
-  done
-  if env -u GIT_CEILING_DIRECTORIES git -C "$TOP" diff --exit-code --quiet "$REF" -- "$BLE" >/dev/null 2>&1; then
-    ok "AC12 git diff --exit-code $REF -- build-loop-evidence.sh is clean"
-  else
-    no "AC12 build-loop-evidence.sh differs from $REF"
-  fi
-else
-  echo "  note: not inside a git checkout — the git diff leg is skipped (the blob pin above still ran)"
-fi
+# Its matcher is frozen for the published SPIKE verdicts: which subjects are a follow-up, the 14 days, and the
+# 50 newest candidates. Where its runs come from is not part of that, so the rule is pinned and not the file.
+# If the owner ever changes the rule on purpose (switching it to this labeler is a separate item), update
+# these pins in that change. test-build-loop-evidence.sh (9) to (11) run the rule.
+for want in '($2 ~ /^[0-9]+$/) && ($4 ~ /^([Rr]evert|fix|Fix|hotfix)/)' 'when[k] <= l[2] + 0 || when[k] > l[2] + 1209600' \
+            'k <= nf && tries < 50 && out == "ok"' 'match(s, /\(#[0-9]+\)/)' 'match(s, /Merge pull request #[0-9]+( |$)/)'; do
+  if [ "$(grep -cF -- "$want" "$BLE")" = 1 ]; then ok "AC12 the frozen rule holds: $want"
+  else no "AC12 build-loop-evidence.sh no longer has: $want"; fi
+done
 
 # ---------------------------------------------------------------------------- CLI and library surface
 echo "outcome-label.sh — CLI and library"
