@@ -200,6 +200,29 @@
       }
     },
     {
+      "name": "run-steps",
+      "script": "scripts/build-run-steps.sh",
+      "args": [
+        "--json"
+      ],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "typical_seconds": 10,
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string",
+          "/rules": "object",
+          "/coverage": "object",
+          "/runs": "array",
+          "/steps": "array",
+          "/steps/0/answer": "string",
+          "/steps/7/id": "string"
+        }
+      }
+    },
+    {
       "name": "setup-status",
       "script": "scripts/setup-status.sh",
       "args": [

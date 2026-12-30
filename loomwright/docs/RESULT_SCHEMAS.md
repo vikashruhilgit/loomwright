@@ -143,6 +143,10 @@ See [result-schemas/machine-health-json.md](result-schemas/machine-health-json.m
 
 See [result-schemas/per-item-tokens-json.md](result-schemas/per-item-tokens-json.md).
 
+## RUN_STEPS_JSON
+
+See [result-schemas/run-steps-json.md](result-schemas/run-steps-json.md).
+
 ## MERGE_OVERLAP_JSON
 
 See [result-schemas/merge-overlap-json.md](result-schemas/merge-overlap-json.md).
