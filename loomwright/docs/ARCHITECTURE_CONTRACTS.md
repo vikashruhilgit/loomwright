@@ -253,7 +253,7 @@ One recorded verdict per directory (v15.68.0): **tracked** (committed; never tou
 | `history/` | consumed | archive: `cp` copies of `state.md` at FINALIZE; no runtime reader — retained as provenance, read-only after creation | never |
 | `insights/` | consumed | `curation-status.sh` (`dashboard.md` mtime IS the `/insights` watermark — deleting it resets pending to "every signal log"), `build-floor.sh` | never |
 | `heal-signal/` | consumed | `build-insights.sh` confusion matrix, `build-loop-evidence.sh` | never |
-| `reviewer-scores/` | consumed | `reviewer-score.sh run` / `report` | never |
+| `reviewer-scores/` | consumed | `reviewer-score.sh run` / `report` / `prs` | never |
 | `eval/` | consumed | `build-insights.sh`, `run-eval.sh` | never |
 | `floor/` | consumed | `/propose` reads it (`propose-work.sh`); rebuilt by `build-floor.sh` | never |
 | `handoff/` | consumed | `/handoff` output; rebuilt by `build-handoff.sh` | never |

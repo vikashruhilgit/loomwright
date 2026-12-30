@@ -16,6 +16,8 @@
 # 10b  the closing sentence of the run table, each remaining wording
 #  11  local only: no description on disk, git-ignored, never published by meta-sync
 #  12  no data, off and unreadable are told apart and none reads as 0
+#  13  by PR: each state's words, two runs of one PR, input that is not a list, nothing written
+#  14  the reads find a parallel lane's records, in its clone and in its salvage copy, and count a copy once
 
 set -uo pipefail
 
@@ -253,6 +255,52 @@ eq "12 only broken records: unreadable, not no data" '["unreadable",1,"unknown"]
 rec b 1 '[]' "$(ran '[]')"
 eq "12 a torn line costs only itself" '["ok",1,1]' "$(q "$(repj)" '[.status,.skipped_records,.runs.recorded]')"
 eq "12 a run nobody recorded" "Reviewer scores: no data was recorded for this run." "$(bash "$SCRIPT" run --run-id nope --root "$R")"
+
+echo "== 13 =="
+# prrec PR RUN FIRST_FINDINGS SECOND_OBJECT
+prrec() {
+  jq -cn --argjson p "$1" --arg r "$2" --argjson a "$3" --argjson b "$4" '{run_id:$r, pr:$p, iteration:1, first:{ran:true,findings:$a}, second:$b}' \
+    | bash "$SCRIPT" record --root "$R"
+}
+prs() { bash "$SCRIPT" prs "$1" --root "$R" --json; }
+fresh
+eq "13 nothing recorded: no data, and no figure is a number" '["ok",[7,"no_data","No data","unknown","unknown",[]]]' "$(q "$(prs 7)" '[.status,(.prs[0]|[.pr,.status,.line,.runs,.rounds,.reviewers])]')"
+eq "13 the read created nothing" "" "$(ls -A "$R")"
+prrec 1 a "$(arr "$(f a 10 x survived true)")" "$(ran "$(arr "$(f b 20 y survived true)" "$(f c 20 z survived true)")")"
+prrec 2 b "$(arr "$(f a 10 x survived true)")" '{"ran":false,"reason":"task_error"}'
+prrec 3 c '[]' "$(ran "$(arr "$(f b 20 y refuted false)")")"
+prrec 4 d "$(arr "$(f a 10 x survived true)")" "$(ran "$(arr "$(f a 11 y survived true)")")"
+J="$(prs 4,1,2,3,9,1)"
+eq "13 one row per PR asked for, in that order, a repeat once" '[4,1,2,3,9]' "$(q "$J" '[.prs[].pr]')"
+eq "13 each state in words" '["The second one added nothing","The second one added 2 problems","One reviewer; the second did not run","The second one raised 1 problem of its own, none held up and fixed","No data"]' "$(q "$J" '[.prs[].line]')"
+eq "13 a reviewer that did not run has no figures" '["one_reviewer",0,"unknown","unknown",{"task_error":1}]' "$(q "$J" '.prs[2]|[.status,.reviewers[1].rounds_ran,.reviewers[1].raised,.reviewers[1].tokens.total,.reviewers[1].did_not_run_reasons]')"
+has "13 with the reason in words" "The second reviewer did not run: it stopped with an error (task_error)." "$(q "$J" '.prs[2].text')"
+eq "13 the row is the run's own table" "$(q "$(runj a)" '.reviewers')" "$(q "$J" '.prs[1].reviewers')"
+prrec 1 a2 '[]' "$(ran "$(arr "$(f b 21 y survived true)")")"
+eq "13 two runs of one PR: both rounds, a problem both saw once" '[2,2,2]' "$(q "$(prs 1)" '.prs[0]|[.runs,.rounds,.reviewers[1].only_survived_and_fixed]')"
+jq -cn '{run_id:"e",pr:5,iteration:1,first:{ran:false,reason:"task_error"},second:{ran:true,findings:[]}}' | bash "$SCRIPT" record --root "$R"
+prrec 5 e2 '[]' '{"ran":false,"reason":"task_error"}'
+eq "13 two that never ran together are not compared" '["not_compared","The two cannot be compared"]' "$(q "$(prs 5)" '.prs[0]|[.status,.line]')"
+for bad in '<prs>' '' 'x' '1,' '0' '1 2' 'https://example.invalid/pull/1'; do
+  J="$(prs "$bad")"; eq "13 input [$bad]: unknown with a reason, exit 0" '0 ["unknown",true,[]]' "$? $(q "$J" '[.status,(.reason|length>0),.prs]')"
+done
+eq "13 more PRs than one call takes" '["unknown",[]]' "$(q "$(prs "$(seq -s, 1 101 | sed 's/,$//')")" '[.status,.prs]')"
+printf 'torn {' > "$R/.supervisor/reviewer-scores/zz.jsonl"
+eq "13 with a broken record, a PR not found is not known, not no data" '["unknown","Not known","added_problems"]' "$(q "$(prs 9,1)" '[.prs[0].status,.prs[0].line,.prs[1].status]')"
+
+echo "== 14 =="
+fresh; MAIN="$R"
+prrec 1 main '[]' "$(ran '[]')"
+R="$MAIN-lanes/automate-x/L1"; mkdir -p "$R"; prrec 2 lane1 '[]' "$(ran "$(arr "$(f b 20 y survived true)")")"
+R="$TMP/gone"; mkdir -p "$R"; prrec 3 lane2 '[]' "$(ran "$(arr "$(f b 20 y survived true)")")"
+S="$MAIN-lanes/automate-x/salvage/L2-removed-20260101T000000Z-1/supervisor"; mkdir -p "$S"; cp -R "$R/.supervisor/reviewer-scores" "$S/"
+R="$MAIN"
+eq "14 a live lane and a removed one are both found by PR" '["added_nothing","added_problems","added_problems"]' "$(q "$(prs 1,2,3)" '[.prs[].status]')"
+eq "14 and both count in the report" '[3,3]' "$(q "$(repj)" '[.runs.recorded,.runs.both_ran]')"
+eq "14 and one run is found by its id" '"ok"' "$(q "$(runj lane2)" .status)"
+cp "$S/reviewer-scores/lane2.jsonl" "$R/.supervisor/reviewer-scores/"
+eq "14 the same record in two places counts once" '[3,1]' "$(jq -cn --argjson a "$(repj)" --argjson b "$(prs 3)" '[$a.runs.recorded,$b.prs[0].rounds]')"
+R="$MAIN-lanes/automate-x/L1"; eq "14 a lane reads only its own" '[1,"no_data"]' "$(jq -cn --argjson a "$(repj)" --argjson b "$(prs 1)" '[$a.runs.recorded,$b.prs[0].status]')"
 
 echo
 echo "test-reviewer-score: $pass passed, $fail failed"
