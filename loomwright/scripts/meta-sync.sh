@@ -640,7 +640,9 @@ case "$LOCK_WAIT" in ''|*[!0-9]*) LOCK_WAIT=120 ;; esac
 # setup-memory.sh is still looked up beside this entry point.
 _ms_source() {
   local _ms_f
-  _ms_f="$(dirname "${BASH_SOURCE[0]}")/meta-sync.d/$1.sh"
+  # No `dirname`: this runs once per file on every start, and each call would start two processes.
+  case "${BASH_SOURCE[0]}" in */*) _ms_f="${BASH_SOURCE[0]%/*}" ;; *) _ms_f=. ;; esac
+  _ms_f="$_ms_f/meta-sync.d/$1.sh"
   { [ -f "$_ms_f" ] && [ -r "$_ms_f" ] && [ -s "$_ms_f" ]; } \
     || { echo "meta-sync: missing module file: meta-sync.d/$1.sh" >&2; exit 1; }
   . "$_ms_f"
