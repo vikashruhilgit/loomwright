@@ -221,6 +221,8 @@
 #                                         the CLI when set. Both are the launcher's
 #                                         (launch-provider-cli.sh's header is the
 #                                         authority; lens-run.sh reads the same).
+#   PROVIDER_SET_ENV             array  — OPTIONAL. NAME=VALUE settings the launcher
+#                                         always passes to the CLI (same header).
 #
 # SAFETY — what this script does and does not do:
 #   - writes nothing outside its own `mktemp -d` scratch dir, removed on exit,

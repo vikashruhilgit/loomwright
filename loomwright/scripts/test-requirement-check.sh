@@ -42,6 +42,7 @@ printf '%s\0' "$@" >"$STUB/args"
 cat >"$STUB/stdin"
 { pwd -P; ls -A | wc -l | tr -d ' '; } >"$STUB/cwd"
 env | sed 's/=.*//' >"$STUB/env"
+printf '%s' "${CLAUDE_CODE_DISABLE_ATTACHMENTS:-unset}" >"$STUB/text-only"
 case "$(cat "$STUB/mode")" in
   fail) echo 'stub: login failed' >&2; exit 3 ;;
   notjson) echo 'not json at all'; exit 0 ;;
@@ -155,6 +156,7 @@ c_call() { # the one call: exact flags, marked data on stdin, an empty folder, n
   is "$(sed -n 2p "$STUB/cwd")" 0 "files in the working folder"
   has "$(cat "$STUB/cwd")" "$(cd "$TMPDIR" && pwd -P)/requirement-check." || bad "the call did not run in a new temp folder"
   for v in $SESSION_ENV; do ! grep -qx "$v" "$STUB/env" || bad "the call inherits $v"; done
+  is "$(cat "$STUB/text-only")" 1 "the setting that keeps the requirement only text"
   is "$(field .state)" judged "the record"
   fresh https://github.com/vikashruhilgit/loomwright.git; turn_on "$s"; judge "$s"
   is "$(tr '\0' '\n' <"$STUB/args" | grep -cE '^(The product: Loomwright,|Goals: finish|Must not get worse: safety)')" 3 "the product paragraph for this repository"
@@ -604,6 +606,7 @@ for s in RC_NEED_ITEMS=20 RC_NEED_STOPS=5 RC_END_ITEMS=40 RC_MAX_MISSES=1; do
   if [ "$(grep -cF "$s" "$SCRIPT")" = 1 ] && [ "$(grep -cxF "$s" "$SCRIPT")" = 1 ]; then ok "$s is one plain line"; else no "$s is one plain line"; fi
 done
 
+mutant text-only c_call "the setting that keeps the requirement only text" 's/CLAUDE_CODE_DISABLE_ATTACHMENTS=1 //'
 mutant need-items c_items "5 stops right, 0 wrong, 14 others" 's/^RC_NEED_ITEMS=20$/RC_NEED_ITEMS=19/'
 mutant need-stops c_stops "4 stops right" 's/^RC_NEED_STOPS=5$/RC_NEED_STOPS=4/'
 mutant end-items c_end "4 stops right, 0 wrong, 35 others" 's/^RC_END_ITEMS=40$/RC_END_ITEMS=39/'
