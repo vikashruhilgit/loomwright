@@ -199,6 +199,8 @@
 #                                     when set in the caller. Unset or empty =
 #                                     none. Validation rules for both:
 #                                     launch-provider-cli.sh's header.
+#   PROVIDER_SET_ENV        array   — OPTIONAL. NAME=VALUE settings the launcher
+#                                     always passes to the CLI (same header).
 #   PROVIDER_USAGE_SHAPE    string  — OPTIONAL. The shape of the CLI's own usage
 #                                     report in its raw answer, read by
 #                                     usage-lib.sh into the result's `usage`

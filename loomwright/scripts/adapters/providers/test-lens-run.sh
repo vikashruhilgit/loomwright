@@ -58,7 +58,8 @@
 #      written), rc 0; then the SAME stub granted runs (positive control: the
 #      grant is the only difference)
 #   N. --provider claude needs no grant: with no claude grant the run still
-#      reaches the CLI and ends ok
+#      reaches the CLI and ends ok, and the CLI gets the setting that keeps its
+#      prompt only text
 #   O. login pass-through (AC1): a fake CLI that answers only when
 #      $HOME/.fake/auth.json exists, with a provider file that DECLARES that
 #      file in PROVIDER_LOGIN_FILES -> ok (the launcher copied it into the
@@ -738,6 +739,7 @@ cat > "$STUB_N_DIR/claude" <<STUB
 #!/usr/bin/env bash
 printf 'ran\\n' > "$CLI_RAN_N"
 printf '%s\\n' "\$@" > "$TMP/argv-n.txt"
+printf '%s' "\${CLAUDE_CODE_DISABLE_ATTACHMENTS:-unset}" > "$TMP/text-only-n.txt"
 printf '%s\\n' '{"result":"{\\"issues\\":[]}"}'
 STUB
 chmod +x "$STUB_N_DIR/claude"
@@ -751,6 +753,8 @@ assert_eq "N lens_status=ok (no provider_not_granted for claude)" "ok" "$(jq -r 
 # keeps the CLI from starting any server it names. Read from the argv the stub received (the prompt is last).
 assert_eq "N the claude argv starts no MCP server: --strict-mcp-config before the prompt, never --mcp-config" \
   "-p|--output-format|json|--strict-mcp-config" "$(head -n 4 "$TMP/argv-n.txt" 2>/dev/null | paste -sd'|' -)"
+# The prompt holds the diff; the setting keeps it only text. Read from the env the stub received, past the scrub.
+assert_eq "N the claude call treats its prompt as text only" "1" "$(cat "$TMP/text-only-n.txt" 2>/dev/null)"
 
 echo ""
 echo "==== O / P: declared login crosses the isolated HOME; an undeclared one is named not_logged_in_isolated ===="

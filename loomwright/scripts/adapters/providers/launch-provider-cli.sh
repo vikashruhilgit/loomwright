@@ -53,8 +53,15 @@
 #                         both modes. PATH, HOME and TMPDIR are refused (they
 #                         would undo the isolation).
 #
+# FIXED SETTINGS (same source, same default):
+#   PROVIDER_SET_ENV      array of NAME=VALUE words the provider file itself
+#                         fixes, whatever the caller's environment holds. NAME
+#                         follows the rules above; the word is passed in both
+#                         modes, after the login env vars, so it wins.
+#
 # CHILD ENVIRONMENT — `env -i` starts EMPTY, then gets only the allow-list
-# PATH, HOME, TMPDIR plus the declared login env vars that are set. No ambient
+# PATH, HOME, TMPDIR plus the declared login env vars that are set and the
+# provider file's fixed settings. No ambient
 # variable (GH_TOKEN, another provider's API key, ...) reaches the CLI.
 #
 # PROCESS GROUP — the CLI is exec'd as the leader of its own process group
@@ -249,6 +256,11 @@ launch_provider_cli() {
     [ "$isset" = "x" ] || continue
     eval "val=\${$name}"
     envv+=("$name=$val")
+  done
+  for val in ${PROVIDER_SET_ENV[@]+"${PROVIDER_SET_ENV[@]}"}; do
+    case "$val" in *=*) ;; *) continue ;; esac
+    _lpc_valid_env_name "${val%%=*}" || continue
+    envv+=("$val")
   done
 
   LPC__FLAG="$(mktemp "${TMPDIR:-/tmp}/loomwright-provider-tmo-XXXXXX" 2>/dev/null)"

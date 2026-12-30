@@ -15,7 +15,10 @@
 #      TMPDIR plus the declared env vars that are set (no GH_TOKEN, no
 #      undeclared provider key; HOME is refused as a declared name); the CLI's
 #      exit status and output come back; the isolated HOME is gone after
-#   B. shell mode: the real HOME, env still scrubbed, declared env still passed
+#   B. shell mode: the real HOME, env still scrubbed, declared env still passed;
+#      in both modes a provider file's fixed settings (PROVIDER_SET_ENV) reach
+#      the CLI and win over the caller's value; a refused name or a word with
+#      no `=` never does
 #   C. timeout: a hung CLI (leader + child) is killed as a process group, the
 #      call reports LPC_TIMED_OUT=1, and the isolated HOME is removed after the
 #      kill
@@ -171,6 +174,17 @@ assert_eq "B HOME is the caller's real HOME" "$HOME" "$(cat "$REC_B.home" 2>/dev
 assert_eq "B env is still the allow-list plus declared vars" "FAKE_LOGIN_KEY HOME PATH TMPDIR" "$(env_names "$REC_B.env")"
 assert_eq "B the real HOME was not modified" "./.fake/auth.json ./.other/secret.json" \
   "$( ( cd "$HOME" && find . -type f -print | sort ) | tr '\n' ' ' | sed 's/ $//')"
+
+PROVIDER_LOGIN_ENV=("FAKE_SETTING")
+PROVIDER_SET_ENV=("FAKE_SETTING=a =b" "HOME=/nonexistent" "bad-name=1" "FAKE_NO_VALUE")
+for mode in isolated shell; do
+  rm -f "$REC_B.env"
+  PATH="$STUB_B:$PATH" FAKE_SETTING="caller" launch_provider_cli "$mode" 30 "$CWD" "$TMP/out-b" "$TMP/err-b" "$CLI"
+  assert_eq "B $mode: only the valid fixed setting is added" "FAKE_SETTING HOME PATH TMPDIR" "$(env_names "$REC_B.env")"
+  assert_eq "B $mode: the fixed value wins, intact" "FAKE_SETTING=a =b" "$(grep '^FAKE_SETTING=' "$REC_B.env" 2>/dev/null)"
+  assert_eq "B $mode: HOME is not the declared one" "0" "$(grep -cx 'HOME=/nonexistent' "$REC_B.env" 2>/dev/null)"
+done
+PROVIDER_SET_ENV=()
 
 # write_hung_stub <dir> <record-prefix> — records HOME, pid and pgid FIRST, then
 # hangs with a child.
