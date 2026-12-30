@@ -536,12 +536,16 @@ esac
 echo "== 19. call 2 (--continue, same sha) ELAPSES within the REMAINING budget, not a fresh 4 s =="
 T0=$SECONDS
 OUT19="$(wfc "$D18" "$SUT" "$PR" --sha "$SHA" --bound 4 --call-max 2 --interval 1 --required-only --continue)"
+# The deadline is set after call 1 starts: if a second ticks over in between, call 2 reaches its --call-max with
+# 1 s left and rightly says so. One more call must then elapse; a fresh budget would CONTINUE again.
+case "$OUT19" in "CONTINUE sha=$SHA remaining=1 "*)
+  OUT19="$(wfc "$D18" "$SUT" "$PR" --sha "$SHA" --bound 4 --call-max 2 --interval 1 --required-only --continue)" ;; esac
 T19=$((SECONDS - T0))
 case "$OUT19" in
   "ELAPSED sha=$SHA required=pending review_producing=settled pending=none") ok "call 2 ELAPSED ($OUT19) in ${T19}s" ;;
   *) no "call 2 expected ELAPSED: '$OUT19'" ;;
 esac
-[ "$T19" -le 4 ] && ok "call 2 elapsed within the remaining budget" || no "call 2 took ${T19}s (budget reset?)"
+[ "$T19" -le 5 ] && ok "call 2 elapsed within the remaining budget" || no "call 2 took ${T19}s (budget reset?)"
 [ "$(state_count "$D18")" = 0 ] && ok "terminal outcome removed the state file" || no "state left after ELAPSED"
 OUT19B="$(wfc "$D18" "$SUT" "$PR" --sha "$SHA" --bound 4 --call-max 2 --interval 1 --required-only --continue)"
 case "$OUT19B" in *"pending=unreadable_deadline") ok "--continue after a terminal outcome fails closed" ;; *) no "post-terminal --continue: '$OUT19B'" ;; esac
@@ -1331,6 +1335,32 @@ case "$O74B" in "CONTINUE sha=$SHA remaining="[5-6][0-9]" pending="*) ok "pre-bo
   *) no "pre-bound CONTINUE: '$O74B' (want remaining 50-69)" ;; esac
 rm -rf "$D74B"
 rm -rf "$D70" "$D74" "$D74C"
+
+echo "== 75. the last second runs out right after the elapsed test: CONTINUE never reports remaining=0 =="
+# A fake clock: 1000 before the first poll (deadline 1004); after each poll the first read is 1003, any later one 1004.
+D75="$(fresh_stub_dir)"; write_never_settles_stub "$D75"; mkdir "$D75/bin"
+cat > "$D75/bin/date" <<EOF
+#!/usr/bin/env bash
+[ "\$*" = +%s ] || exec /bin/date "\$@"
+[ -f "$D75/polls" ] || { echo 1000; exit 0; }
+n="\$(wc -l < "$D75/polls" | tr -d ' ')"
+if [ -f "$D75/read.\$n" ]; then echo 1004; else : > "$D75/read.\$n"; echo 1003; fi
+EOF
+chmod +x "$D75/bin/date"
+race75() {  # race75 <script> — one resumable call on the fake clock, from a clean state
+  rm -rf "$D75/polls" "$D75"/read.* "$D75/.supervisor"
+  PATH="$D75/bin:$PATH" wfc "$D75" "$1" "$PR" --sha "$SHA" --bound 4 --call-max 1 --interval 1 --required-only
+}
+O75="$(race75 "$SUT")"
+case "$O75" in "CONTINUE sha=$SHA remaining=1 pending=none") ok "the time left is the one the decision used ($O75)" ;; *) no "case 75: '$O75' (want CONTINUE remaining=1)" ;; esac
+M75="$D75/mut.sh"
+sed 's/_deadline_eff - _now))/_deadline_eff - $(date +%s)))/' "$SUT" > "$M75"
+if cmp -s "$SUT" "$M75" || ! bash -n "$M75"; then no "case 75 mutant invalid"
+else
+  O75M="$(race75 "$M75")"
+  case "$O75M" in *" remaining=0 "*) ok "mutation control: a second clock read prints remaining=0 ($O75M)" ;; *) no "case 75 mutation control: '$O75M'" ;; esac
+fi
+rm -rf "$D75"
 
 echo "== 24. no state leaked into this test's cwd =="
 if [ "$LEAK_BEFORE" -eq 1 ] || [ ! -d .supervisor/check-wait ]; then ok "cwd has no new .supervisor/check-wait"; else no "state LEAKED into $(pwd)/.supervisor/check-wait"; fi
