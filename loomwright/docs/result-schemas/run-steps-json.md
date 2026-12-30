@@ -33,7 +33,7 @@ The document `scripts/build-run-steps.sh --json` prints (cockpit report `run-ste
 | `recorded` | integer | Runs that left a record of this step |
 | `outcomes` | object | Runs per outcome (below). The first five are `null` when `recorded` is 0 |
 | `repeats` | object | `{status, runs_with_record, runs_repeated, total}`. A step done twice in one run is one run and one repeat. For self-review a repeat is a fix round |
-| `asked_owner` | object | `{status, runs_with_record, runs_that_asked, total}`: questions put to the owner in the step's own session, by question code. PR review and merge have no such record yet |
+| `asked_owner` | object | `{status, runs_with_record, runs_that_asked, total}`: questions put to the owner in the step's own session, by question code. Checks, self-review, PR review and merge have no question code of their own, so they read `no_data` |
 | `seconds` | object | `{status: recorded\|unknown, runs, median, total, includes}` over `runs` runs. `includes` names what the time also holds: other steps, or `owner_waits` |
 | `tokens` | object | `{context, output}`, each `{status, runs, median, total}` |
 | `runs` | array | The runs behind the row: `{run (index into the top-level runs), outcome, rule (met\|not_met\|not_judged), repeats, asked_owner, seconds, tokens}`. A run without a record is only counted |
@@ -45,5 +45,6 @@ The document `scripts/build-run-steps.sh --json` prints (cockpit report `run-ste
 - Time and tokens come from `read-token-ledger.sh --per-item --json` (`per-item-tokens-json.md`) for the newest 40 run files, fewer when the machine is slow; `runs` says how many counted. Plan review's time is read from its own transcripts, for every run that has them.
 - Nothing records when the reading of the requirement, the checks or the merge began and ended, so their time and tokens read `unknown`. Reading the requirement is part of `planning`'s.
 - "A question about what is meant" is a question asked under the code `LP-CLARIFY`. Design choices are asked under it too, so the count is on the high side. A run whose session asked a question without a code is not judged.
+- Self-review has no question code in `docs/LANE_GATES.md`: it ends in a pass or an escalation and asks nothing. Any other `SUP-*` question of a build session, also one under a code that list does not have, counts under `build`.
 - A run file keeps one result file, so of a run with several items only the last item's build, checks and self-review are on record. The earlier ones read `no_data`.
 - A lane still working has its run file in its own clone, so it appears here after its close-out.

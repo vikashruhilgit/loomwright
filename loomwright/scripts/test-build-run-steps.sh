@@ -13,7 +13,8 @@
 #   R9  an unreadable run file, result file and transcript are counted, exit 0 (AC 9)
 #   R10 python3 absent, a failed report and unknown arguments: one valid object, exit 0
 #   R11 nothing is written (AC 11), and no question or review text is printed
-#   R12 the shipped rules file: every step has a usable rule, and says its limits are a judgement
+#   R12 the shipped rules file: every step has a usable rule, says its limits are a judgement, and names
+#       only question codes docs/LANE_GATES.md has
 
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -83,11 +84,12 @@ project full; R=automate-2026-01-01-010000
   echo "- 2026-01-01T04:20:00Z base re-pass re-drain READY (converged)"
   echo "- 2026-01-01T05:00:00Z closeout $PR/1: closeout: stamped — i.md"; } | run $R
 built $R 1 completed 0 "$PASSED" pass
-session lp1 LP-SAVE-NOTE LP-SCOPE LP-CLARIFY; session sup1 SUP-CHILDREN SUP-HEAL; review lp1 2 10 PASS; review lp1 1 05 FAIL
+session lp1 LP-RULE-OVR LP-SCOPE LP-CLARIFY; session sup1 SUP-CHILDREN SUP-ADJ-GAP SUP-ADJ-LANE; review lp1 2 10 PASS; review lp1 1 05 FAIL
 report
 is "all eight finished" "$(st $R)" "requirement=finished planning=finished plan_review=finished build=finished checks=finished self_review=finished pr_review=finished merge=finished"
 is "one run, and its repeats" "$(j '[.steps[] | "\(.recorded)/\(.repeats.total)"] | join(" ")')" "1/null 1/0 1/1 1/0 1/null 1/2 1/1 1/null"
-is "each question under its step, once" "$(j '[.steps[].asked_owner.total] | @json')" "[1,1,1,1,null,1,null,null]"
+is "each question under its step, once" "$(j '[.steps[].asked_owner.total] | @json')" "[1,1,1,3,null,null,null,null]"
+is "a step with no question code says so" "$(step self_review '.asked_owner | "\(.status) \(.runs_with_record) \(.runs_that_asked)"')" "no_data 0 null"
 is "plan review's own time" "$(step plan_review '"\(.seconds.status) \(.seconds.runs) \(.seconds.total)"')" "recorded 1 180"
 is "time and tokens not measured read unknown" "$(step build '"\(.seconds.status) \(.seconds.median) \(.tokens.context.status) \(.tokens.context.total)"')" "unknown null unknown null"
 is "run, item, PR and record id" "$(j '.runs[0] | "\(.run_id) \(.item) \(.pr) \(.record_id)"')" "$R i.md $PR/1 $(printf 'automate/%s.supervisor-result.md' $R | { shasum -a 256 2>/dev/null || sha256sum; } | cut -c1-12)"
@@ -204,6 +206,16 @@ echo "== R12. the shipped rules =="
 report
 is "every step has a rule, a name and a purpose" "$(j '[.steps[] | .rule != null and (.name | length > 0) and (.what_for | length > 0)] | all') $(cat "$T/err")" "true "
 is "the limits are named a judgement" "$(j '.rules | "\(.status) \(.limits_are) \(.min_runs)"')" "ok judgement 10"
+# unknown_codes <rules file> — its question codes that docs/LANE_GATES.md's table does not have (`X-*` needs one X- row)
+unknown_codes() {
+  jq -r '.steps[].questions[]' "$1" | while read -r code; do
+    case "$code" in *'*') want="| \`${code%\*}" ;; *) want="| \`$code\` |" ;; esac
+    grep -F -- "$want" "$HERE/../docs/LANE_GATES.md" | grep -q '^|' || printf '%s ' "$code"
+  done
+}
+is "every question code is in docs/LANE_GATES.md" "$(jq '[.steps[].questions[]] | length > 0' "$RULES") $(unknown_codes "$RULES")" "true "
+jq '.steps[0].questions += ["SUP-HEAL", "NONE-*"]' "$RULES" > "$T/bad-codes.json"
+is "…and one that is not there is named" "$(unknown_codes "$T/bad-codes.json")" "SUP-HEAL NONE-* "
 
 echo; echo "RESULT: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]
