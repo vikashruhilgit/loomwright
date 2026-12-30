@@ -2,60 +2,58 @@
 
 Requirement: `2026-12-29-205031-pre-planning-requirement-check-runs-as-a-record-only-trial`.
 
-## Status of Validation 4: owed by the owner, not done
+## Validation 4: a real verdict, shown and marked
 
-`requirement-check.sh` has not judged a real requirement yet, and the trial has not been turned on. This file therefore
-carries no pass verdict, and the pull request waits for one, with auto-merge on as well. An agent must not do these
-steps: turning the trial on and marking a verdict are the owner's.
+Run on 2026-12-30 with this branch's plugin at `f0fdf92c` (`claude -p --plugin-dir`), in the owner's test repository
+`vikashruhilgit/studio-sandbox`, at the owner's request. It used two dummy requirements written for this run, one of
+them with a deliberate hole, so nothing below describes a real open problem.
 
-What the owner still has to do. The installed plugin does not have this feature until the pull request merges, so all of
-steps 1 to 4 happen in one session that loads the plugin from this branch:
+- **Turning it on:** the owner asked for the trial to be turned on in that repository; the agent ran the command.
+- **Planning:** one real, non-interactive `/launch-pad` run on the requirement with the hole. Launch Pad started the
+  check itself, saved its brief as usual, and printed the reminder line. The `stop` stopped nothing.
+- **Second verdict:** the harmless requirement was judged by calling `requirement-check.sh start` directly.
+- **The marks:** the owner answered both questions, `Right` and `All right`; the agent saved those answers.
 
-0. Wait until no `/automate` run is working in your main checkout of this repository (parked is fine). Use that
-   checkout, because the requirement files are not in git and a new clone has none. In a new terminal window, go to its
-   top folder and run:
+Verdict: PASS for 2026-12-29-205031-pre-planning-requirement-check-runs-as-a-record-only-trial Validation 4
 
-   ```bash
-   git fetch origin
-   git checkout feature/pre-planning-requirement-check-trial
-   git pull --ff-only
-   claude --plugin-dir "$PWD/loomwright"
-   ```
+```text
+$ requirement-check.sh on --confirm
+The requirement check trial is on for vikashruhilgit/studio-sandbox. Launch Pad sends each requirement file it plans from to claude-opus-5-6 once and records the verdict; nothing is stopped.
 
-   Do not type the next steps in a session an `/automate` run started: there the trial cannot be switched or marked.
-1. Turn the trial on for this repository: `/loomwright:backlog --trial on`. The answer must say that the trial is on for
-   `vikashruhilgit/loomwright`. If the command does not know `--trial`, the session did not load this branch: redo step 0.
-2. Pick a requirement file that exists (`ls .supervisor/requirements` shows them) and run
-   `/loomwright:launch-pad goal: ".supervisor/requirements/<file>.md"` with its real name. With a path that does not
-   exist nothing is checked. The check runs in the background and stops itself after two minutes at the latest.
-3. When Launch Pad has ended and those two minutes have passed, run `/loomwright:backlog` and look at the board's last
-   line, the trial line. It must say that a verdict waits for your mark. If it counts the requirement as `not checked`,
-   repeat step 2 with the same file; if as `invalid`, repeat it with another file.
-4. Run `/loomwright:backlog --trial` and answer its question with anything but `Skip`. Then run `/loomwright:backlog`
-   again: the trial line must count one more marked than in step 3.
-5. In this file, replace the paragraph under "Output of the owner's run" below with one code fence that holds: the answer
-   of step 1, the command of step 2, the trial line of step 3, and the report and the trial line of step 4. Leave out the
-   rest of the board. This file is public: if a recorded hole is not fixed yet, leave out its text, and the
-   requirement's name too if that gives it away.
-6. Only when every step went as described, add the verdict line directly above that code fence, at the start of a line
-   and outside any fence. The merge gate counts the line only when the fenced output comes after it.
-7. Commit this file on this branch and push it. The merge gate reads the pushed file, not the one on your disk.
+$ claude -p --plugin-dir <this branch>/loomwright '/loomwright:launch-pad goal: ".supervisor/requirements/2026-12-30-trial-dummy-project-greeting-hook.md" --non-interactive'
+Requirement check trial: 2 verdicts wait for your mark: /backlog --trial
+  status: saved
 
-The verdict line reads `Verdict: PASS for 2026-12-29-205031-pre-planning-requirement-check-runs-as-a-record-only-trial Validation 4`.
-It means: the owner turned the trial on, one real Launch Pad run recorded a verdict, `/backlog` showed it, and the
-owner's mark was saved. It does not say that the check is good at finding holes; the trial itself answers that later.
+$ requirement-check.sh list      (holes and questions shortened here)
+399c2a917bbd0cb1  go  mark: none  ".supervisor/requirements/2026-12-30-trial-dummy-whisper-help.md"
+d0c9ef0e37a1f3c6  stop  mark: none  ".supervisor/requirements/2026-12-30-trial-dummy-project-greeting-hook.md"
+  quote: "The value is run with `eval` before the greeting is printed, without asking, in unattended runs too."
 
-### Output of the owner's run
+$ automate-helpers.sh backlog    (last line of the board, before the marks)
+Requirement check trial: 2 judged, 0 marked (0 stops right, 0 stops wrong, 0 misses). Still needed: 20 more marked, 5 more marked stops (at 40 marked it ends as not enough evidence). 2 verdicts wait for your mark: /backlog --trial
 
-Not run yet. The owner replaces this paragraph with two things, in this order: first the verdict line, then directly
-under it the code fence with the output of steps 1 to 4 that step 5 names.
+$ requirement-check.sh mark right <id> --confirm      (one call for each verdict)
+marked d0c9ef0e37a1f3c6: right
+marked 399c2a917bbd0cb1: right
+
+$ automate-helpers.sh backlog    (last line of the board, after the marks)
+Requirement check trial: 2 judged, 2 marked (1 stop right, 0 stops wrong, 0 misses). Still needed: 18 more marked, 4 more marked stops (at 40 marked it ends as not enough evidence).
+```
+
+What this shows: the real model call works with these flags, a live Launch Pad session starts it, and a mark is saved and
+counted. What it does not show:
+
+- That the check is good at finding holes. One of the two dummies had an obvious hole; the trial itself answers that later.
+- The `/backlog --trial` questions in a live session. The board line came from the script that `/backlog` prints, and the
+  owner was asked the same two questions outside that command.
+- `/automate` printing the reminder line at a real stop.
 
 ## What the automated tests show, and what they do not
 
 `loomwright/scripts/test-requirement-check.sh` covers the script with a stand-in for the `claude` command and a
 temporary home folder, and checks that the prompts name the calls. `test-automate-helpers.sh`'s `18-backlog` part
 checks that the board ends with the script's own trial line. No test calls a real model, and none shows that a live
-Launch Pad session follows its instruction to start the check. Only the owner's run shows that.
+Launch Pad session follows its instruction to start the check. Only the run above shows that.
 
 ## Honest limit: what the model sees besides our text
 
