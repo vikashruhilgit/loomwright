@@ -74,6 +74,11 @@
 #   (EM) `# run-self-tests: early`: --select-marked early prints the marked subset in input order and
 #        runs nothing; in a default run the marker is inert (the test stays concurrent); a test
 #        marked both early and serial ⇒ exit 1, named (default run and --select-marked)
+#   (LT) the plugin root the tests share must not change during a run (a fixture plugin root): a test that
+#        adds a file there and removes it again ⇒ exit 1 under SELF_TEST_LIVE_TREE=fail, naming the folder
+#        and that test; GITHUB_ACTIONS=true alone ⇒ the same; `warn` ⇒ exit 0 with the same report; a test
+#        that writes only its own temp dir ⇒ exit 0, no report; any other value ⇒ exit 1;
+#        MUTATION CONTROL: a runner copy without the worker's find ⇒ the writer goes unseen
 #
 # Admission sandbox: every runner call here takes its ci-slot.sh slot from a sandboxed pool and
 # machine list, with a fixture load reader, so neither a real holder nor a loaded machine holds it.
@@ -697,6 +702,32 @@ sel="$(bash "$RUNNER" --select-marked early "$T/em-both.sh" 2>&1)"; rc=$?
 bash "$RUNNER" --select-marked bogus "$T/pass1.sh" > "$T/emu.out" 2>&1; rc=$?
 [ "$rc" -eq 1 ] && grep -q "usage: run-self-tests.sh --select-marked" "$T/emu.out" && ok "(EM) an unknown marker name is a usage error" \
   || no "(EM) unknown marker: rc=$rc: $(cat "$T/emu.out")"
+
+echo "== (LT) a test that writes into the shared plugin root fails the run, even when it cleans up =="
+LT="$T/lt"; LS="$LT/loomwright/scripts"; mkdir -p "$LS/sub" "$LT/loomwright/.claude-plugin"; git init -q "$LT"
+printf '{"name":"fixture"}\n' > "$LT/loomwright/.claude-plugin/plugin.json"
+cp "$RUNNER" "$HERE/hermetic-test-env.sh" "$HERE/ci-slot.sh" "$HERE/machine-load.sh" "$LS/"
+printf '%s\n' 'd="$(cd "$(dirname "$0")" && pwd)/sub"; sleep 0.2; echo x > "$d/stray"; rm -f "$d/stray"' > "$LS/test-writer.sh"
+printf '%s\n' 't="$(mktemp -d)"; echo x > "$t/own"; rm -rf "$t"' > "$LS/test-clean.sh"
+# lt <mode> <github> <runner> <test...> — one serial run; output in $T/lt.out
+lt() { local m="$1" g="$2" r="$3"; shift 3; SELF_TEST_LIVE_TREE="$m" GITHUB_ACTIONS="$g" SELF_TEST_JOBS=1 bash "$r" "$@" > "$T/lt.out" 2>&1; }
+lt_named() { grep -q "LIVE TREE CHANGED ($1)" "$T/lt.out" && grep -q "loomwright/scripts/sub — while running:" "$T/lt.out" \
+  && [ "$(grep -c '^    .*test-writer\.sh$' "$T/lt.out")" = 1 ] && ! grep -q '^    .*test-clean\.sh$' "$T/lt.out"; }
+lt fail "" "$LS/run-self-tests.sh" "$LS/test-clean.sh" "$LS/test-writer.sh"; rc=$?
+[ "$rc" -eq 1 ] && lt_named fail && ok "(LT) a file added and removed again ⇒ exit 1, the folder and the one test named" || no "(LT) fail: rc=$rc: $(cat "$T/lt.out")"
+lt "" true "$LS/run-self-tests.sh" "$LS/test-writer.sh"; rc=$?
+[ "$rc" -eq 1 ] && lt_named fail && ok "(LT) under GitHub Actions the default is fail" || no "(LT) CI default: rc=$rc: $(cat "$T/lt.out")"
+lt "" "" "$LS/run-self-tests.sh" "$LS/test-writer.sh"; rc=$?
+[ "$rc" -eq 0 ] && lt_named warn && ok "(LT) a local run reports it and stays green" || no "(LT) warn: rc=$rc: $(cat "$T/lt.out")"
+lt fail "" "$LS/run-self-tests.sh" "$LS/test-clean.sh"; rc=$?
+[ "$rc" -eq 0 ] && ! grep -q "LIVE TREE" "$T/lt.out" && ok "(LT) a test that writes only its own temp dir ⇒ exit 0, no report" || no "(LT) clean: rc=$rc: $(cat "$T/lt.out")"
+lt maybe "" "$LS/run-self-tests.sh" "$LS/test-clean.sh"; rc=$?
+[ "$rc" -eq 1 ] && grep -q "SELF_TEST_LIVE_TREE must be fail or warn" "$T/lt.out" && ok "(LT) an unknown value ⇒ exit 1" || no "(LT) value: rc=$rc: $(cat "$T/lt.out")"
+awk '/^  find "\$SELF_TEST_LIVE_ROOT" -newer/ { print "  :"; next } { print }' "$RUNNER" > "$LS/mutant-runner.sh"
+if ! cmp -s "$RUNNER" "$LS/mutant-runner.sh" && bash -n "$LS/mutant-runner.sh"; then
+  lt fail "" "$LS/mutant-runner.sh" "$LS/test-writer.sh"; rc=$?
+  [ "$rc" -eq 0 ] && ok "(LT) MUTATION CONTROL: without the worker's find the writer goes unseen (the leg is falsifiable)" || no "(LT) mutant: rc=$rc: $(cat "$T/lt.out")"
+else no "(LT) MUTATION CONTROL invalid (did not apply)"; fi
 
 echo
 echo "test-run-self-tests: $pass passed, $fail failed"

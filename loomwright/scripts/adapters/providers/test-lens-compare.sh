@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # test-lens-compare.sh — stub-backed self-tests for lens-compare.sh. Mirrors
 # test-lens-run.sh's stub-on-PATH convention (own provider-table entries,
-# written at test start, removed in this test's own EXIT trap, named per run
-# via RUN_TAG so two concurrent runs in one checkout never share or delete
-# each other's entry). lens-run.sh's
+# written beside a scratch copy of the plugin scripts, never into the
+# checkout). lens-run.sh's
 # OWN mechanics (sandbox isolation, mutation detection, timeout) are already
 # covered by test-lens-run.sh; this suite only exercises lens-compare.sh's
 # OWN logic — argument parsing and the agree/only-A/only-B set computation —
@@ -41,12 +40,18 @@ if [ ! -f "$COMPARE" ]; then
 fi
 
 TMP="$(mktemp -d)"
+# From here on HERE is a scratch copy of the providers folder: this suite writes provider files beside the
+# script it runs, and never into the checkout (plugin-copy-lib.sh says why).
+. "$HERE/../../plugin-copy-lib.sh"
+SCRIPTS="$(plugin_scripts_copy "$TMP/plugin")" || { echo "test-lens-compare.sh: could not copy the plugin scripts"; echo "RESULT: 0 passed, 1 failed"; rm -rf "$TMP"; exit 1; }
+HERE="$SCRIPTS/adapters/providers"
+COMPARE="$HERE/lens-compare.sh"
 RUN_TAG="$$"   # digits only — passes lens-run.sh's provider-name allowlist
 PROVIDER_X_NAME="teststubx$RUN_TAG"
 PROVIDER_Y_NAME="teststuby$RUN_TAG"
 PROVIDER_X_FILE="$HERE/provider-$PROVIDER_X_NAME.sh"
 PROVIDER_Y_FILE="$HERE/provider-$PROVIDER_Y_NAME.sh"
-cleanup() { rm -rf "$TMP"; rm -f "$PROVIDER_X_FILE" "$PROVIDER_Y_FILE"; }
+cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
 # ---- scratch HOME + scratch repo (pinned slug) + grants ---------------------

@@ -114,13 +114,16 @@ fi
 
 TMP="$(mktemp -d)"
 TMP="$(cd "$TMP" && pwd -P)"
+# From here on HERE is a scratch copy of the providers folder: this suite writes provider files beside the
+# script it runs, and never into the checkout (plugin-copy-lib.sh says why).
+. "$HERE/../../plugin-copy-lib.sh"
+SCRIPTS="$(plugin_scripts_copy "$TMP/plugin")" || { echo "test-write-run.sh: could not copy the plugin scripts"; echo "RESULT: 0 passed, 1 failed"; rm -rf "$TMP"; exit 1; }
+HERE="$SCRIPTS/adapters/providers"
+WRITE="$HERE/write-run.sh"
 RUN_TAG="$$"
 CLI="loomwright-test-write-cli-$RUN_TAG"
 P_MAIN="teststub$RUN_TAG"
-# Digits only, so every transient file matches the `provider-teststub<digits>.sh`
-# shape a concurrent test-setup-providers.sh tolerates. The 8-digit suffixes make
-# a name longer than any pid and differ from each other in the last digit, so no
-# two concurrent runs can produce the same name.
+# Digits only, so every name passes write-run.sh's provider-name allowlist.
 P_NP="teststub${RUN_TAG}99000001"
 P_NG="teststub${RUN_TAG}99000002"
 P_HF="teststub${RUN_TAG}99000003"
@@ -171,7 +174,6 @@ cleanup() {
   reap_runners
   chmod -R u+rwx "$TMP" 2>/dev/null
   rm -rf "$TMP"
-  rm -f "$F_MAIN" "$F_NP" "$F_NG" "$F_HF" "$F_US"
 }
 trap cleanup EXIT
 trap 'exit 130' INT
