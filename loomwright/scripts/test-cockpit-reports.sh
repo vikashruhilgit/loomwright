@@ -19,7 +19,7 @@
 #   (H)  a report declared host_mode_safe: true leaves `git status --porcelain --ignored` unchanged
 #   (I)  a report that declares needs_input is run with each placeholder filled: `<runfile>` with a seeded parent run
 #        file in the scratch checkout (created before the first such report runs, so H still compares that report's
-#        own before and after); any other placeholder has no test value and fails
+#        own before and after), `<prs>` with two PR numbers; any other placeholder has no test value and fails
 #   (A)  each action's args, its placeholders filled with a path that is not a run file and dummy values, are
 #        accepted by the script's own parser (no usage error, exit 2) and write nothing in the checkout
 # Hermetic except for what the reports read themselves (the process table, the disks); no network is needed —
@@ -105,6 +105,7 @@ while [ "$i" -lt "$nrep" ]; do
   while IFS= read -r a; do
     case "$a" in
       "<runfile>") [ -f "$seedrun" ] || seed_run; args+=("$seedrun") ;;
+      "<prs>") args+=("7,8") ;;
       "<"*">") unfilled="$unfilled $a"; args+=("$a") ;;
       *) args+=("$a") ;;
     esac
