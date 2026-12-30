@@ -83,9 +83,11 @@
 /backlog --state <s>           # filter rows; totals stay whole-tree
 /backlog --unknown             # unknown / brief_shipped items with a suggested fix
 /backlog --verify [<item>...]  # owner-gated: propose, ask per item (BL-VERIFY / BL-CONFLICT), stamp only approved items
+/backlog --trial [<item>]      # owner-gated: mark the requirement check's verdicts (BL-TSTOP / BL-TREST / BL-TONE)
+/backlog --trial on|off        # owner only: switch that record-only trial for this repository
 ```
 
-**Writes:** nothing, except `--verify`'s per-item owner-approved stamps through `automate-helpers.sh backlog-stamp --confirm`. In branch mode each stamp first pulls the metadata branch (an item already done there is refused) and then publishes its one file through `meta-publish` (a `meta-sync.sh push` of that path). When it cannot ask (a subagent, or a non-interactive session), `--verify` lists its proposals and stamps nothing (`verify_requires_owner`).
+**Writes:** nothing, except `--verify`'s per-item owner-approved stamps through `automate-helpers.sh backlog-stamp --confirm`. In branch mode each stamp first pulls the metadata branch (an item already done there is refused) and then publishes its one file through `meta-publish` (a `meta-sync.sh push` of that path). When it cannot ask (a subagent, or a non-interactive session), `--verify` lists its proposals and stamps nothing (`verify_requires_owner`). `--trial` writes only the owner's marks and the on/off setting, both under the user's home and never in the checkout; when it cannot ask it lists the verdicts and marks nothing (`trial_marks_require_owner`), and it does not switch the trial (`trial_switch_requires_owner`).
 
 **Learn More:** see `loomwright/commands/backlog.md`; the states and their precedence are defined once in the header of `loomwright/scripts/automate-helpers.d/backlog.sh`.
 

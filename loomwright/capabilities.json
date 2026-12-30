@@ -583,6 +583,17 @@
           "why": "egress"
         },
         {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
+          "why": "user_settings"
+        },
+        {
           "script": "scripts/review-heal-next-step.sh",
           "why": "egress"
         },
@@ -645,6 +656,7 @@
         "scripts/launch-pad-phase.sh",
         "scripts/read-rules.sh",
         "scripts/read-token-ledger.sh",
+        "scripts/requirement-check.sh",
         "scripts/resolve-base-branch.sh",
         "scripts/resolve-routing.sh",
         "scripts/review-heal-next-step.sh",
@@ -672,6 +684,17 @@
         {
           "script": "scripts/dispatch-pr-review.sh",
           "why": "egress"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
+          "why": "user_settings"
         },
         {
           "script": "scripts/send-webhook.sh",
@@ -715,6 +738,7 @@
         "scripts/read-rules.sh",
         "scripts/read-token-ledger.sh",
         "scripts/reconcile-resume-state.sh",
+        "scripts/requirement-check.sh",
         "scripts/resolve-base-branch.sh",
         "scripts/resolve-routing.sh",
         "scripts/run-lock.sh",
@@ -748,6 +772,17 @@
         },
         {
           "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
+          "why": "user_settings"
+        },
+        {
+          "except": [
             "check",
             "mode"
           ],
@@ -768,6 +803,7 @@
       "effect_by": {
         "--json": "read",
         "--state": "read",
+        "--trial": "local-write",
         "--unknown": "read",
         "default": "read"
       },
@@ -776,6 +812,7 @@
         "--json",
         "--offline",
         "--state",
+        "--trial",
         "--unknown",
         "--verify"
       ],
@@ -790,6 +827,7 @@
       "scripts": [
         "scripts/automate-helpers.sh",
         "scripts/meta-sync.sh",
+        "scripts/requirement-check.sh",
         "scripts/setup-memory.sh"
       ],
       "scripts_by": {},
@@ -998,6 +1036,17 @@
         {
           "script": "scripts/automate-lanes.sh",
           "why": "memory_branch"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
+          "why": "user_settings"
         }
       ],
       "description": "Prepare a raw goal for autonomous Supervisor execution with codebase analysis, environment validation, file impact estimation, and save to jobs folder",
@@ -1027,7 +1076,8 @@
         "scripts/gate-auto.sh",
         "scripts/launch-pad-phase.sh",
         "scripts/plan-review-cap.sh",
-        "scripts/read-rules.sh"
+        "scripts/read-rules.sh",
+        "scripts/requirement-check.sh"
       ],
       "scripts_by": {},
       "subcommands": []

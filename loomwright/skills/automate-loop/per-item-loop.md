@@ -63,6 +63,8 @@ Every park (`awaiting_merge`, `ready_for_release`, `escalated`, `rate_limit`, `d
 
 **Auto-answered gates at every stop.** At every park and at the run's end (a `park` instruction, or a `done` whose `status` is not `running`), the loop runs `gate-auto.sh list <runfile>` (read-only) and prints its output verbatim in the report the owner reads: one `Auto-answered gates (<n>):` block with a row per `auto-answered` `## Progress` line of the run (code, label, reason, item). A run with no auto-answer prints nothing, so no block appears. `auto-escalated` lines are not listed: each of those gates was asked.
 
+**Requirement check trial at every stop.** At the same stops, right after that block, the loop runs `requirement-check.sh note` (read-only, always exits 0) and prints its output verbatim: one line with the number of verdicts that wait for the owner's mark, or the finished trial's answer. It names no requirement and no hole. It prints nothing when the trial is off or has nothing for the owner, so no line appears. It never changes a park, a status or a gate, and the loop never marks a verdict or switches the trial.
+
 ### Brief-repair at RECONCILE and SYNC (merge-evidenced lifecycle repair)
 
 `automate-helpers.sh brief-repair <item> <pr_url>` (§1.5) runs as step 2 of `closeout` at both seams — RECONCILE's `closeout` and SYNC's `closeout … --no-trail` — and its one output line lands in `## Progress` verbatim. It repairs only on a forge `MERGED` read, through `reconcile-jobs.sh --repair --evidence <item>=<pr_url>` (the one mover; an ambiguous match repairs nothing).

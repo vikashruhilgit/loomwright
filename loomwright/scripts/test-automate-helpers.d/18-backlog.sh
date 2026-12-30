@@ -27,6 +27,23 @@ bl_is "BL4 an unknown --state exits 1 with nothing on stdout" "$BL_RC|$BL_OUT" "
 bl_run "$H" backlog --root "$T0"
 bl_is "BL4 the table's totals line adds up and the header says github: verified" \
   "$(grep -c '^totals: .* = 24 of 24 items$' <<<"$BL_OUT") $(head -n1 <<<"$BL_OUT")" "1 backlog: 24 items — github: verified — right-size: ok"
+# the requirement check trial's line: the last line of the text board only, and only while the trial is on. The tree
+# gets an origin and the leg its own HOME, where the trial is switched on for that origin; no model is called.
+TR="$(bl_tree tr)"; git init -q "$TR"; git -C "$TR" remote add origin https://github.com/acme/widgets.git
+BL_TH="$BL/trial-home"; mkdir -p "$BL_TH"
+bl_run "$H" backlog --root "$TR"; BL_TOFF="$BL_OUT"
+HOME="$BL_TH" bash "$HERE/requirement-check.sh" on --root "$TR" --confirm >/dev/null 2>&1 || no "BL4 the trial could not be turned on in the fixture home"
+BL_TLINE="$(HOME="$BL_TH" bash "$HERE/requirement-check.sh" line --root "$TR")"
+bl_trial() { HOME="$BL_TH" bl_run "$1" backlog --root "$TR"; tail -n 1 <<<"$BL_OUT"; }
+bl_is "BL4 with the trial on, the board ends with the script's own trial line" "$(bl_trial "$H")" "${BL_TLINE:-no line}"
+HOME="$BL_TH" bl_run "$H" backlog --root "$TR"
+bl_is "BL4 the trial line is the only change to the text board" "$(sed '$d' <<<"$BL_OUT")" "$BL_TOFF"
+for g in --json --unknown "--verify-list --json"; do
+  bl_run "$H" backlog $g --root "$TR"; BL_TWANT="$BL_OUT"
+  HOME="$BL_TH" bl_run "$H" backlog $g --root "$TR"
+  bl_is "BL4 backlog $g is the same with the trial on" "$BL_OUT" "$BL_TWANT"
+done
+bl_mut_check "pin: the board no longer calls the trial line" '  bash "$_BL_HERE/requirement-check.sh" line' __DELETE__ bl_trial "$BL_TLINE"
 bl_use() { bl_run "$H" "$@" --root "$T0"; printf '%s|%s' "$BL_RC" "$BL_OUT"; }
 bl_is "BL4 usage errors exit 1 with nothing on stdout: --unknown with --verify-list, a stray argument, an unknown flag, a missing named item, two items to item-state" \
   "$(bl_use backlog --unknown --verify-list) $(bl_use backlog bl/14-open) $(bl_use backlog --bogus) $(bl_use backlog --verify-list bl/nope) $(bl_use item-state bl/14-open bl/15-unknown)" "1| 1| 1| 1| 1|"
