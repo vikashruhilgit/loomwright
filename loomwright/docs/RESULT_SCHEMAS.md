@@ -147,6 +147,10 @@ See [result-schemas/per-item-tokens-json.md](result-schemas/per-item-tokens-json
 
 See [result-schemas/run-steps-json.md](result-schemas/run-steps-json.md).
 
+## REQUIREMENT_CHECK_JSON
+
+See [result-schemas/requirement-check-json.md](result-schemas/requirement-check-json.md).
+
 ## MERGE_OVERLAP_JSON
 
 See [result-schemas/merge-overlap-json.md](result-schemas/merge-overlap-json.md).
