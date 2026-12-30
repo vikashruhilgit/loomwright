@@ -591,6 +591,17 @@
             "tally"
           ],
           "script": "scripts/requirement-check.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
           "why": "user_settings"
         },
         {
@@ -694,6 +705,17 @@
             "tally"
           ],
           "script": "scripts/requirement-check.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
           "why": "user_settings"
         },
         {
@@ -769,6 +791,17 @@
         {
           "script": "scripts/meta-sync.sh",
           "why": "memory_branch"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
+          "why": "egress"
         },
         {
           "except": [
@@ -1036,6 +1069,17 @@
         {
           "script": "scripts/automate-lanes.sh",
           "why": "memory_branch"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
+          "why": "egress"
         },
         {
           "except": [

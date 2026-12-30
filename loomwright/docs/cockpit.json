@@ -1507,7 +1507,8 @@
     },
     "requirement-check.sh": {
       "why": [
-        "user_settings"
+        "user_settings",
+        "egress"
       ],
       "except": [
         "line",
