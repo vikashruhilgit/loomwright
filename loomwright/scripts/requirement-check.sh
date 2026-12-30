@@ -31,6 +31,10 @@
 #                               Several ids only for `right`, and only when none is a stop. A later mark replaces
 #                               the earlier one. A record without a valid verdict cannot be marked.
 #   tally [--json]              A fresh count of the records on every call; no count is stored.
+#                               With --json it is the `requirement-check` report of docs/cockpit.json: counts and
+#                               status only, never verdict text, a requirement name or a hole. It always exits 0;
+#                               with no count to give, `status` is `unavailable` or `unreadable`, the only other key
+#                               is `schema_version`. docs/result-schemas/requirement-check-json.md.
 #   line                        The one /backlog line. Nothing when the trial is off. Always exits 0.
 #   note                        For reports: at most one line, a count of waiting verdicts or the final answer.
 #                               Never verdict text, a requirement name or a hole. Always exits 0.
@@ -597,14 +601,23 @@ cmd_list() {
   fi
 }
 
+# tally_none <status> <why> — there is no count: a host reads that as a word, never as a 0. Without --json a refusal.
+tally_none() {
+  [ "$A_JSON" = 1 ] || refuse "$2"
+  printf '{"schema_version": 1, "status": "%s"}\n' "$1"
+  exit 0
+}
+
 cmd_tally() {
   local t trial
   rc_read_args tally "$@"
-  rc_context "$A_ROOT" || refuse "$RC_WHY"
+  rc_context "$A_ROOT" || tally_none unavailable "$RC_WHY"
   trial="$(rc_trial)"
-  t="$(rc_records | rc_jq -c tally)" && [ -n "$t" ] || refuse "the records could not be read"
+  # a folder that cannot be listed looks empty, and would read as 0 records
+  if [ -e "$RC_DIR" ] && ! { [ -d "$RC_DIR" ] && [ -r "$RC_DIR" ] && [ -x "$RC_DIR" ]; }; then tally_none unreadable "the records could not be read"; fi
+  t="$(rc_records | rc_jq -c tally)" && [ -n "$t" ] || tally_none unreadable "the records could not be read"
   if [ "$A_JSON" = 1 ]; then
-    printf '%s' "$t" | jq --arg s "$RC_SLUG" --arg t "$trial" '{schema_version: 1, repo: $s, trial: $t} + .'
+    printf '%s' "$t" | jq --arg s "$RC_SLUG" --arg t "$trial" '{schema_version: 1, status: "ok", repo: $s, trial: $t} + .'
   else
     case "$trial" in
       on) ;;

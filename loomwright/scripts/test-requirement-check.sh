@@ -499,12 +499,20 @@ c_safe() { # what start, line and note do when nothing works; the other readers 
   git -C "$R" remote remove origin
   out="$(rq "$s" start "$REQ" 2>&1)"; is "$?|$out" "0|" "start without an origin"
   refused "$s" "on without an origin" on --confirm; refused "$s" "tally without an origin" tally; refused "$s" "list without an origin" list --json
+  out="$(rq "$s" tally --json 2>&1)"; is "$?|$(printf '%s' "$out" | jq -c .)" '0|{"schema_version":1,"status":"unavailable"}' "the report without an origin"
+  out="$(PATH="$C/nojq" rq "$s" tally --json 2>&1)"; is "$?|$(printf '%s' "$out" | jq -c .)" '0|{"schema_version":1,"status":"unavailable"}' "the report without jq"
   rq "$s" bogus >/dev/null 2>&1; is "$?" 2 "an unknown subcommand"
 }
 c_corrupt() { # a record that cannot be read costs only itself, and is named
   local s="$1"
   fresh; turn_on "$s"; versions "$s"; plant 2 go right; printf '{"id":' >"$DIR/00000000000000aa.json"; printf '{}\n' >"$DIR/00000000000000ab.json"
   is "$(tj "$s" '[.judged, .marked, .unreadable] | join(" ")')" "2 2 2" "the count"
+  is "$(tj "$s" '[.status, .trial] | join(" ")')" "ok on" "the report's status"
+  is "$(rq "$s" tally --json | grep -c "$REQ")" 0 "a requirement's name in the report"
+  if [ "$(id -u)" != 0 ]; then # root reads every folder
+    chmod 000 "$DIR"; is "$(tj "$s" .)" '{"schema_version":1,"status":"unreadable"}' "a store that cannot be listed"
+    refused "$s" "a store that cannot be listed" tally; chmod 700 "$DIR"
+  fi
   has "$(rq "$s" line)" "2 records could not be read" || bad "the line hides them"
   refused "$s" "marking an unreadable record" mark right 00000000000000aa --confirm
 }

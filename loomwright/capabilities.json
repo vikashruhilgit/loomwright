@@ -591,6 +591,17 @@
             "tally"
           ],
           "script": "scripts/requirement-check.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
           "why": "user_settings"
         },
         {
@@ -694,6 +705,17 @@
             "tally"
           ],
           "script": "scripts/requirement-check.sh",
+          "why": "egress"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
           "why": "user_settings"
         },
         {
@@ -769,6 +791,17 @@
         {
           "script": "scripts/meta-sync.sh",
           "why": "memory_branch"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
+          "why": "egress"
         },
         {
           "except": [
@@ -1036,6 +1069,17 @@
         {
           "script": "scripts/automate-lanes.sh",
           "why": "memory_branch"
+        },
+        {
+          "except": [
+            "line",
+            "list",
+            "note",
+            "start",
+            "tally"
+          ],
+          "script": "scripts/requirement-check.sh",
+          "why": "egress"
         },
         {
           "except": [
@@ -2601,6 +2645,18 @@
     },
     {
       "args": [
+        "tally",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "requirement-check",
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/requirement-check.sh",
+      "typical_seconds": 1
+    },
+    {
+      "args": [
         "--json"
       ],
       "host_mode_safe": true,
@@ -2757,6 +2813,10 @@
     },
     {
       "name": "REPLAY_EVAL_RESULT",
+      "schema_version": 1
+    },
+    {
+      "name": "REQUIREMENT_CHECK_JSON",
       "schema_version": 1
     },
     {
