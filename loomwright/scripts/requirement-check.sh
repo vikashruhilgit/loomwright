@@ -280,6 +280,8 @@ def row_text:
 # rc_records — {"records": […], "unreadable": <files that hold no valid record>} from the record folder.
 rc_records() {
   local f prog='map(select(rec_ok)) | {records: ., unreadable: ($n - length)}'
+  # a folder that cannot be listed looks empty, and would read as 0 records: every reader says so instead
+  if [ -e "$RC_DIR" ] && ! { [ -d "$RC_DIR" ] && [ -r "$RC_DIR" ] && [ -x "$RC_DIR" ]; }; then return 1; fi
   set -- "$RC_DIR"/*.json
   if [ ! -e "$1" ]; then printf '{"records":[],"unreadable":0}'; return 0; fi
   rc_jq -cs --argjson n "$#" "$prog" "$@" 2>/dev/null && return 0
@@ -613,8 +615,6 @@ cmd_tally() {
   rc_read_args tally "$@"
   rc_context "$A_ROOT" || tally_none unavailable "$RC_WHY"
   trial="$(rc_trial)"
-  # a folder that cannot be listed looks empty, and would read as 0 records
-  if [ -e "$RC_DIR" ] && ! { [ -d "$RC_DIR" ] && [ -r "$RC_DIR" ] && [ -x "$RC_DIR" ]; }; then tally_none unreadable "the records could not be read"; fi
   t="$(rc_records | rc_jq -c tally)" && [ -n "$t" ] || tally_none unreadable "the records could not be read"
   if [ "$A_JSON" = 1 ]; then
     printf '%s' "$t" | jq --arg s "$RC_SLUG" --arg t "$trial" '{schema_version: 1, status: "ok", repo: $s, trial: $t} + .'

@@ -511,7 +511,9 @@ c_corrupt() { # a record that cannot be read costs only itself, and is named
   is "$(rq "$s" tally --json | grep -c "$REQ")" 0 "a requirement's name in the report"
   if [ "$(id -u)" != 0 ]; then # root reads every folder
     chmod 000 "$DIR"; is "$(tj "$s" .)" '{"schema_version":1,"status":"unreadable"}' "a store that cannot be listed"
-    refused "$s" "a store that cannot be listed" tally; chmod 700 "$DIR"
+    refused "$s" "a store that cannot be listed" tally; refused "$s" "the list of such a store" list --json
+    for v in line note; do is "$(rq "$s" $v)" "Requirement check trial: the records could not be read." "$v on such a store"; done
+    chmod 700 "$DIR"
   fi
   has "$(rq "$s" line)" "2 records could not be read" || bad "the line hides them"
   refused "$s" "marking an unreadable record" mark right 00000000000000aa --confirm
