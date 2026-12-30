@@ -639,6 +639,22 @@ if [ -s "$SH/loomwright/scripts/run-mut.sh" ] && ! cmp -s "$SHR" "$SH/loomwright
     || ok "(SH) MUTATION CONTROL: a split that drops one test fails the union check"
 else no "(SH) MUTATION CONTROL: mutant not built"; fi
 
+echo "== (SC) ci.yml names one shard count everywhere =="
+shard_counts() {  # shard_counts <ci.yml> — "<matrix size, 0 unless it is 1..n> <N of --shard k/N> <SHARDS>"
+  awk '
+    /^        shard: \[/ { l = $0; gsub(/.*\[|\].*/, "", l); m = split(l, a, /, */); for (i = 1; i <= m; i++) if (a[i] != i) m = 0 }
+    /^        run: bash .*run-self-tests\.sh --shard / { n = $0; sub(/.*\//, "", n) }
+    /^          SHARDS: "/ { s = $2; gsub(/"/, "", s) }
+    END { print m + 0, n + 0, s + 0 }' "$1"
+}
+read -r sc_m sc_n sc_s < <(shard_counts "$CI_YML")
+[ "$sc_m" -gt 0 ] && [ "$sc_m" = "$sc_n" ] && [ "$sc_m" = "$sc_s" ] && ok "(SC) matrix, --shard k/N and SHARDS agree ($sc_m)" \
+  || no "(SC) shard counts disagree: matrix=$sc_m --shard=$sc_n SHARDS=$sc_s"
+# MUTATION CONTROL: one of the three left behind.
+sed 's/^          SHARDS: ".*"/          SHARDS: "99"/' "$CI_YML" > "$T/sc.yml"
+read -r mc_m mc_n mc_s < <(shard_counts "$T/sc.yml")
+[ "$mc_m" = "$sc_m" ] && [ "$mc_s" = 99 ] && ok "(SC) MUTATION CONTROL: a SHARDS left behind is seen" || no "(SC) MUTATION CONTROL: $mc_m $mc_n $mc_s"
+
 echo "== (AG) ci.yml's aggregating ci job fails closed =="
 awk '/- name: Aggregate static \+ every shard/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r && !/^          / && NF { exit }' "$CI_YML" > "$T/agg.sh"
 AGT="$T/agg-temp"; AGM="$T/agg-m"

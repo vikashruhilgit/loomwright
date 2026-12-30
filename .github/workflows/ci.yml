@@ -313,30 +313,30 @@ jobs:
 
   suite:
     runs-on: ubuntu-latest
-    # Each shard is ~1/3 of the suite's weight (the total is the sum of
+    # Six shards, so the slowest one ends about when the `static` job does; more would only wait for it.
+    # Each is ~1/6 of the suite's weight (the total is the sum of
     # loomwright/scripts/fixtures/self-test-weights.tsv; read it there, never restate it here) with
-    # a floor of the longest single test in that same weights file (read it there too, never restate
-    # it here). CI measured the shards at ~12-17 min (run 48795698162; ~7-16 min on main in run
-    # 48774489568). The cap is the
-    # backstop for anything outside run-self-tests.sh's per-test watchdog (SELF_TEST_TIMEOUT 900 s,
-    # unstretched here: SELF_TEST_TIMEOUT_STRETCH=1 below).
+    # a floor of the longest single test in that same weights file. The count is written in three places
+    # (the matrix, `--shard k/N`, SHARDS below); test-run-self-tests.sh fails when they disagree.
+    # The cap is the backstop for anything outside run-self-tests.sh's per-test watchdog
+    # (SELF_TEST_TIMEOUT 900 s, unstretched here: SELF_TEST_TIMEOUT_STRETCH=1 below).
     # No test is `serial` any more (iq02 T06), so hangs overlap inside the concurrent batch: one
-    # 900 s (15 min) watchdog window + a ~17 min shard + setup fits in 40.
+    # 900 s (15 min) watchdog window + a ~12 min shard + setup fits in 40.
     timeout-minutes: 40
     strategy:
       # Every shard reports even when one is red: the `ci` job needs ALL manifests to name each test.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Run deterministic self-test suite, shard ${{ matrix.shard }}/3 (hard gate)
+      - name: Run deterministic self-test suite, shard ${{ matrix.shard }}/6 (hard gate)
         # Runs ONE shard of the WHOLE suite as a hard gate, CONCURRENTLY (one test per vCPU): the
         # shard is a deterministic greedy split of every test-*.sh and adapters/*/test-*.sh by the
         # committed weights — future tests are auto-included (default weight), anti-drift — and the
-        # union of the three shards is the whole suite (test-run-self-tests.sh pins it). Every
+        # union of the shards is the whole suite (test-run-self-tests.sh pins it). Every
         # failure's full log is printed and the step fails. The manifest (each test + its rc) is
         # what the `ci` job checks for a missing or duplicated test.
         # SELF_TEST_TIMEOUT_STRETCH=1: the runner is dedicated (its load is this pool alone), and the
@@ -345,7 +345,7 @@ jobs:
         env:
           SELF_TEST_MANIFEST: ${{ runner.temp }}/self-test-manifest.tsv
           SELF_TEST_TIMEOUT_STRETCH: 1
-        run: bash loomwright/scripts/run-self-tests.sh --shard ${{ matrix.shard }}/3
+        run: bash loomwright/scripts/run-self-tests.sh --shard ${{ matrix.shard }}/6
 
       - name: Upload this shard's result manifest
         if: always()
@@ -382,7 +382,7 @@ jobs:
           STATIC_RESULT: ${{ needs.static.result }}
           SUITE_RESULT: ${{ needs.suite.result }}
           MDIR: ${{ runner.temp }}/manifests
-          SHARDS: "3"
+          SHARDS: "6"
         run: |
           set -euo pipefail
           bad=0
