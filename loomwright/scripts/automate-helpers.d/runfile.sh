@@ -308,7 +308,7 @@ CURRENT_STATUS_ENUM=" running awaiting_merge ready_for_release escalated failed 
 # config-integrity.sh's refusing statuses (its header STATUSES block is the authority) plus `null` — the
 # values `current-set --config-integrity` accepts
 CURRENT_CONFIG_INTEGRITY_ENUM=" unreadable cli_below_min hooks_not_loaded drift null "
-CURRENT_PAUSE_ENUM=" awaiting_merge ready_for_release awaiting_go escalated limit_reached resume_ambiguous rate_limit drain_died token_ceiling run_lock_held meta_unreachable trail_pr_open closeout_leftover scope_hold claimed claim_unreadable budget_deferred config_integrity_refused live_lane phase_relay_unavailable no_pr_stop load_hold null "
+CURRENT_PAUSE_ENUM=" awaiting_merge ready_for_release awaiting_go escalated limit_reached resume_ambiguous rate_limit drain_died token_ceiling run_lock_held meta_unreachable trail_pr_open closeout_leftover scope_hold claimed claim_unreadable budget_deferred config_integrity_refused claimed_elsewhere live_lane phase_relay_unavailable no_pr_stop load_hold null "
 
 # _current_item_line <runfile> — the FIRST `- item: ` line inside `## Current`, or nothing.
 _current_item_line() {

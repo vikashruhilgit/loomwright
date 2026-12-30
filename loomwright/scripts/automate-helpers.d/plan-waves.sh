@@ -318,6 +318,9 @@ _pw_abandoned() {
   awk 'index($0, "## Status:") == 1 && index($0, "done_with_escalation — ABANDONED") { f = 1 } END { exit f ? 0 : 1 }' "$1" 2>/dev/null
 }
 
+# _pw_elsewhere <display> — `<done|building>\t<reason>` when another run finished or is building the item (2b).
+_pw_elsewhere() { PW_K="$1" awk -F '\t' '$1 == ENVIRON["PW_K"] { print $2 "\t" $3; exit }' "$_PW_TMP/elsewhere"; }
+
 # _pw_dep_state <abs path> — `done` | `never <skipped|abandoned>` | `notready <parked|proposed>` | `pending`.
 _pw_dep_state() {
   local f="$1" row
@@ -599,7 +602,7 @@ plan_waves() {
       !q { next }
       /^- \[ \] / { p = substr($0, 7); sub(/[ \t]+#.*$/, "", p); sub(/[ \t]+$/, "", p); print "U\t" p; next }
       /^- \[x\] / { p = substr($0, 7); m = "done"
-        if (index(p, "# skipped:")) m = "skipped"; else if (index(p, "# abandoned:")) m = "abandoned"
+        if (index(p, "# skipped:")) m = (p ~ /# skipped: (done in [A-Za-z0-9._-]+|stamped done)(, PR [0-9]+)?$/) ? "done" : "skipped"; else if (index(p, "# abandoned:")) m = "abandoned"
         sub(/[ \t]+#.*$/, "", p); sub(/[ \t]+$/, "", p); print "X\t" m "\t" p }
     ' "$input" > "$_PW_TMP/queue"
     while IFS="$(printf '\t')" read -r st a p; do
@@ -659,6 +662,16 @@ plan_waves() {
     n=$((n+1))
   done < "$_PW_TMP/plan"
 
+  # 2b. A run file in its own checkout: the items another run of this checkout finished or is building
+  #     (elsewhere.sh), as `<display>\t<done|building>\t<reason>`. A copy elsewhere (a dry fill) has no identity to
+  #     compare, so nothing is read. Items `waits` holds are left to the dependency rule below.
+  : > "$_PW_TMP/elsewhere"
+  if is_run_file "$input" && [ "$(_ew_run_root "$input")" = "$root" ]; then
+    mkdir "$_PW_TMP/ew"; cut -f1 "$_PW_TMP/plan" > "$_PW_TMP/ew/items"   # mkdir-ok: inside this call's own mktemp dir
+    [ ! -s "$_PW_TMP/ew/items" ] || _ew_judge "$root" "$(_pw_abs "$input")" "$_PW_TMP/ew/items" "$_PW_TMP/ew" \
+      | awk -F'\t' -v OFS='\t' '$1 == "done" || $1 == "building" { print $2, $1, $5 }' > "$_PW_TMP/elsewhere"
+  fi
+
   # 3. Dependencies: in-set edges (DEPJ, " j " list; ids in e.<i>) and out-of-set states (x.<i>).
   i=0
   while [ "$i" -lt "$n" ]; do
@@ -674,7 +687,9 @@ plan_waves() {
         a="$(_pw_resolve_dep "${ABS[i]}" "$id")" || _pw_fail "unknown dependency $id in ${DISP[i]}"
         j=0; k=-1
         while [ "$j" -lt "$n" ]; do [ "${ABS[j]}" = "$a" ] && { k=$j; break; }; j=$((j+1)); done
-        if [ "$k" -ge 0 ]; then
+        if [ "$k" -ge 0 ] && [ "$(_pw_elsewhere "${DISP[k]}" | cut -f1)" = done ]; then
+          printf 'done\t%s\n' "$id" >> "$_PW_TMP/x.$i"
+        elif [ "$k" -ge 0 ]; then
           DEPJ[i]="${DEPJ[i]}$k "; printf '%s\t%s\n' "$k" "$id" >> "$_PW_TMP/e.$i"
         else
           printf '%s\t%s\n' "$(_pw_dep_state "$a")" "$id" >> "$_PW_TMP/x.$i"
@@ -723,7 +738,8 @@ plan_waves() {
   fi
 
   # 5. Blocked (dependency order): an out-of-set dependency not merged-done, or a blocked in-set one.
-  i=0; while [ "$i" -lt "$n" ]; do BLK[i]=""; W[i]=0; i=$((i+1)); done
+  #    An item another run finished or is building (2b) is blocked with that reason, first.
+  i=0; while [ "$i" -lt "$n" ]; do BLK[i]="$(_pw_elsewhere "${DISP[i]}" | cut -f2)"; W[i]=0; i=$((i+1)); done
   while IFS= read -r i; do
     while IFS="$(printf '\t')" read -r st id; do
       [ -z "${BLK[i]}" ] || break

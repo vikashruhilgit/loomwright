@@ -804,6 +804,7 @@ backlog_stamp() {
       brief="${brief#"$root"/}"
       block="$(printf '\n<!-- loomwright:requirement-closeout -->\n## Status: %s\n- **Completed:** %s\n- **Brief:** %s\n' "$mode" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${brief:-unknown}")"
       while IFS= read -r a; do [ -n "$a" ] && block="$block"$'\n'"- **PR:** $a"; done <<<"$prs"
+      a="$(ew_version "$f")" && block="$block"$'\n'"- **Requirement version:** $a"
       [ "$mode" = done ] || block="$block"$'\n'"- **Owed:** $owed" ;;
     abandoned) block=$'\n'"## Status: done_with_escalation $em ABANDONED ($reason)" ;;
     kept-open) block=$'\n'"- **Kept open:** $date $em supersedes $sup" ;;

@@ -203,7 +203,7 @@ _ah_bundle() {
 }
 # _AH_HELP_SEGMENTS — the --help usage order: an explicit list, never a glob. A family name is that
 # family's `#:  ` block; an hdr-* name is the dispatcher header group its `#:@ <name>` line opens.
-_AH_HELP_SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta plan-waves right-size tier backlog followup owner-notes hdr-lanes"
+_AH_HELP_SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta elsewhere plan-waves right-size tier backlog followup owner-notes hdr-lanes"
 # _ah_usage [<dispatcher>] — print the `#:  ` usage lines of _ah_bundle's output as `  <line>`, one
 # segment at a time in _AH_HELP_SEGMENTS order. A line's segment is the family whose
 # `# >>> automate-helpers.d/<name>.sh` markers enclose it, else the dispatcher's open `#:@` group.
@@ -1925,6 +1925,9 @@ _ah_source escalation
 # >>> automate-helpers.d/meta.sh
 _ah_source meta
 # <<< automate-helpers.d/meta.sh
+# >>> automate-helpers.d/elsewhere.sh
+_ah_source elsewhere
+# <<< automate-helpers.d/elsewhere.sh
 # >>> automate-helpers.d/plan-waves.sh
 _ah_source plan-waves
 # <<< automate-helpers.d/plan-waves.sh
@@ -1977,6 +1980,9 @@ main() {
     meta-push-failed) meta_push_failed "$@" ;;
     meta-publish)    meta_publish "$@" ;;
     plan-waves)      plan_waves "$@" ;;
+    queue-elsewhere) queue_elsewhere "$@" ;;
+    requirement-version) requirement_version "$@" ;;
+    finish-record)   finish_record "$@" ;;
     right-size)      right_size "$@" ;;
     merge-items)     merge_items "$@" ;;
     tier)            tier_verdict "$@" ;;
