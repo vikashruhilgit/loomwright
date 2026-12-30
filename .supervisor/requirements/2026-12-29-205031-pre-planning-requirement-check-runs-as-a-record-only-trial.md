@@ -1,6 +1,7 @@
 # A pre-planning check reads each requirement and records its verdict, as a trial that stops nothing
 
-## Status: pending
+## Status: done
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1354
 
 **As a** plugin owner who lets runs plan and build requirements unattended,
 **I want** a separate check to read each requirement before it is planned and record whether it sees a security hole,
@@ -155,3 +156,9 @@ loomwright/docs/prompt-token-budgets.json
 loomwright/docs/ARCHITECTURE_CONTRACTS.md
 docs/evidence/pre-planning-requirement-check-trial.md
 changelog.d/
+
+<!-- loomwright:requirement-closeout -->
+## Status: done
+- **Completed:** 2026-12-30T07:09:59Z
+- **Brief:** .supervisor/jobs/done/2026-12-29-pre-planning-requirement-check-trial.md
+- **PR:** https://github.com/vikashruhilgit/loomwright/pull/1354
