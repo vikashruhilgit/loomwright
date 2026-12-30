@@ -11,8 +11,7 @@
 # run's $TMP/marks — never a machine-wide name match.
 #
 # Covers:
-#   W. write-containment (AC3): repo `git status --porcelain` before = after
-#      (a concurrent test-lens-run.sh's transient teststub file excluded),
+#   W. write-containment (AC3): repo `git status --porcelain` before = after,
 #      the temp HOME tree (incl. its tool config tree) byte-identical, the
 #      engine's own scratch dir gone (its TMPDIR is empty again), exit 0, and
 #      the verdict cache (pointed under $TMP) the only file written outside it
@@ -99,8 +98,7 @@
 #      with no auth command -> `auth: unknown (smoke not run)`; invalid
 #      timeout values fall back to the defaults
 #   E. usage errors (no subcommand / extra arg) -> exit 64
-#   T. table contract (AC13): every real provider-<name>.sh (test-only
-#      teststub files excluded) keeps the lens contract and declares the probe
+#   T. table contract (AC13): every real provider-<name>.sh keeps the lens contract and declares the probe
 #      entries; both argv builders (and probe_perm_argv where defined) put the
 #      prompt LAST
 #   V. setup-providers.sh names no provider's CLI or table name (AC15), read
@@ -355,15 +353,8 @@ row_args() { # row_args <outfile> <name> — the provider's row line
 hint_of() { # hint_of <outfile> <name> — the indented line right after the row
   awk -v p="$2 ($(cli_of "$2")): " 'f { print; exit } index($0, p) == 1 { f = 1 }' "$1"
 }
-# repo_status — the repo's `git status --porcelain`, minus the ONE transient a concurrent sibling
-# legitimately writes: test-lens-run.sh's `provider-teststub<RUN_TAG>.sh` in the real providers dir
-# (removed by its EXIT trap). Run in the same ci-local pool, it can appear mid-run; this engine never
-# writes that name (it writes only inside its own scratch dir).
-repo_status() {
-  git -C "$REPO_ROOT" status --porcelain 2>/dev/null \
-    | grep -vE '^\?\? loomwright/scripts/adapters/providers/provider-teststub[0-9]+\.sh$'
-  return 0
-}
+# repo_status — the repo's `git status --porcelain`; no test in the pool writes into the checkout.
+repo_status() { git -C "$REPO_ROOT" status --porcelain 2>/dev/null; return 0; }
 tree_sig() { # tree_sig <dir> — path + checksum of every entry, sorted
   (cd "$1" && find . -print | env LC_ALL=C sort | while IFS= read -r p; do
      if [ -f "$p" ]; then printf '%s %s\n' "$p" "$(cksum < "$p")"; else printf '%s\n' "$p"; fi
@@ -830,7 +821,6 @@ nreal=0
 for f in "$REAL_PDIR"/provider-*.sh; do
   [ -f "$f" ] || continue
   base="${f##*/}"
-  case "$base" in provider-teststub*) continue ;; esac   # transient test-only files
   nreal=$((nreal + 1))
   verdict="$(table_verdict "$f")"
   assert_eq "T: $base keeps the lens contract + declares probe entries" "ok" "$verdict"
@@ -841,7 +831,6 @@ echo "== V: setup-providers.sh names no provider CLI or table name =="
 for f in "$REAL_PDIR"/provider-*.sh; do
   [ -f "$f" ] || continue
   base="${f##*/}"
-  case "$base" in provider-teststub*) continue ;; esac
   tname="${base#provider-}"; tname="${tname%.sh}"
   cname="$( . "$f" >/dev/null 2>&1; printf '%s' "${PROVIDER_CLI_NAME:-}" )"
   for word in "$tname" "$cname"; do

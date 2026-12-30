@@ -48,6 +48,13 @@
 #          process group (a double-forked child included; see the worker below). Before this, one test
 #          that never exited held the step until GitHub's 6-hour default (15 CI runs, 2026-09-27
 #          → 2026-10-01, each cancelled at ~361 min with no test named in the log).
+#          SELF_TEST_LIVE_TREE  `fail` or `warn` (default: fail under GITHUB_ACTIONS=true, else warn, since an
+#          owner may be editing the checkout during a local run). What to do when anything under the plugin
+#          root this runner sits in was added, removed or rewritten while a test ran. The tests share that
+#          root and config-integrity.sh hashes it, so one test's write is another test's false drift. A
+#          file already removed again still counts: its folder's mtime moved. Each path is printed with the
+#          tests that were running; one of them, or something outside the run, is the writer. Not watched
+#          when the runner is not in a plugin root (no ../.claude-plugin/plugin.json beside it).
 #          SELF_TEST_SLOT_WAIT  seconds to wait for machine admission (a ci-slot.sh slot; see below)
 #   marker: a test carrying the exact line `# run-self-tests: serial` runs ALONE, after the
 #          concurrent batch — for tests that measure wall-clock time and need an idle machine.
@@ -61,7 +68,8 @@
 #          conflict.
 #   exit 0 = every test ran AND exited 0
 #   exit 1 = FAIL CLOSED: any test exited non-zero or timed out, any test left no result (its worker died), or
-#            the glob matched nothing (a moved/renamed scripts dir fails LOUDLY, never green), or no admission
+#            the glob matched nothing (a moved/renamed scripts dir fails LOUDLY, never green), or no admission,
+#            or the plugin root changed under SELF_TEST_LIVE_TREE=fail
 #
 # Unlike the serial `set -e` loop, a red test does not hide the ones after it: every test runs,
 # then each failure's full log is printed at the end. A red test is ALSO streamed the moment it
@@ -200,6 +208,12 @@ case "$stretch" in ''|*[!0-9]*|0) echo "SELF_TEST_TIMEOUT_STRETCH must be a posi
 sample_s="${SELF_TEST_LOAD_SAMPLE_S:-10}"
 case "$sample_s" in ''|*[!0-9]*|0) echo "SELF_TEST_LOAD_SAMPLE_S must be a positive integer (seconds), got '$sample_s'" >&2; exit 1 ;; esac
 export SELF_TEST_TIMEOUT_STRETCH="$stretch" SELF_TEST_LOAD_SAMPLE_S="$sample_s" SELF_TEST_LOAD_READER="${LOOMWRIGHT_MACHINE_LOAD_CMD:-$here/machine-load.sh}"
+live_tree="${SELF_TEST_LIVE_TREE:-}"
+if [ -z "$live_tree" ]; then live_tree=warn; [ "${GITHUB_ACTIONS:-}" = "true" ] && live_tree=fail; fi
+case "$live_tree" in fail|warn) ;; *) echo "SELF_TEST_LIVE_TREE must be fail or warn, got '$live_tree'" >&2; exit 1 ;; esac
+SELF_TEST_LIVE_ROOT=""
+[ -f "$here/../.claude-plugin/plugin.json" ] && SELF_TEST_LIVE_ROOT="$(cd "$here/.." && pwd)"
+export SELF_TEST_LIVE_ROOT
 slot_wait="${SELF_TEST_SLOT_WAIT:-1800}"
 case "$slot_wait" in ''|*[!0-9]*) echo "SELF_TEST_SLOT_WAIT must be a non-negative integer (seconds), got '$slot_wait'" >&2; exit 1 ;; esac
 slot_helper="$here/ci-slot.sh"
@@ -322,6 +336,7 @@ trap 'forward TERM' TERM
 trap 'forward INT' INT
 trap 'forward HUP' HUP
 start=$(date +%s)
+: > "$SELF_TEST_OUT/$idx.begin"
 set -m
 bash "$t" > "$log" 2>&1 < /dev/null &
 pid=$!
@@ -364,6 +379,9 @@ else
 fi
 pid=reaped   # a signal arriving from here on has no test to relay to (see forward)
 secs=$(( $(date +%s) - start ))
+if [ -n "${SELF_TEST_LIVE_ROOT:-}" ]; then
+  find "$SELF_TEST_LIVE_ROOT" -newer "$SELF_TEST_OUT/$idx.begin" -print > "$SELF_TEST_OUT/$idx.live" 2>&1
+fi
 printf "%s %s\n" "$rc" "$secs" > "$SELF_TEST_OUT/$idx.rc.tmp"
 mv "$SELF_TEST_OUT/$idx.rc.tmp" "$SELF_TEST_OUT/$idx.rc"
 # Streamed at once (the end-of-run banner + full log still follow): a red test is visible in seconds.
@@ -441,6 +459,24 @@ echo
 echo "slowest tests:"
 printf '%s' "$timings" | sort -rn | sed -n '1,10s/^/  /p'
 
+# The plugin root the tests share must not change under them (header, SELF_TEST_LIVE_TREE).
+live_rc=0
+live_paths="$(cat "$out"/*.live 2>/dev/null | sort -u)"
+if [ -n "$live_paths" ]; then
+  [ "$live_tree" = fail ] && live_rc=1
+  {
+    echo
+    echo "run-self-tests: LIVE TREE CHANGED ($live_tree): paths under $SELF_TEST_LIVE_ROOT were written during the run."
+    echo "  A test must write in its own temp dir (plugin-copy-lib.sh copies the scripts there)."
+    while IFS= read -r p; do
+      echo "  $p — while running:"
+      for f in "$out"/*.live; do
+        if grep -qxF -- "$p" "$f"; then k="${f##*/}"; echo "    ${tests[${k%.live}]}"; fi
+      done
+    done <<<"$live_paths"
+  } >&2
+fi
+
 if [ "${#failed[@]}" -gt 0 ]; then
   for i in "${failed[@]}"; do
     t="${tests[$i]}"
@@ -462,5 +498,6 @@ if [ "$xargs_rc" -ne 0 ]; then
   echo "xargs exited $xargs_rc — the scheduler did not complete cleanly; treating the run as FAILED" >&2
   exit 1
 fi
+[ "$live_rc" -eq 0 ] || { echo "every test passed, but the plugin root changed during the run — FAILED (see LIVE TREE CHANGED above)" >&2; exit 1; }
 echo
 echo "all ${#tests[@]} self-tests passed (wall ${wall}s, $jobs-way)"
