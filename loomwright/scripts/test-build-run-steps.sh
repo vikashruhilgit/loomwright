@@ -210,7 +210,7 @@ is "the limits are named a judgement" "$(j '.rules | "\(.status) \(.limits_are) 
 unknown_codes() {
   jq -r '.steps[].questions[]' "$1" | while read -r code; do
     case "$code" in *'*') want="| \`${code%\*}" ;; *) want="| \`$code\` |" ;; esac
-    grep -F -- "$want" "$HERE/../docs/LANE_GATES.md" | grep -q '^|' || printf '%s ' "$code"
+    grep -q '^|' < <(grep -F -- "$want" "$HERE/../docs/LANE_GATES.md") || printf '%s ' "$code"
   done
 }
 is "every question code is in docs/LANE_GATES.md" "$(jq '[.steps[].questions[]] | length > 0' "$RULES") $(unknown_codes "$RULES")" "true "
