@@ -81,6 +81,35 @@
       }
     },
     {
+      "name": "reviewer-scores-by-pr",
+      "script": "scripts/reviewer-score.sh",
+      "args": [
+        "prs",
+        "<prs>",
+        "--json"
+      ],
+      "needs_input": [
+        "prs"
+      ],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "typical_seconds": 1,
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string",
+          "/reason": "string|null",
+          "/notes": "array",
+          "/prs/0/pr": "number",
+          "/prs/0/status": "string",
+          "/prs/0/line": "string",
+          "/prs/0/text": "string",
+          "/prs/0/reviewers": "array"
+        }
+      }
+    },
+    {
       "name": "curation-status",
       "script": "scripts/curation-status.sh",
       "args": [

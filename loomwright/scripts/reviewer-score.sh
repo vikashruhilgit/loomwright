@@ -10,6 +10,7 @@
 #   reviewer-score.sh record [--second-out <lens-run.sh --out file>] [--root <dir>]     stdin: one JSON object
 #   reviewer-score.sh run --run-id <id> [--pr <number|url>] [--json] [--root <dir>]     one run's table
 #   reviewer-score.sh report [--json] [--root <dir>]                                    every run added up
+#   reviewer-score.sh prs <n>[,<n>…] --json [--root <dir>]                              one table per PR, for a host
 #   --root defaults to the run root (run-root.sh), else the current directory.
 #
 # record — FAIL-SAFE: always exit 0, no network, no lock, no wait. On any failure it writes nothing and
@@ -39,6 +40,11 @@
 #   Routed reviewer: tokens from its own usage report, end time from the answer file's mtime.
 #   Anything not found is "unknown", never 0.
 #
+# WHERE THE READS LOOK (run, report, prs): the root's own folder, and the parallel lanes of that root, because a
+#   lane keeps its records in its own clone: <root>-lanes/<parent run>/L<n>/.supervisor/reviewer-scores while the
+#   lane exists, and .../salvage/<copy>/supervisor/reviewer-scores once it is removed. A record found twice counts
+#   once. Not read: a wave the janitor moved into its archive.
+#
 # THE SAME PROBLEM (RULE_TEXT / LIMIT_TEXT below are the printed wording): same file, and either the same
 #   normalised description or lines at most LINE_WINDOW apart. Pairs are matched one to one, closest first,
 #   so two findings of one reviewer in one round never merge.
@@ -51,7 +57,10 @@
 #   both ran, and nothing else: a round without a second reviewer is reported as such, not as "found nothing".
 #
 # report --json — docs/result-schemas/reviewer-scores-json.md. Always exit 0, writes nothing.
-# Exit: 0 always for record / report; run and report print an `error` object or line on failure; 2 = usage.
+# prs --json — docs/result-schemas/reviewer-scores-by-pr-json.md. Always exit 0, writes nothing: input that is not
+#   a list of PR numbers is `status: "unknown"` with a reason. All runs recorded for one PR are read as one, so a
+#   problem two runs saw counts once.
+# Exit: 0 always for record / report / prs; run and report print an `error` object or line on failure; 2 = usage.
 # bash 3.2 + jq + git; no stat(1) (`date -u -r <file>` reads an mtime on BSD and GNU).
 
 set -uo pipefail
@@ -285,21 +294,60 @@ JQ_SCORE="$JQ_MATCH"'
   def partial(f): if .total == "unknown" then "unknown"
     else (.total | f) + (if .rounds_known < .rounds then " (\(.rounds_known) of \(.rounds) rounds)" else "" end) end;
   def plural($n; $one; $many): "\($n) \(if $n == 1 then $one else $many end)";
+  # The two reviewers of one run (an object of to_runs), over every round each of them ran.
+  def reviewer_rows: . as $run
+    | [ ("first", "second") as $role | [ $run.rounds[][$role] | select(. != null) ] as $recs
+        | [ $recs[] | select(.ran) ] as $ran
+        | {role: $role,
+           providers: ([ (if ($ran | length) > 0 then $ran else $recs end)[] | {provider, model} ] | unique),
+           rounds_ran: ($ran | length), rounds_did_not_run: (($run.rounds | length) - ($ran | length)), did_not_run_reasons: ($recs | reasons)}
+          + (if ($ran | length) == 0 then unknown_tally else tally($run; $role; "all")
+             | if any($run.both[]; .) then . else .only_this_reviewer = "unknown" | .only_survived_and_fixed = "unknown" end end)
+          + {tokens: ($ran | sum_known("tokens")), seconds: ($ran | sum_known("seconds"))} ];
+  # What the second reviewer added, as one sentence: over {rounds, rounds_both_ran, reviewers}.
+  def closing: .reviewers[1] as $s
+    | (if $s.rounds_ran == 0 then
+        "The second reviewer did not run: \([ $s.did_not_run_reasons | keys[] | "\(why) (`\(.)`)" ] | join("; ") | if . == "" then "no known reason was recorded" else . end)."
+      elif .rounds_both_ran == 0 then "The two reviewers never ran in the same round, so they cannot be compared."
+      elif $s.only_survived_and_fixed > 0 then
+        "The second reviewer added \(plural($s.only_survived_and_fixed; "problem"; "problems")) that only it raised, that the first did not refute, and that went to a fix."
+      elif $s.only_this_reviewer > 0 then
+        "The second reviewer raised \(plural($s.only_this_reviewer; "problem"; "problems")) the first did not, but none of them both survived the check and was fixed."
+      else "The second reviewer added nothing the first did not also raise." end)
+     + (if $s.rounds_ran > 0 and $s.rounds_did_not_run > 0 then
+        " It did not run in \($s.rounds_did_not_run) of \(.rounds) rounds: \([ $s.did_not_run_reasons | keys[] | "\(why) (`\(.)`)" ] | join("; ") | if . == "" then "no known reason was recorded" else . end)."
+        else "" end);
 '
+
+# score_dirs <root> — the record folders of the root and of its parallel lanes, one per line; the root's comes last,
+# so its copy of a record wins.
+score_dirs() {
+  local abs d
+  abs="$(cd "$1" 2>/dev/null && pwd)" || abs=""
+  if [ -n "$abs" ]; then
+    for d in "$abs-lanes"/*/salvage/*/supervisor/reviewer-scores "$abs-lanes"/*/L*/.supervisor/reviewer-scores; do
+      [ -e "$d" ] && printf '%s\n' "$d"
+    done
+  fi
+  printf '%s\n' "$1/.supervisor/reviewer-scores"
+}
 
 # load_records <root> — sets RECORDS (a JSON array), SKIPPED (lines that are not a readable record) and
 # UNREADABLE (files that could not be read).
 load_records() {
-  local dir="$1/.supervisor/reviewer-scores" f all
-  RECORDS="[]"; SKIPPED=0; UNREADABLE=0
-  [ -e "$dir" ] || return 0
-  if [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; then UNREADABLE=1; return 0; fi
-  for f in "$dir"/*.jsonl; do
-    [ -e "$f" ] || continue
-    { [ -f "$f" ] && [ -r "$f" ]; } || UNREADABLE=$((UNREADABLE + 1))
-  done
+  local dir f all files
+  RECORDS="[]"; SKIPPED=0; UNREADABLE=0; files=()
+  while IFS= read -r dir; do
+    [ -e "$dir" ] || continue
+    if [ ! -d "$dir" ] || [ ! -r "$dir" ] || [ ! -x "$dir" ]; then UNREADABLE=$((UNREADABLE + 1)); continue; fi
+    for f in "$dir"/*.jsonl; do
+      [ -e "$f" ] || continue
+      if [ -f "$f" ] && [ -r "$f" ]; then files+=("$f"); else UNREADABLE=$((UNREADABLE + 1)); fi
+    done
+  done < <(score_dirs "$1")
+  [ "${#files[@]}" -gt 0 ] || return 0
   # awk 1 ends a torn last line, so it can never swallow the next file's first record.
-  all="$(for f in "$dir"/*.jsonl; do [ -f "$f" ] && [ -r "$f" ] && awk 1 "$f"; done 2>/dev/null | "$JQ_BIN" -R -n -c --argjson sv "$SCHEMA_VERSION" '
+  all="$(for f in "${files[@]}"; do awk 1 "$f"; done 2>/dev/null | "$JQ_BIN" -R -n -c --argjson sv "$SCHEMA_VERSION" '
     [ inputs | select(test("\\S")) | (try fromjson catch null)
       | if type == "object" and .kind == "reviewer_round" and .schema_version == $sv and (.run_id | type) == "string"
            and (.role == "first" or .role == "second") and (.ran | type) == "boolean" and (.iteration | type) == "number"
@@ -331,19 +379,12 @@ cmd_run() {
     | if $run == null then {schema_version: $sv, status: "no_data", run_id: $id, reviewers: []}
       else {schema_version: $sv, status: "ok", run_id: $id, pr: $run.pr,
         rounds: ($run.rounds | length), rounds_both_ran: ([ $run.both[] | select(.) ] | length),
-        reviewers: [ ("first", "second") as $role | [ $run.rounds[][$role] | select(. != null) ] as $recs
-          | [ $recs[] | select(.ran) ] as $ran
-          | {role: $role,
-             providers: ([ (if ($ran | length) > 0 then $ran else $recs end)[] | {provider, model} ] | unique),
-             rounds_ran: ($ran | length), rounds_did_not_run: (($run.rounds | length) - ($ran | length)), did_not_run_reasons: ($recs | reasons)}
-            + (if ($ran | length) == 0 then unknown_tally else tally($run; $role; "all")
-               | if any($run.both[]; .) then . else .only_this_reviewer = "unknown" | .only_survived_and_fixed = "unknown" end end)
-            + {tokens: ($ran | sum_known("tokens")), seconds: ($ran | sum_known("seconds"))} ]} end' 2>/dev/null)" || out=""
+        reviewers: ($run | reviewer_rows)} end' 2>/dev/null)" || out=""
   if [ -z "$out" ]; then echo "Reviewer scores: unknown (the records could not be read)."; exit 0; fi
   if [ "$json" -eq 1 ]; then printf '%s\n' "$out"; exit 0; fi
   printf '%s' "$out" | "$JQ_BIN" -r --argjson window "$LINE_WINDOW" --arg rule "$RULE_TEXT" --arg limit "$LIMIT_TEXT" "$JQ_SCORE"'
     if .status == "no_data" then "Reviewer scores: no data was recorded for this run."
-    else . as $run | .reviewers[1] as $s
+    else . as $run
     | "| Reviewer | Rounds run | Raised | Survived | Refuted | Not checked | Fixed | Only this reviewer | Tokens | Time |",
       "|---|---|---|---|---|---|---|---|---|---|",
       (.reviewers[]
@@ -351,17 +392,7 @@ cmd_run() {
           + (if .rounds_ran == 0 then "did not run | - | - | - | - | - | - | - | - |"
              else "\(.rounds_ran) of \($run.rounds) | \(.raised) | \(.survived) | \(.refuted) | \(.not_checked) | \(.fixed) | \(.only_this_reviewer) | \(.tokens | partial(tostring)) | \(.seconds | partial(dur)) |" end)),
       "",
-      (if $s.rounds_ran == 0 then
-         "The second reviewer did not run: \([ $s.did_not_run_reasons | keys[] | "\(why) (`\(.)`)" ] | join("; ") | if . == "" then "no known reason was recorded" else . end)."
-       elif .rounds_both_ran == 0 then "The two reviewers never ran in the same round, so they cannot be compared."
-       elif $s.only_survived_and_fixed > 0 then
-         "The second reviewer added \(plural($s.only_survived_and_fixed; "problem"; "problems")) that only it raised, that the first did not refute, and that went to a fix."
-       elif $s.only_this_reviewer > 0 then
-         "The second reviewer raised \(plural($s.only_this_reviewer; "problem"; "problems")) the first did not, but none of them both survived the check and was fixed."
-       else "The second reviewer added nothing the first did not also raise." end)
-      + (if $s.rounds_ran > 0 and $s.rounds_did_not_run > 0 then
-         " It did not run in \($s.rounds_did_not_run) of \(.rounds) rounds: \([ $s.did_not_run_reasons | keys[] | "\(why) (`\(.)`)" ] | join("; ") | if . == "" then "no known reason was recorded" else . end)."
-         else "" end),
+      closing,
       "",
       "\"Survived\" means the other reviewer did not refute it; it is not proof that the problem was real. Tokens and time cover the review itself, not the check of the other reviewer. \($rule) \($limit)"
     end' 2>/dev/null || echo "Reviewer scores: unknown (the records could not be read)."
@@ -461,11 +492,66 @@ cmd_report() {
   exit 0
 }
 
+# ------------------------------------------------------------------------------- prs
+MAX_PRS=100
+prs_unknown() { printf '{"schema_version":%s,"status":"unknown","reason":"%s","prs":[]}\n' "$SCHEMA_VERSION" "$1"; exit 0; }
+
+cmd_prs() {
+  local list="" json=0 out
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --json) json=1; shift ;;
+      --root) [ $# -ge 2 ] || usage_error "--root needs a value"; ROOT="$2"; shift 2 ;;
+      --*) usage_error "prs: unknown argument: $1" ;;
+      *) [ -z "$list" ] || usage_error "prs: one comma-separated list of PR numbers"; list="$1"; shift ;;
+    esac
+  done
+  [ "$json" -eq 1 ] || usage_error "prs: --json is required"
+  [[ "$list" =~ ^[1-9][0-9]{0,8}(,[1-9][0-9]{0,8})*$ ]] || prs_unknown "the input is not a comma-separated list of PR numbers"
+  have_jq || prs_unknown "jq not found"
+  load_records "$(resolve_root)"
+  out="$(printf '%s' "$RECORDS" | "$JQ_BIN" -c --argjson window "$LINE_WINDOW" --argjson sv "$SCHEMA_VERSION" --argjson max "$MAX_PRS" --argjson want "[$list]" \
+      --argjson skipped "$SKIPPED" --argjson unreadable "$UNREADABLE" --arg rule "$RULE_TEXT" --arg limit "$LIMIT_TEXT" "$JQ_SCORE"'
+    . as $records
+    | (reduce $want[] as $n ([]; if any(.[]; . == $n) then . else . + [$n] end)) as $prs
+    | if ($prs | length) > $max then {schema_version: $sv, status: "unknown", reason: "more than \($max) PRs in one call", prs: []}
+      else {schema_version: $sv, status: "ok", reason: null, unreadable_files: $unreadable, skipped_records: $skipped,
+        same_problem: {rule: $rule, limit: $limit},
+        notes: ["Survived means the other reviewer did not refute it. It is not proof that the problem was real.",
+                "Fixed means it went to a fix that was pushed and was not raised again as open.",
+                "Tokens and time cover the review itself, not the check of the other reviewer.",
+                "Providers count tokens in their own way, so token totals of two providers are not an exact comparison."],
+        prs: [ $prs[] as $n
+          | [ $records[] | select(.pr == $n) ] as $mine
+          # One PR is one unit here: every run recorded for it, its rounds told apart by run.
+          | ([ $mine[] | .iteration = [.run_id, .iteration] | .run_id = "" ] | to_runs | .[0]) as $run
+          | if $run == null then
+              {pr: $n, runs: "unknown", rounds: "unknown", rounds_both_ran: "unknown", reviewers: []}
+              + (if $unreadable > 0 or $skipped > 0
+                 then {status: "unknown", line: "Not known", text: "Some records could not be read, so it is not known whether this PR has any."}
+                 else {status: "no_data", line: "No data", text: "No reviewer record exists for this PR. Reviewers are recorded only in runs with the second reviewer switched on."} end)
+            else
+              {pr: $n, runs: ([ $mine[].run_id ] | unique | length), rounds: ($run.rounds | length),
+               rounds_both_ran: ([ $run.both[] | select(.) ] | length), reviewers: ($run | reviewer_rows)}
+              | .reviewers[1] as $s
+              | . + {text: closing}
+              + (if $s.rounds_ran == 0 then {status: "one_reviewer", line: "One reviewer; the second did not run"}
+                 elif .rounds_both_ran == 0 then {status: "not_compared", line: "The two cannot be compared"}
+                 elif $s.only_survived_and_fixed > 0 then {status: "added_problems", line: "The second one added \(plural($s.only_survived_and_fixed; "problem"; "problems"))"}
+                 elif $s.only_this_reviewer > 0 then {status: "none_held", line: "The second one raised \(plural($s.only_this_reviewer; "problem"; "problems")) of its own, none held up and fixed"}
+                 else {status: "added_nothing", line: "The second one added nothing"} end)
+            end ]} end' 2>/dev/null)" || out=""
+  [ -n "$out" ] || prs_unknown "the records could not be read"
+  printf '%s\n' "$out"
+  exit 0
+}
+
 SUB="${1:-}"
 [ $# -gt 0 ] && shift
 case "$SUB" in
   record) cmd_record "$@" ;;
   run) cmd_run "$@" ;;
   report) cmd_report "$@" ;;
-  *) usage_error "usage: reviewer-score.sh record|run|report ..." ;;
+  prs) cmd_prs "$@" ;;
+  *) usage_error "usage: reviewer-score.sh record|run|report|prs ..." ;;
 esac

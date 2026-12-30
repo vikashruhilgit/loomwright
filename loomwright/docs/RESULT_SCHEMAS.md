@@ -171,6 +171,10 @@ See [result-schemas/setup-status-json.md](result-schemas/setup-status-json.md).
 
 See [result-schemas/reviewer-scores-json.md](result-schemas/reviewer-scores-json.md).
 
+## REVIEWER_SCORES_BY_PR_JSON
+
+See [result-schemas/reviewer-scores-by-pr-json.md](result-schemas/reviewer-scores-by-pr-json.md).
+
 ## PR_SCORECARD
 
 See [result-schemas/pr-scorecard.md](result-schemas/pr-scorecard.md).
