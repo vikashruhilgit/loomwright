@@ -249,7 +249,7 @@ closeout() {
   if [ "$st" != "merged" ]; then echo "$S pr not merged (${st:-unknown})"; return 0; fi
 
   # ---- 2. brief repair (its own line, passed through) -----------------------
-  local lines="" l did=0
+  local lines="" l did=0 fin=0
   l="$(bash "$HLP" brief-repair "$item" "$pr_url" 2>/dev/null | tail -n1)"
   [ -n "$l" ] || l="brief-repair: skipped — no output"
   echo "$l"; lines="$l"
@@ -409,10 +409,12 @@ WTLIST
     else
       co_block="$(printf '\n<!-- loomwright:requirement-closeout -->\n## Status: done\n- **Completed:** %s\n- **Brief:** %s\n- **PR:** %s\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$done_brief" "$pr_url")"
+      # the text this close-out finished: another run skips the item only while it reads the same (elsewhere.sh)
+      b="$(bash "$HLP" requirement-version "$item" 2>/dev/null)" && [ -n "$b" ] && co_block="$co_block"$'\n'"- **Requirement version:** $b"
       # shellcheck source=/dev/null
       . "$HERE/requirement-heading.sh"
       if req_heading_write "$item" "$(req_open_heading_line "$item")" done "$pr_url" "$co_block"; then
-        sp="closeout: stamped — $item (## Status: done, brief $done_brief)"; did=1
+        sp="closeout: stamped — $item (## Status: done, brief $done_brief)"; did=1; fin=1
       else
         sp="$S requirement not writable"
       fi
@@ -425,7 +427,7 @@ WTLIST
   local ck
   if grep -qxF -- "- [ ] $item" "$rf_rel" 2>/dev/null; then
     if bash "$HLP" queue-checkoff "$rf_rel" "$item" >/dev/null 2>&1 && grep -qxF -- "- [x] $item" "$rf_rel" 2>/dev/null; then
-      ck="closeout: checked — - [x] $item"; did=1
+      ck="closeout: checked — - [x] $item"; did=1; fin=1
     else
       ck="$S queue-checkoff failed"
     fi
@@ -450,6 +452,8 @@ WTLIST
     done <<PROGRESS
 $lines
 PROGRESS
+    # only the call that finished the item: a later clean-up re-run must never record a newer text as finished
+    [ "$fin" = 0 ] || bash "$HLP" finish-record "$rf_rel" "$item" "$pr_url" >/dev/null 2>&1
   fi
 
   # ---- 7c. stop this run's merge watcher of THIS PR (any caller) ------------

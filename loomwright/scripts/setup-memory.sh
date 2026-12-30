@@ -390,7 +390,9 @@ fi
 # answer exactly as the single file did. The dir comes from this file's ${BASH_SOURCE[0]}.
 _sm_source() {
   local _sm_f
-  _sm_f="$(dirname "${BASH_SOURCE[0]}")/setup-memory.d/$1.sh"
+  # No `dirname`: this runs once per file on every start, and each call would start two processes.
+  case "${BASH_SOURCE[0]}" in */*) _sm_f="${BASH_SOURCE[0]%/*}" ;; *) _sm_f=. ;; esac
+  _sm_f="$_sm_f/setup-memory.d/$1.sh"
   { [ -f "$_sm_f" ] && [ -r "$_sm_f" ] && [ -s "$_sm_f" ]; } \
     || { echo "setup-memory: missing module file: setup-memory.d/$1.sh" >&2; exit 1; }
   . "$_sm_f"

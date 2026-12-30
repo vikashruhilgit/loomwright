@@ -145,6 +145,11 @@ lanes_create() {
   # (single-lane or per-PR mode): `auto_merge: true` in lane.json routes its READY park through the trusted gate.
   local am=0
   if [ "$single" = 1 ] || [ "$perpr" = 1 ]; then am="$(_lanes_auto_merge "$runfile" "$primary")"; fi
+  # the item another run of this checkout finished (its text unchanged since) or is building: no lane (elsewhere.sh)
+  local ew; ew="$(bash "$HELPERS" queue-elsewhere "$runfile" --item "$item" --root "$primary" 2>/dev/null </dev/null | awk -F'\t' '$1 == "done" || $1 == "building" { print $5; exit }')"
+  if [ -n "$ew" ]; then
+    echo "lane-create: refused — $item: $ew; nothing created (queue-elsewhere $runfile --apply settles its row)" >&2; return 1
+  fi
   # one item, one live lane — reserved under the lane-table lock before anything is created (see above)
   if ! _lanes_create_claim "$table" "$lane" "$item" "$runfile"; then
     echo "lane-create: refused — $LC_WHY" >&2; return 1

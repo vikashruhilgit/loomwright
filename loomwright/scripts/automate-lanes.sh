@@ -531,7 +531,9 @@ die() { echo "automate-lanes: $*" >&2; exit 1; }
 # (never an exit), so a sourcing caller's own fallback runs.
 _lanes_source() {
   local _lanes_f
-  _lanes_f="$(dirname "${BASH_SOURCE[0]}")/automate-lanes.d/$1.sh"
+  # No `dirname`: this runs once per file on every start, and each call would start two processes.
+  case "${BASH_SOURCE[0]}" in */*) _lanes_f="${BASH_SOURCE[0]%/*}" ;; *) _lanes_f=. ;; esac
+  _lanes_f="$_lanes_f/automate-lanes.d/$1.sh"
   { [ -f "$_lanes_f" ] && [ -r "$_lanes_f" ]; } \
     || { echo "automate-lanes: missing module file: automate-lanes.d/$1.sh" >&2; return 1; }
   . "$_lanes_f"

@@ -240,7 +240,9 @@ HERE="$(cd "$(dirname "$0")" 2>/dev/null && pwd)"
 # HERE are unchanged, so every sibling lookup still resolves beside this entry point.
 _trail_source() {
   local _trail_f
-  _trail_f="$(dirname "${BASH_SOURCE[0]}")/automate-trail.d/$1.sh"
+  # No `dirname`: this runs once per file on every start, and each call would start two processes.
+  case "${BASH_SOURCE[0]}" in */*) _trail_f="${BASH_SOURCE[0]%/*}" ;; *) _trail_f=. ;; esac
+  _trail_f="$_trail_f/automate-trail.d/$1.sh"
   { [ -f "$_trail_f" ] && [ -r "$_trail_f" ]; } \
     || { echo "automate-trail: missing module file: automate-trail.d/$1.sh" >&2; exit 1; }
   . "$_trail_f"

@@ -132,11 +132,23 @@ mk_parent() {
     "$1" "$IA" "$IB" "${2:+$2
 }" > "$P/.supervisor/automate/$1.md"
 }
+# solo <parent runfile> <command…> — run it with every other run file and lane table of $P set aside, then put back: the
+# parents share their items, and lane-create refuses an item another run is building (test-automate-elsewhere.sh).
+solo() {
+  local rf="$1" d hold f rc; shift; d="$(dirname "$rf")"; hold="$(mktemp -d "$T/solo.XXXXXX")"
+  for f in "$d"/*.md "$d"/*.lanes; do
+    case "$f" in "$rf"|"${rf%.md}.lanes") continue ;; esac
+    [ ! -f "$f" ] || mv "$f" "$hold/"
+  done
+  "$@"; rc=$?
+  for f in "$hold"/*; do [ ! -f "$f" ] || mv "$f" "$d/"; done
+  rmdir "$hold"; return "$rc"
+}
 # mk_lane <parent> <n> <item> <pr number> <file> <content> — lane-create, then a pushed feature branch
 # carrying one commit, the lane table row moved to `launched`, the run file parked awaiting_merge.
 mk_lane() {
   local parent="$1" n="$2" item="$3" pr="$4" f="$5" c="$6" d tbl
-  bash "$L" lane-create "$P/.supervisor/automate/$parent.md" "$item" "$n" >/dev/null 2>&1 || bad "lane-create $parent L$n"
+  solo "$P/.supervisor/automate/$parent.md" bash "$L" lane-create "$P/.supervisor/automate/$parent.md" "$item" "$n" >/dev/null 2>&1 || bad "lane-create $parent L$n"
   d="$T/work/primary-lanes/$parent/L$n"; tbl="$P/.supervisor/automate/$parent.lanes"
   git -C "$d" checkout -q -b "feature/$parent-$n"; echo "$c" > "$d/$f"; git -C "$d" add "$f"; git -C "$d" commit -qm "lane $n work"
   git -C "$d" push -q origin "feature/$parent-$n" 2>/dev/null
@@ -466,7 +478,7 @@ check "W6n helpers dispatches wave-build to automate-wave.sh (one arm)" \
 # ---- W7: single-lane mode (`--parallel 1`, twin-remediation/08b) — no wave, no wave PR ------------------
 SLP=automate-2026-10-14-100000; RFSL="$P/.supervisor/automate/$SLP.md"
 mk_parent "$SLP"; sed 's/^- parallel: 2$/- parallel: 1/' "$RFSL" > "$RFSL.tmp" && mv "$RFSL.tmp" "$RFSL"
-bash "$L" lane-create "$RFSL" "$IA" 1 --parallel 1 >/dev/null 2>&1 || bad "W7 lane-create --parallel 1"
+solo "$RFSL" bash "$L" lane-create "$RFSL" "$IA" 1 --parallel 1 >/dev/null 2>&1 || bad "W7 lane-create --parallel 1"
 park_lane "$SLP" 1 "$IA" 71 awaiting_merge awaiting_merge
 R7="$(refs_state)"; N7="$(ncreate)"; S7="$(cksum < "$RFSL")"; G7="$(cat "$T/gh/calls" 2>/dev/null | wc -l | tr -d ' ')"
 out="$(wb "$RFSL")"; rc=$?

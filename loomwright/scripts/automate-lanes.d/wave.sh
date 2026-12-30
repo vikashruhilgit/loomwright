@@ -37,26 +37,6 @@ _lanes_gen_of() {
 # _lanes_rf_done <runfile> — 0 when the run file's `## Status:` line reads done.
 _lanes_rf_done() { grep -qE '^## Status:[[:space:]]*done([^A-Za-z0-9_]|$)' "${1:-/dev/null}" 2>/dev/null; }
 
-# _lanes_sync_primary <primary> — `git pull --ff-only` of the primary on its base branch; prints
-# `pulled <base>` or `skipped — <reason>`. The refusal set mirrors automate-trail.sh's `_sync_primary`
-# (closeout's step-4 sync): detached HEAD, another branch, tracked modifications, a failed fetch,
-# already synced, a refused pull — never a reset, a stash, a checkout or a commit.
-_lanes_sync_primary() {
-  local p="$1" base cur st
-  if ! base="$(_lanes_base_of "$p" 2>&1)"; then echo "skipped — ${base%%$'\n'*}"; return 0; fi
-  cur="$(git -C "$p" symbolic-ref -q --short HEAD 2>/dev/null)"
-  if [ -z "$cur" ]; then echo "skipped — primary checkout is on a detached HEAD"; return 0; fi
-  if [ "$cur" != "$base" ]; then echo "skipped — primary checkout is on $cur, not $base"; return 0; fi
-  if ! st="$(git -C "$p" status --porcelain --untracked-files=no 2>/dev/null)"; then echo "skipped — git status unreadable"; return 0; fi
-  if [ -n "$st" ]; then echo "skipped — uncommitted tracked changes ($(printf '%s\n' "$st" | cut -c4- | head -3 | paste -sd ',' - | sed 's/,/, /g'))"; return 0; fi
-  if ! git -C "$p" fetch -q origin >/dev/null 2>&1; then echo "skipped — git fetch failed"; return 0; fi
-  if [ "$(git -C "$p" rev-parse -q --verify HEAD 2>/dev/null)" = "$(git -C "$p" rev-parse -q --verify "refs/remotes/origin/$base" 2>/dev/null)" ]; then
-    echo "skipped — already synced ($base at origin/$base)"; return 0
-  fi
-  if ! git -C "$p" pull -q --ff-only origin "$base" >/dev/null 2>&1; then echo "skipped — git pull --ff-only refused (no reset attempted)"; return 0; fi
-  echo "pulled $base"
-}
-
 # _lanes_append_once <runfile> <line> — progress-append unless that exact `- <line>` is already there
 # (fleet-closeout re-runs on every --resume; its wave-level lines are recorded once). Fail-SAFE.
 _lanes_append_once() {
@@ -263,7 +243,37 @@ lanes_fleet_closeout() {
   # step) only when this call reported nothing worse. Lane-level lines are lane-remove's own events.
   local fc_bad=0
   _fc_ev() { [ "$1" = pass ] || fc_bad=1; LN_PRIMARY="$primary" _lanes_event fleet-closeout "$@"; }
-  [ -f "$table" ] || { _fc "skipped — no lane table ($parent.lanes): no lane to close out"; return 0; }
+  # _fc_elsewhere — check off what another run of this checkout finished (queue-elsewhere --apply); one line each
+  _fc_elsewhere() {
+    local ln
+    while IFS= read -r ln; do [ -z "$ln" ] || _fc "check-off — $ln"; done <<<"$(bash "$HELPERS" queue-elsewhere "$rf" --apply --root "$primary" 2>/dev/null </dev/null | awk -F'\t' '$1 == "done" { print $2 " — " $5 }')"
+  }
+  # _fc_end <sweep line> — the Queue is empty: finalize the parent UNDER the wave lock, then release it on EVERY
+  # outcome — a refused finalize prints its FAILED line and never strands the lock.
+  _fc_end() {
+    local fo; fo="$(_lanes_fc_finalize "$rf" "$primary" "$mb" "$1")"
+    [ -z "$fo" ] || printf '%s\n' "$fo"
+    _lanes_rf_done "$rf" && _lanes_ov_index_clear "$parent" "$primary"   # D80 live-wave index (overlap.sh), fail-SAFE
+    case "$fo" in *"finalize FAILED"*) _fc_ev fail finalize_failed ;; esac
+    if out="$(bash "$RUN_LOCK" release --owner "automate-lanes:$parent" --root "$primary" 2>&1 </dev/null)"; then
+      # release exits 0 on a lock it does not own (idempotent), so the lock is read back before the claim.
+      local rl; rl="$(bash "$RUN_LOCK" status --root "$primary" 2>/dev/null </dev/null | head -1)"
+      if [ "$rl" = UNLOCKED ]; then _fc "wave closed — lock released"
+      else _fc "wave closed — lock still held by another owner (${rl:-run-lock status unreadable})"; fi
+      [ "$fc_bad" = 1 ] || _fc_ev pass ok
+    else
+      _fc "lock release FAILED — $(printf '%s\n' "$out" | head -1)"; _fc_ev fail lock_release_failed
+    fi
+  }
+  if [ ! -f "$table" ]; then
+    # no lane ever started: only a Queue another run finished ends here, after the shared check-off below
+    _fc_elsewhere
+    if grep -q '^- \[ \] ' "$rf" 2>/dev/null || ! grep -qE '^- \[x\] .*# skipped: (done in|stamped done)' "$rf" 2>/dev/null; then
+      _fc "skipped — no lane table ($parent.lanes): no lane to close out"; return 0
+    fi
+    if ! mb="$(_lanes_meta_branch "$primary")"; then _fc "pull FAILED — metadata mode unknown"; _fc_ev fail pull_failed; return 2; fi
+    _fc_end ""; return 0
+  fi
   # 1. pull
   if ! mb="$(_lanes_meta_branch "$primary")"; then _fc "pull FAILED — metadata mode unknown"; _fc_ev fail pull_failed; return 2; fi
   if [ -n "$mb" ]; then
@@ -369,6 +379,9 @@ EOF
     if out="$(bash "$HELPERS" queue-checkoff "$rf" "$item" 2>&1 </dev/null)" && ! grep -qxF -- "- [ ] $item" "$rf" 2>/dev/null; then
       bash "$HELPERS" progress-append "$rf" "fleet closeout: $lane $item done (PR ${lpr:-none recorded})" >/dev/null 2>&1 \
         || echo "fleet-closeout: WARNING — the ## Progress line for $lane could not be appended" >&2
+      # the text the LANE built, read from its own copy: the primary's may have been edited meanwhile
+      bash "$HELPERS" finish-record "$rf" "$item" "${lpr:-}" "$path/$item" >/dev/null 2>&1 \
+        || echo "fleet-closeout: WARNING — no closeout record for $lane; other runs will not skip $item" >&2
       _fc "check-off — $lane $item"
     else
       _fc "check-off FAILED — $lane $item: $(printf '%s\n' "$out" | head -1)"; _fc_ev fail checkoff_failed
@@ -376,6 +389,8 @@ EOF
   done <<EOF
 $closed
 EOF
+  # 3b. an item another run finished: checked off here too, so it never keeps this run open
+  _fc_elsewhere
   # 4. primary sync
   _fc "sync — $(_lanes_sync_primary "$primary")"
   # 5. lane removal (closed-out lanes only; a refusal waits for the next call — never --stop, never a wait)
@@ -441,21 +456,7 @@ EOF
     [ "$fc_bad" = 1 ] || _fc_ev pass ok
     return 0
   fi
-  # The Queue is empty: finalize the parent UNDER the wave lock, then release it on EVERY outcome —
-  # a refused finalize prints its FAILED line and never strands the lock.
-  local fo; fo="$(_lanes_fc_finalize "$rf" "$primary" "$mb" "$sw")"
-  [ -z "$fo" ] || printf '%s\n' "$fo"
-  _lanes_rf_done "$rf" && _lanes_ov_index_clear "$parent" "$primary"   # D80 live-wave index (overlap.sh), fail-SAFE
-  case "$fo" in *"finalize FAILED"*) _fc_ev fail finalize_failed ;; esac
-  if out="$(bash "$RUN_LOCK" release --owner "automate-lanes:$parent" --root "$primary" 2>&1 </dev/null)"; then
-    # release exits 0 on a lock it does not own (idempotent), so the lock is read back before the claim.
-    local rl; rl="$(bash "$RUN_LOCK" status --root "$primary" 2>/dev/null </dev/null | head -1)"
-    if [ "$rl" = UNLOCKED ]; then _fc "wave closed — lock released"
-    else _fc "wave closed — lock still held by another owner (${rl:-run-lock status unreadable})"; fi
-    [ "$fc_bad" = 1 ] || _fc_ev pass ok
-  else
-    _fc "lock release FAILED — $(printf '%s\n' "$out" | head -1)"; _fc_ev fail lock_release_failed
-  fi
+  _fc_end "$sw"
   return 0
 }
 

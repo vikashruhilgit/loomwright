@@ -42,7 +42,7 @@ FAM_DIR="$HERE/automate-helpers.d"
 # from the last single-file automate-helpers.sh, a14db34). SEGMENTS is the EXPECTED order — the
 # test's own copy, so a reordered _AH_HELP_SEGMENTS in the dispatcher fails check 5.
 GOLDEN_DIR="$HERE/fixtures/automate-helpers-help"
-SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta plan-waves right-size tier backlog followup owner-notes hdr-lanes incidental"
+SEGMENTS="config runfile intake resume hdr-gate learning escalation reconcile-status hdr-trail meta elsewhere plan-waves right-size tier backlog followup owner-notes hdr-lanes incidental"
 
 pass=0; fail=0; skip=0
 ok()   { echo "  ok: $1"; pass=$((pass+1)); }
@@ -287,6 +287,23 @@ if [ -f "$(dirname "$C")/automate-helpers.d/$f.sh" ] && [ ! -s "$(dirname "$C")/
     ok "empty $f.sh ⇒ the dispatcher exits $rc naming it (the same empty-is-missing rule as _ah_bundle)"
   else no "empty $f.sh ⇒ rc=$rc err='$err' (expected non-zero naming the file)"; fi
 else no "empty family file: not planted"; fi
+
+echo "== 7. a script started by its bare name loads its parts from the current folder"
+# The loaders cut the folder off their own path in the shell; a bare name has no folder to cut (their `*) …=.` arm).
+bare_same() {  # bare_same <dir> <script> — the bare-name --help exits 0, is not empty and equals the full-path one
+  local b f
+  b="$(cd "$1" && bash "$2" --help 2>&1)" || return 1
+  f="$(cd "$T/cwd" && bash "$1/$2" --help 2>&1)" || return 1
+  [ -n "$b" ] && [ "$b" = "$f" ]
+}
+for s in automate-helpers automate-lanes automate-trail meta-sync setup-memory; do
+  bare_same "$HERE" "$s.sh" && ok "bash $s.sh --help by bare name equals the full-path output" || no "$s.sh by bare name differs or fails"
+done
+# MUTATION CONTROL: a bare-name arm that points elsewhere.
+C="$(mk_copy)"; sed 's/_ah_f=\. ;;/_ah_f=nowhere ;;/' "$D" > "$C"
+if ! cmp -s "$D" "$C" && bash "$C" --help >/dev/null 2>&1; then
+  bare_same "${C%/*}" automate-helpers.sh && no "MUTATION CONTROL: a broken bare-name arm passed" || ok "MUTATION CONTROL: a broken bare-name arm is caught"
+else no "MUTATION CONTROL: mutant not built"; fi
 
 echo
 echo "RESULT: $pass passed, $fail failed, $skip skipped"

@@ -95,24 +95,26 @@ bl_refuse "a symlinked item" bl/18-link abandoned --reason gone
 rm -f "$T9/.supervisor/requirements/bl/18-link.md"; BL_B9="$(bl_sum "$T9")"
 bl_run "$H" backlog-stamp bl/14-open done --pr https://github.com/acme/widgets/pull/114 --pr https://github.com/acme/widgets/pull/115 --root "$T9" --confirm
 bl_is "BL9 done --confirm appends closeout's line set: sentinel, ## Status: done, Completed, the done/ brief, one PR line per --pr" \
-  "$BL_RC|$(tail -n 7 "$T9/.supervisor/requirements/bl/14-open.md" | sed -E 's/^(- \*\*Completed:\*\* )[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/\1<ts>/')" \
+  "$BL_RC|$(tail -n 8 "$T9/.supervisor/requirements/bl/14-open.md" | sed -E 's/^(- \*\*Completed:\*\* )[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$/\1<ts>/')" \
   "0|
 <!-- loomwright:requirement-closeout -->
 ## Status: done
 - **Completed:** <ts>
 - **Brief:** .supervisor/jobs/done/2026-09-20-bl-14-open.md
 - **PR:** https://github.com/acme/widgets/pull/114
-- **PR:** https://github.com/acme/widgets/pull/115"
+- **PR:** https://github.com/acme/widgets/pull/115
+- **Requirement version:** $(bash "$H" requirement-version "$T9/.supervisor/requirements/bl/14-open.md")"
 bl_run "$H" item-state bl/14-open --root "$T9"
 bl_is "BL9 the stamped item now reads done" "$(cut -f1 <<<"$BL_OUT")" "done"
 bl_run "$H" backlog-stamp bl/17-in-flight done_with_escalation --pr https://github.com/acme/widgets/pull/117 --owed "the docs pass" --root "$T9" --confirm
 bl_is "BL9 done_with_escalation: the same lines under its own heading, Brief unknown when no done/ brief, plus Owed" \
-  "$BL_RC|$(tail -n 6 "$T9/.supervisor/requirements/bl/17-in-flight.md" | sed -E 's/^(- \*\*Completed:\*\* ).*$/\1<ts>/')" \
+  "$BL_RC|$(tail -n 7 "$T9/.supervisor/requirements/bl/17-in-flight.md" | sed -E 's/^(- \*\*Completed:\*\* ).*$/\1<ts>/')" \
   "0|<!-- loomwright:requirement-closeout -->
 ## Status: done_with_escalation
 - **Completed:** <ts>
 - **Brief:** unknown
 - **PR:** https://github.com/acme/widgets/pull/117
+- **Requirement version:** $(bash "$H" requirement-version "$T9/.supervisor/requirements/bl/17-in-flight.md")
 - **Owed:** the docs pass"
 bl_run "$H" backlog-stamp bl/16-off-enum abandoned --reason "superseded by bl/14-open" --root "$T9" --confirm
 bl_is "BL9 abandoned: ## Status: done_with_escalation — ABANDONED (<reason>), and the item reads abandoned" \
