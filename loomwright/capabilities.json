@@ -2572,6 +2572,22 @@
     },
     {
       "args": [
+        "prs",
+        "<prs>",
+        "--json"
+      ],
+      "host_mode_safe": true,
+      "name": "reviewer-scores-by-pr",
+      "needs_input": [
+        "prs"
+      ],
+      "schema_version": 1,
+      "scope": "checkout",
+      "script": "scripts/reviewer-score.sh",
+      "typical_seconds": 1
+    },
+    {
+      "args": [
         "status",
         "--json"
       ],
@@ -2817,6 +2833,10 @@
     },
     {
       "name": "REQUIREMENT_CHECK_JSON",
+      "schema_version": 1
+    },
+    {
+      "name": "REVIEWER_SCORES_BY_PR_JSON",
       "schema_version": 1
     },
     {
