@@ -23,7 +23,7 @@ What `scripts/build-loop-evidence.sh --jsonl` prints (cockpit report `loop-evide
 | Key | Meaning |
 |---|---|
 | `run` | The run's name: its session log's `task_id`, else `<run id>:<item file>` |
-| `landed` | `yes` (a landing commit is in history), `yes(run_file)` (the run file says the PR merged and no commit here names it, as for a lane that merged through a wave), `no(not_in_history)` (a session outside `/automate` only), `insufficient_data(no_pr_url)`, `insufficient_data(no_merge_record)` |
+| `landed` | `yes` (a landing commit is in history), `yes(run_file)` (the run file says the PR merged and no commit here names it, as for a lane that merged through a wave), `no(not_in_history)` (a session outside `/automate` only), `insufficient_data(no_pr_url)`, `insufficient_data(no_merge_record)`, or `insufficient_data` alone (a session outside `/automate` whose git history could not be read) |
 | `clean` | `yes`, `no (<signals>)`, or `insufficient_data(no_postmortem)`; `insufficient_data(fix_rounds_not_recorded)` is 0 review rounds with no record of repairs either way |
 | `durable` | `yes`, `no (<commit>)`, `pending(<14d)`, `insufficient_data`, or `-` when it is not known to have landed |
 | `cheap` | `real:<n>t`, `proxy:<n>B`, or `insufficient_data`. Only a session log has it |

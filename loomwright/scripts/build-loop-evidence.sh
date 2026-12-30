@@ -125,8 +125,9 @@ trap 'rm -rf "$WORK" 2>/dev/null' EXIT
 DQ="$WORK/data-quality.txt"; : > "$DQ"
 dq() { printf '%s\n' "$1" >> "$DQ" 2>/dev/null || true; }
 # de-duplicated dq (for notes that would otherwise repeat per run). No process per call: it runs for every run.
-DQ_SEEN="|"
-dq_once() { case "$DQ_SEEN" in *"|$1|"*) return 0 ;; esac; DQ_SEEN="$DQ_SEEN$1|"; dq "$1"; }
+# A note is one line, so a line break is the one separator no note holds.
+NL=$'\n'; DQ_SEEN="$NL"
+dq_once() { case "$DQ_SEEN" in *"$NL$1$NL"*) return 0 ;; esac; DQ_SEEN="$DQ_SEEN$1$NL"; dq "$1"; }
 
 is_num() { case "${1:-}" in ''|*[!0-9]*) return 1 ;; *) return 0 ;; esac; }
 
