@@ -502,9 +502,10 @@ pass_rate="$(printf '%s' "$agg" | jq -r '(.total - .stranded) as $d | if $d>0 th
     echo "| Era | Runs | Landed | Clean | Durable | Avg heal iters | Avg review rounds | fix_cycles | Root-cause class mix | Advisory tokens (compute-spend) |"
     echo "|---|---|---|---|---|---|---|---|---|---|"
     jq -s -r '
+      def share($yes; $known): if $known == "0" then "no data" else "\($yes // "-")/\($known // "-")" end;
       def avg($value; $runs): ($value // "-") + (if $runs then " (\($runs) runs)" else "" end);
       [.[] | select(type=="object" and .type=="era_bucket")] | .[]
-      | "| \(.era // "-") | \(.runs // "-") | \(.landed // "-")/\(.landed_known // .runs // "-") | \(.clean // "-")/\(.clean_known // .runs // "-") | \(.durable // "-")/\(.durable_known // .runs // "-") | \(avg(.avg_heal_iterations; .avg_heal_iterations_runs)) | \(avg(.avg_review_rounds; .avg_review_rounds_runs)) | \(.fix_cycles // "-") | \(.class_mix // "-") | \(.advisory_tokens // "-") |"
+      | "| \(.era // "-") | \(.runs // "-") | \(share(.landed; .landed_known // .runs)) | \(share(.clean; .clean_known // .runs)) | \(share(.durable; .durable_known // .runs)) | \(avg(.avg_heal_iterations; .avg_heal_iterations_runs)) | \(avg(.avg_review_rounds; .avg_review_rounds_runs)) | \(.fix_cycles // "-") | \(.class_mix // "-") | \(.advisory_tokens // "-") |"
     ' "$le_jsonl" 2>/dev/null
     echo
     echo "- Runs are the finished ones of \`.supervisor/automate/\` run files, plus sessions outside \`/automate\`. Each share is out of the runs where the answer is known; an average says how many runs it is from."

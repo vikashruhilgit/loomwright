@@ -647,8 +647,12 @@ if [ -s "$ERAS" ]; then
   printf '%s\n' "|---|---|---|---|---|---|---|---|---|---|"
   while IFS=$'\t' read -r era n landed clean durable ahi arr fc mix tok kl kc kd nh nr nf nt; do
     [ -n "${era:-}" ] || continue
-    printf '| %s | %s | %s/%s | %s/%s | %s/%s | %s (%s runs) | %s (%s runs) | %s (%s runs) | %s | %s (%s runs) |\n' \
-      "$era" "$n" "$landed" "$kl" "$clean" "$kc" "$durable" "$kd" "$ahi" "$nh" "$arr" "$nr" "$fc" "$nf" "$mix" "$tok" "$nt"
+    landed="$landed/$kl"; clean="$clean/$kc"; durable="$durable/$kd"
+    [ "$kl" != 0 ] || landed="no data"
+    [ "$kc" != 0 ] || clean="no data"
+    [ "$kd" != 0 ] || durable="no data"
+    printf '| %s | %s | %s | %s | %s | %s (%s runs) | %s (%s runs) | %s (%s runs) | %s | %s (%s runs) |\n' \
+      "$era" "$n" "$landed" "$clean" "$durable" "$ahi" "$nh" "$arr" "$nr" "$fc" "$nf" "$mix" "$tok" "$nt"
   done < "$ERAS"
 else
   printf '%s\n' "insufficient_data — no runs to bucket"
