@@ -17,6 +17,8 @@
 #   T11 a finish recorded in a parallel run's file (fleet-closeout writes it: test-automate-lanes.d/04), and an item stamped by backlog-stamp, are proof
 #   T12 the version leaves stamps out and nothing else
 #   T13 inside a lane the driver never asks
+#   T14 an unmerged PR is never a finish: a stamp (done_with_escalation, or an owner's done) while another run still holds
+#       the item ⇒ held, its dependents too; a done_with_escalation stamp nobody holds ⇒ built as before, and said
 # shellcheck source=hermetic-test-env.sh
 . "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/hermetic-test-env.sh"
 set -uo pipefail
@@ -213,6 +215,28 @@ fresh; finish_a; printf '{"schema_version":1,"lane":"L1","run_id":"run-b","paren
 rf run-b running "$NULL" "" "$X"; pick run-b
 hasnt "T13 the driver writes no elsewhere line in a lane" "$(prog run-b)" elsewhere:
 is "T13 and picks its one item" "$(cur run-b)" "$X"
+
+echo "== T14 a stamp over an unmerged PR"
+for w in done_with_escalation done; do
+  fresh; touch "$EW_GH_OPEN"; req "$Y" y 01 b.txt
+  rf run-a paused "- item: $X | status: escalated | pr: $PR | branch: feature/x" "" "$X"
+  if [ "$w" = done ]; then bash "$H" backlog-stamp f/01-x done --pr "$PR" --confirm >/dev/null 2>&1
+  else bash "$H" backlog-stamp f/01-x "$w" --pr "$PR" --owed "the docs" --confirm >/dev/null 2>&1; fi
+  has "T14 $w: the stamp landed with a version" "$(cat "$X")" "- **Requirement version:** "
+  rf run-b running "$NULL" "" "$X" "$Y"; pick run-b
+  has "T14 $w: the row stays unchecked" "$(rows run-b)" "- [ ] $X"
+  has "T14 $w: the item is held, its PR is not merged" "$(prog run-b)" "elsewhere: $X held — being built in run-a, PR 7"
+  is "T14 $w: its dependent does not start: the run parks" "$(why run-b) $(cur run-b)" "claimed_elsewhere null"
+  rf run-p running "$NULL" "$P2" "$X" "$Y"
+  o="$(bash "$H" plan-waves "$A/run-p.md" --max 2 2>/dev/null)"
+  has "T14 $w: plan-waves leaves it out as being built" "$o" "blocked $X: being built in run-a, PR 7"
+  hasnt "T14 $w: plan-waves starts no dependent" "$o" "wave 1:"
+  has "T14 $w: lane-create refuses it as being built" "$(bash "$S/automate-lanes.sh" lane-create "$A/run-p.md" "$X" 1 --parallel 2 2>&1)" "being built in run-a, PR 7; nothing created"
+done
+fresh; touch "$EW_GH_OPEN"; bash "$H" backlog-stamp f/01-x done_with_escalation --pr "$PR" --owed "the docs" --confirm >/dev/null 2>&1
+rf run-b running "$NULL" "" "$X" "$Y"; pick run-b
+is "T14 a done_with_escalation stamp nobody holds is not proof: built as before" "$(cur run-b)" "$X"
+has "T14 and the run file says so" "$(prog run-b)" "elsewhere: $X not skipped — it is stamped done_with_escalation, but no close-out recorded its PR as merged (PR 7)"
 
 echo; echo "test-automate-elsewhere: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

@@ -13,9 +13,11 @@
 # IDENTITY: the same repo-relative path in a `## Queue` of the same checkout. A row that shares only a name is
 # another item.
 # DONE needs proof that THIS text was finished: a `closeout record:` line (finish-record) in a run whose own row for
-# the item is checked off, or a close-out block in the requirement carrying `- **Requirement version:**` — and in both
-# cases the recorded version equals the text's version now. A row checked off by hand, a skipped / abandoned row, a
-# bare done stamp, or a finish recorded without a version proves nothing about today's text: `unsure`.
+# the item is checked off, or a `## Status: done` close-out block in the requirement carrying `- **Requirement
+# version:**` while no other run still holds the item (a stamp can precede the merge) — and in both cases the recorded
+# version equals the text's version now. A row checked off by hand, a skipped / abandoned row, a bare done stamp, a
+# done_with_escalation stamp (written at a park, before the merge), or a finish recorded without a version proves
+# nothing about today's text: `unsure`.
 # BUILDING: an unfinished run whose `## Current` names the item with its row still unchecked (not a `no_pr_stop`, not a
 # `failed` item with no PR), or an unfinished --parallel run with a lane on it that is not removed or abandoned.
 # When this run's `## Current` names the item too, the run with the smaller id keeps it, so two runs can never wait
@@ -51,18 +53,19 @@ ew_version() {
   printf '%s\n' "${h:0:12}"
 }
 
-# ew_stamp <file> — `<version|->\t<pr number|->` of the requirement's last done close-out block; nothing without one.
+# ew_stamp <file> — `<version|->\t<pr number|->\t<done|done_with_escalation>` of the requirement's last done close-out
+# block; nothing without one.
 # Needs status_unfenced (status-stamp.sh).
 ew_stamp() {
   awk 'BEGIN { s = "<!-- loomwright:requirement-closeout -->" }
     { t = $0; sub(/[[:space:]]+$/, "", t) }
     t == s { a = 1; b = 0; next }
-    a && t ~ /^## Status:[[:space:]]*done(_with_escalation)?$/ { a = 0; b = 1; f = 1; v = "-"; p = "-"; next }
+    a && t ~ /^## Status:[[:space:]]*done(_with_escalation)?$/ { a = 0; b = 1; f = 1; v = "-"; p = "-"; w = t; sub(/^## Status:[[:space:]]*/, "", w); next }
     { a = 0 }
     b && index(t, "- **Requirement version:** ") == 1 { v = substr(t, 28); next }
     b && index(t, "- **PR:** ") == 1 { x = t; if (p == "-" && sub(/^.*\/pull\//, "", x) && x ~ /^[0-9]+$/) p = x; next }
     b && t !~ /^- \*\*/ { b = 0 }
-    END { if (f) printf "%s\t%s\n", v, p }' <<<"$(status_unfenced "$1")" 2>/dev/null
+    END { if (f) printf "%s\t%s\t%s\n", v, p, w }' <<<"$(status_unfenced "$1")" 2>/dev/null
 }
 
 # ew_rows <runfile> — one `<mark>\t<path>` per ## Queue row: x (checked off), s (checked off `# skipped:` /
@@ -130,7 +133,7 @@ ew_index() {
 
 # ew_verdict <root> <own runfile> <item> <index file> — sets EW_V (clear|done|building|unsure), EW_RUN, EW_PR, EW_WHY.
 ew_verdict() {
-  local root="$1" own="$2" it="$3" ix="$4" f="$1/$3" cur r p v sv="" sp="-" oid mine=0 hit
+  local root="$1" own="$2" it="$3" ix="$4" f="$1/$3" cur r p v sv="" sp="-" sw="" oid mine=0 hit
   EW_V=clear; EW_RUN="-"; EW_PR="-"; EW_WHY=""
   [ -f "$f" ] || return 0
   oid="$(basename "$own" .md)"
@@ -145,12 +148,6 @@ ew_verdict() {
   IFS=$'\t' read -r v r p <<<"$hit"
   r="$(sed 's/-L[0-9][0-9]*$//' <<<"${r:-}")"
   if [ "$v" = same ]; then EW_V=done; EW_RUN="$r"; EW_PR="$p"; EW_WHY="done in $r, PR $p"; return 0; fi
-  IFS=$'\t' read -r sv sp <<<"$(ew_stamp "$f")"
-  if [ -n "$sv" ] && [ "$sv" != - ] && [ "$sv" = "$cur" ]; then
-    EW_V=done; EW_RUN="${r:--}"; EW_PR="$sp"; EW_WHY="stamped done"; [ -z "$r" ] || EW_WHY="done in $r"
-    [ "$sp" = - ] || EW_WHY="$EW_WHY, PR $sp"
-    return 0
-  fi
   # being built
   [ "$(ew_claim "$own" | cut -f1)" = "$it" ] && mine=1
   hit="$(EW_I="$it" EW_O="$oid" awk -F'\t' -v mine="$mine" '
@@ -163,9 +160,17 @@ ew_verdict() {
     [ "$EW_PR" = - ] || EW_WHY="$EW_WHY, PR $EW_PR"
     return 0
   fi
+  # the requirement's own stamp, read AFTER the claims: it can be written while the PR is still open, so a run that
+  # holds the item wins over it. done_with_escalation is written at a park, before any merge: never proof by itself.
+  IFS=$'\t' read -r sv sp sw <<<"$(ew_stamp "$f")"
+  if [ "$sw" = done ] && [ "$sv" != - ] && [ "$sv" = "$cur" ]; then
+    EW_V=done; EW_RUN="${r:--}"; EW_PR="$sp"; EW_WHY="stamped done"; [ -z "$r" ] || EW_WHY="done in $r"
+    [ "$sp" = - ] || EW_WHY="$EW_WHY, PR $sp"
+    return 0
+  fi
   # a finish that proves nothing about today's text
   if ! _ew_abandoned "$f"; then
-    if [ "$v" = other ] || { [ -n "$sv" ] && [ "$sv" != - ]; }; then
+    if [ "$v" = other ] || { [ "$sw" = done ] && [ "$sv" != - ]; }; then
       EW_V=unsure; EW_RUN="${r:--}"; EW_PR="${p:-$sp}"; [ "$v" = other ] || EW_PR="$sp"
       if [ -n "$cur" ]; then EW_WHY="its text changed after it was finished${r:+ in $r}"; else EW_WHY="its text could not be compared with the one finished${r:+ in $r}"; fi
       [ "$EW_PR" = - ] || EW_WHY="$EW_WHY (PR $EW_PR)"
@@ -173,7 +178,10 @@ ew_verdict() {
     elif [ "$v" = bare ] || status_is_done "$f"; then
       EW_V=unsure; EW_RUN="${r:--}"; EW_PR="${sp:--}"
       EW_WHY="${r:+$r checked it off}"; [ -n "$EW_WHY" ] || EW_WHY="it is stamped done"
-      EW_WHY="$EW_WHY, but no record says which text was finished"
+      if [ -z "$r" ] && [ "$sw" = done_with_escalation ]; then
+        EW_WHY="it is stamped done_with_escalation, but no close-out recorded its PR as merged"
+        [ "$EW_PR" = - ] || EW_WHY="$EW_WHY (PR $EW_PR)"
+      else EW_WHY="$EW_WHY, but no record says which text was finished"; fi
       return 0
     fi
   fi
