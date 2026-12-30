@@ -3,7 +3,7 @@
 # "Per-PR mode"): the run's recorded mode (_lanes_wave_mode / _lanes_wave_off), its one-time record on the
 # parent's `## Run Config` through runfile-write (_lanes_wave_mode_record, called by lane-create), and the
 # merge queue's READ-ONLY base check (lanes_base_check, `lane-base-check`). Split out of wave.sh to keep
-# each module within 800 lines; it reads wave.sh's _lanes_base_of / _lanes_gen_table at call time.
+# each module within 800 lines, with fleet-closeout's primary sync (_lanes_sync_primary) for the same reason; it reads wave.sh's _lanes_base_of / _lanes_gen_table at call time.
 # ---- per-PR mode (the automation profile's `wave: off`) ---------------------------------------------
 # _lanes_wave_mode <parent_runfile> — `on` | `off` from its `## Run Config` `- wave_mode: <v>[ (source: …)]`
 # line (the one record of the run's mode); prints nothing when the run has no such line (a run started
@@ -291,4 +291,24 @@ _lanes_sg_perpr_note() {
   else
     printf '%s' "$lb means each lane opens its own PR: once one merges, the other is behind the base, and a conflict in what cannot be compared parks that lane escalated for you to resolve on its PR branch (per-PR mode: no wave build integrates them)."
   fi
+}
+
+# _lanes_sync_primary <primary> — `git pull --ff-only` of the primary on its base branch; prints
+# `pulled <base>` or `skipped — <reason>`. The refusal set mirrors automate-trail.sh's `_sync_primary`
+# (closeout's step-4 sync): detached HEAD, another branch, tracked modifications, a failed fetch,
+# already synced, a refused pull — never a reset, a stash, a checkout or a commit.
+_lanes_sync_primary() {
+  local p="$1" base cur st
+  if ! base="$(_lanes_base_of "$p" 2>&1)"; then echo "skipped — ${base%%$'\n'*}"; return 0; fi
+  cur="$(git -C "$p" symbolic-ref -q --short HEAD 2>/dev/null)"
+  if [ -z "$cur" ]; then echo "skipped — primary checkout is on a detached HEAD"; return 0; fi
+  if [ "$cur" != "$base" ]; then echo "skipped — primary checkout is on $cur, not $base"; return 0; fi
+  if ! st="$(git -C "$p" status --porcelain --untracked-files=no 2>/dev/null)"; then echo "skipped — git status unreadable"; return 0; fi
+  if [ -n "$st" ]; then echo "skipped — uncommitted tracked changes ($(printf '%s\n' "$st" | cut -c4- | head -3 | paste -sd ',' - | sed 's/,/, /g'))"; return 0; fi
+  if ! git -C "$p" fetch -q origin >/dev/null 2>&1; then echo "skipped — git fetch failed"; return 0; fi
+  if [ "$(git -C "$p" rev-parse -q --verify HEAD 2>/dev/null)" = "$(git -C "$p" rev-parse -q --verify "refs/remotes/origin/$base" 2>/dev/null)" ]; then
+    echo "skipped — already synced ($base at origin/$base)"; return 0
+  fi
+  if ! git -C "$p" pull -q --ff-only origin "$base" >/dev/null 2>&1; then echo "skipped — git pull --ff-only refused (no reset attempted)"; return 0; fi
+  echo "pulled $base"
 }

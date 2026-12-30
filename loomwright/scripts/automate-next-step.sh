@@ -85,7 +85,7 @@
 #   loop — single-lane mode for N = 1; a lane's own run file carries no such line.
 #   For N > 1 the stop names its ONE next per-wave step in `next` (ns_coordinator_next_json): `wave_conflict` (an
 #   open conflict pack), else from the lane table's state column and `## Queue` — `reconcile` (a lane row not removed
-#   or abandoned: lane-status), `plan_wave` (none, Queue rows left: plan-waves, then `then`'s runs in order) or
+#   or abandoned: lane-status), `claimed_elsewhere` (none, and every Queue row left is held by another run: park), `plan_wave` (none, Queue rows left: plan-waves, then `then`'s runs in order) or
 #   `fleet_closeout` (none, no Queue row left); each with `command`. N = 1 carries no `next`.
 #   ONE ITEM PER COORDINATOR SESSION: a sequential fresh-phase run never picks a DIFFERENT item in the session
 #   that drove the previous one to its close. P = the last `picked` item; closed = its `## Queue` row `- [x]`
@@ -204,6 +204,10 @@
 #   reconcile-status  on a resume: one `reconcile-status: would stamp <file> (<status>)` line per plan row
 #   trail-gate  `trail-gate`: its line; `PARK — …` (or any unreadable answer) ⇒ the `trail_pr_open` park
 #   trail-unstage `trail-unstage`: its line
+#   elsewhere   `queue-elsewhere <runfile> --apply` (never in a lane): what this checkout's other runs say about each
+#               unchecked item. Finished there, its text unchanged since ⇒ checked off `# skipped: done in <run>, PR
+#               <n>`; being built there, or needing an item that is ⇒ held, the next item goes first. Only held items
+#               left ⇒ the `claimed_elsewhere` park, lock released. It cannot tell ⇒ built as usual, one line says why
 #   budget      the start boundary's usage-budget check (automate-budget.sh — size, estimate, fit, the fail-open
 #               one-unit rule, its `budget:` lines and budget_check session-log rows); a lane skips it (the wave
 #               launch was its boundary); start=0 ⇒ the RUN-level budget-deferred park (no `picked` line, lock
@@ -1386,6 +1390,7 @@ auto-finalized
 trail-pr
 trail-gate
 trail-unstage
+elsewhere:
 lane park notify
 converted
 merged
@@ -2067,7 +2072,9 @@ ns_pick_wait() {
   done
   return 0
 }
-ns_next_item() { # the first `- [ ]` Queue row (top-down)
+ns_next_item() { # the first `- [ ]` Queue row (top-down), or the one the elsewhere step chose this pass
+  local e; e="$(st ew_next)"
+  if [ -n "$e" ] && ns_section '## Queue' | EW_E="$e" awk 'index($0, "- [ ] ") == 1 { x = substr($0, 7); sub(/[[:space:]][[:space:]]*#.*$/, "", x); sub(/[[:space:]]*$/, "", x); if (x == ENVIRON["EW_E"]) f = 1 } END { exit !f }'; then printf '%s\n' "$e"; return 0; fi
   ns_section '## Queue' | sed -n 's/^- \[ \] //p' | head -n 1 | sed 's/[[:space:]][[:space:]]*#.*$//; s/[[:space:]]*$//'
 }
 ns_max_tokens() { # --max-tokens, else ## Run Config's max_tokens (on the mode line or its own line)
@@ -2249,10 +2256,22 @@ ns_coordinator_next_json() {
     done < "$table"
   fi
   left="$(ns_section '## Queue' | grep -c '^- \[ \]')"
+  # what the other runs of this checkout leave to build (read-only: a stop writes nothing): `held` ⇒ only items another
+  # run is building, or that need one; `empty` ⇒ only items another run finished, which fleet-closeout checks off
+  local ew="" helds=""
+  if [ "$live" = 0 ] && [ "${left:-0}" -gt 0 ]; then
+    ew="$(bash "$H" queue-elsewhere "$RF" --root "$ROOT" 2>/dev/null </dev/null)"
+    helds="$(printf '%s\n' "$ew" | awk -F'\t' '$1 == "building" || $1 == "waits" { printf "%s%s (%s)", (n++ ? "; " : ""), $2, $5 }')"
+    case "$(printf '%s\n' "$ew" | tail -n 1)" in
+      "next$TAB-${TAB}held") ew=held ;;
+      "next$TAB-${TAB}empty") ew=empty; left=0 ;;
+      *) ew="" ;;
+    esac
+  fi
   lanes_dir="$primary-lanes/$RUN_ID"
   own=""; [ -n "$OWNER_CMD" ] && own=" --owner-command $(ns_sq "$OWNER_CMD")"
   sl=".supervisor/logs/${SID:-<session_id>}.jsonl"
-  "$JQ" -cn --arg n "$n" --arg rf "$RF" --arg h "$HERE" --arg ld "$lanes_dir" --arg own "$own" --arg sl "$sl" --arg rid "$RUN_ID" \
+  "$JQ" -cn --arg n "$n" --arg rf "$RF" --arg h "$HERE" --arg ld "$lanes_dir" --arg own "$own" --arg sl "$sl" --arg rid "$RUN_ID" --arg ew "$ew" --arg helds "$helds" \
     --argjson live "$live" --argjson top "$top" --argjson left "${left:-0}" '
     ($top + 1) as $first
     | if $live > 0 then
@@ -2261,6 +2280,11 @@ ns_coordinator_next_json() {
          message: ("reconcile — " + ($live | tostring) + " lane(s) of this run are not closed out: run `bash " + $h + "/automate-lanes.sh lane-status " + $rf
            + "` (lanes.md §14 step 3) and act on each lane line: a lane `merged` ⇒ `lane-convert-ready <lane_dir>` then `bash " + $h + "/automate-lanes.sh fleet-closeout " + $rf
            + "` (step 10); a lane `no_pr_stop` ⇒ raise its AUT-NOPR question (Defer / Drop) from `lane-status " + $rf + " --inbox`, never as closing text (cannot ask ⇒ leave it there), while the other lanes go on; every wave lane converted ⇒ wave-build (step 9); a lane running or held ⇒ arm lane-wait (step 8). Once fleet-closeout prints `lock kept`, call automate-next-step again: it names the next wave")}
+      elif $ew == "held" then
+        {next: "claimed_elsewhere", queue_left: $left,
+         command: ("bash " + $h + "/automate-helpers.sh queue-elsewhere " + $rf + " --apply"),
+         message: ("claimed_elsewhere — no lane of this run is in flight and every unchecked item is being built in another run, or needs one that is: " + $helds + ". Start no lane and do not wait: run `bash " + $h + "/automate-helpers.sh queue-elsewhere " + $rf
+           + " --apply`, then park this run (lanes.md §14 step 4 \"Items another run has\"); `/automate --resume " + $rid + "` checks again")}
       elif $left > 0 then
         {next: "plan_wave", queue_left: $left, first_lane: $first,
          command: ("bash " + $h + "/automate-helpers.sh plan-waves " + $rf + " --max " + $n),
@@ -2275,7 +2299,7 @@ ns_coordinator_next_json() {
            + "`, then each `then` entry'"'"'s run in order (its <…> filled from the earlier output, per its note), numbering new lanes from L" + ($first | tostring) + "; start no sampler yourself (lane-launch does)")}
       else
         {next: "fleet_closeout", command: ("bash " + $h + "/automate-lanes.sh fleet-closeout " + $rf),
-         message: ("fleet_closeout — no lane of this run is in flight and no Queue item is unchecked: run `bash " + $h + "/automate-lanes.sh fleet-closeout " + $rf + "` (lanes.md \"Wave close\")")}
+         message: ("fleet_closeout — no lane of this run is in flight and no Queue item is left to build: run `bash " + $h + "/automate-lanes.sh fleet-closeout " + $rf + "` (lanes.md \"Wave close\")")}
       end' 2>/dev/null
 }
 ns_coordinator_stop() { # <step> — 0 (a `done` stopped instruction; this step writes nothing) when this is a coordinator run
@@ -3672,7 +3696,33 @@ ns_trail_gate() {
 ns_trail_unstage() {
   local l; l="$(bash "$H" trail-unstage "$RF" 2>/dev/null | grep . | tail -n 1)"
   if [ -n "$l" ]; then ns_once once_tu_line ns_progress "$l" || return 1; fi
+  NEXT=elsewhere
+}
+
+# step: elsewhere — before any budget, planning or model call: an item another run of this checkout finished is
+# checked off with that run and its PR named; one another run is building is left for a later pick, and so is an item
+# that needs it. The verdicts, the proof they ask for and every line are `queue-elsewhere --apply`'s (elsewhere.sh).
+# A lane's one item was checked by lane-create, and its parent run would read as another run: skipped there.
+# Fail-SAFE: no usable answer ⇒ one line, and the first row is built as before.
+ns_elsewhere() {
+  local out rc x held
   NEXT=budget
+  ns_lane && return 0
+  st_del ew_next   # a choice an earlier pass made and never used is asked again
+  [ -n "$(ns_next_item)" ] || return 0
+  out="$(bash "$H" queue-elsewhere "$RF" --apply --root "$ROOT" 2>/dev/null </dev/null)"; rc=$?
+  ns_refresh
+  x="$(printf '%s\n' "$out" | tail -n 1)"
+  case "$x" in
+    "next$TAB-${TAB}held")
+      held="$(printf '%s\n' "$out" | awk -F'\t' '$1 == "building" || $1 == "waits" { printf "%s%s (%s)", (n++ ? "; " : ""), $2, $5 }')"
+      ns_run_park elsewhere claimed_elsewhere "$(ns_ts) parked claimed_elsewhere — every item left is held: $held" 1 \
+        "every item left is being built in another run, or needs one that is: $held — parked claimed_elsewhere, nothing picked; run /automate --resume $RUN_ID once that run is finished (its item is then skipped here) or retired (it is then built here)"
+      return ;;
+    "next$TAB-${TAB}empty") : ;;
+    "next$TAB"?*) st_set ew_next "${x#"next$TAB"}" ;;
+    *) ns_once once_ew_line ns_progress "$(ns_ts) elsewhere: the other runs could not be checked (queue-elsewhere exited $rc) — the next item is built as usual" || return 1 ;;
+  esac
 }
 
 # step: budget — the start boundary's usage-budget check, after every PICK-time gate and before `picked`
@@ -3732,6 +3782,7 @@ ns_picked() {
   ns_once once_pk_current ns_call_writer current-set "$RF" --item "$it" --status running --pr null --branch null --pause-reason null || return 1
   ns_refresh
   ns_once once_pk_line ns_progress "$(ns_ts) picked $it" || return 1
+  st_del ew_next                          # the pick is made: the next pass asks the other runs again
   st_del bg_out; ns_clear_once once_bg_   # the budget decision is consumed: a later step never re-asks
   ns_ss_consume                           # so is the same-session decision (and the --same-session this pass carried)
   st_del in_pick
@@ -6628,6 +6679,7 @@ ns_dispatch() {
     settle-ready) ns_settle_ready ;;
     trail-gate) ns_trail_gate ;;
     trail-unstage) ns_trail_unstage ;;
+    elsewhere) ns_elsewhere ;;
     budget) ns_budget ;;
     picked) ns_picked ;;
     brief-resume) ns_brief_resume ;;

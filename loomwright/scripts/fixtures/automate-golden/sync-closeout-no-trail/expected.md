@@ -37,3 +37,4 @@
 - 2026-10-15T11:52:41Z closeout https://github.com/vikashruhilgit/loomwright/pull/555: closeout: stamped — .supervisor/requirements/automate-followups/39a-sweep-and-janitor.md (## Status: done, brief .supervisor/jobs/done/2026-10-15-af39a-sweep.md)
 - 2026-10-15T11:52:41Z closeout https://github.com/vikashruhilgit/loomwright/pull/555: closeout: checked — - [x] .supervisor/requirements/automate-followups/39a-sweep-and-janitor.md
 - 2026-10-15T11:52:41Z closeout https://github.com/vikashruhilgit/loomwright/pull/555: closeout: reconciled — ## Current .supervisor/requirements/automate-followups/39a-sweep-and-janitor.md status done, pause_reason null
+- 2026-10-15T11:52:41Z closeout record: .supervisor/requirements/automate-followups/39a-sweep-and-janitor.md — PR 555 — requirement version a1bb43b37d3a

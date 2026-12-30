@@ -46,7 +46,7 @@
 # meets a lock held for well under a second.
 #
 # Honest limits: `already_done` reads stamps and run files in this checkout, not GitHub — an item whose PR merged with
-# no stamp yet is caught later by the pick-time skip (backlog-for-clients/2026-12-18-182433). `processed` is the
+# no close-out yet is held at the pick while its run still names it, and skipped once that run closes it out. `processed` is the
 # count of checked-off (`- [x]`) rows.
 #
 # Exit: 0 added; 2 usage; 3 refused or BLOCKED.
@@ -65,6 +65,9 @@ AUTO_RESUME="${LOOMWRIGHT_QUEUE_AUTO_RESUME:-$HERE/automate-auto-resume.sh}"
 HOLD="$HERE/automate-hold.sh"
 # shellcheck source=automate-helpers.d/status-stamp.sh
 . "$HERE/automate-helpers.d/status-stamp.sh"
+# shellcheck source=automate-helpers.d/elsewhere.sh
+. "$HERE/automate-helpers.d/elsewhere.sh"
+is_run_file() { bash "$HELPERS" is-run-file "$1" 2>/dev/null; }   # elsewhere.sh's one need from its host
 TAB="$(printf '\t')"
 
 _q_usage() {
@@ -81,16 +84,6 @@ _q_rc() { # <file> <key> — the first `- <key>: v` value in ## Run Config (up t
   _q_section "$1" "Run Config" | awk -v k="$2" '
     { n = split($0, f, /\|/); for (i = 1; i <= n; i++) { x = f[i]; sub(/^[-[:space:]]+/, "", x)
         if (index(x, k ":") == 1) { v = substr(x, length(k) + 2); sub(/^[[:space:]]+/, "", v); sub(/[[:space:]|].*$/, "", v); print v; exit } } }'
-}
-# _q_rows <file> — one `<mark>\t<path>` per Queue row: mark x (checked, no skip/abandon comment), s (skipped or
-# abandoned), or space (to do); the path without its trailing `# …` comment
-_q_rows() {
-  _q_section "$1" Queue | awk -v OFS='\t' '
-    /^- \[[ xX]\] / { m = substr($0, 4, 1); p = substr($0, 7); c = ""
-      if (match(p, /[[:space:]]+#/)) { c = substr(p, RSTART); p = substr(p, 1, RSTART - 1) }
-      sub(/[[:space:]]+$/, "", p)
-      if (m != " ") m = (c ~ /# *(skipped|abandoned)/) ? "s" : "x"
-      print m, p }'
 }
 _q_digest() { { _q_status "$1"; _q_section "$1" "Run Config"; _q_section "$1" Queue; } | cksum; }
 
@@ -110,7 +103,7 @@ _q_refuse() { Q_REFUSED="$Q_REFUSED$1$TAB$2$TAB$3
 
 # _q_check <runfile> <root> <items…> — fills Q_REFUSED, Q_ADD (rel paths, one per line), Q_FILL (`<item>\t<start|wait>\t<reason>`)
 _q_check() {
-  local rf="$1" root="$2" st par wm it abs rel seen="" lint tv dv other ost row runs tmp pout perr j running
+  local rf="$1" root="$2" st par wm it abs rel seen="" lint tv dv runs tmp pout perr j running
   shift 2
   Q_REFUSED=""; Q_ADD=""; Q_FILL=""
   st="$(_q_status "$rf")"
@@ -120,7 +113,7 @@ _q_check() {
   case "$par" in ''|*[!0-9]*|0|1) _q_refuse not_parallel run "only a --parallel run of 2 or more lanes takes added items (this run's parallel is ${par:-not set})"; return 0 ;; esac
   wm="$(_q_section "$rf" "Run Config" | awk '/^-[[:space:]]*wave_mode:[[:space:]]*off/ { print "off"; exit }')"
   [ "$wm" = off ] || { _q_refuse wave_run run "a wave run takes no added items (only a per-PR run, wave_mode: off, does)"; return 0; }
-  _q_rows "$rf" > "$Q_TMP/rows.this"
+  ew_rows "$rf" > "$Q_TMP/rows.this"
   for it in "$@"; do
     abs="$(_q_abs "$it" "$root")" || { _q_refuse item_missing "$it" "no such file under the checkout"; continue; }
     case "$abs" in "$root"/*.md) ;; *) _q_refuse item_missing "$it" "not a requirement .md file under the checkout"; continue ;; esac
@@ -137,16 +130,9 @@ _q_check() {
     if awk -F'\t' -v p="$rel" '$2 == p { f = 1 } END { exit f ? 0 : 1 }' "$Q_TMP/rows.this"; then
       _q_refuse in_this_run "$rel" "it is already in this run's Queue"; continue
     fi
-    runs=""; other=""
-    for other in "$root"/.supervisor/automate/*.md; do
-      [ -f "$other" ] && [ "$other" != "$rf" ] || continue
-      bash "$HELPERS" is-run-file "$other" 2>/dev/null || continue
-      row="$(_q_rows "$other" | awk -F'\t' -v p="$rel" '$2 == p { print $1; exit }')"
-      [ -n "$row" ] || continue
-      ost="$(_q_status "$other")"
-      if [ "$row" = x ]; then runs="done $(basename "$other" .md)"; break; fi
-      if [ "$row" = " " ] && [ "$ost" != done ]; then runs="open $(basename "$other" .md)"; break; fi
-    done
+    # the first other run file here that finished it or still queues it (elsewhere.sh: one scan, shared with the pick)
+    printf '%s\n' "$rel" > "$Q_TMP/item"
+    runs="$(ew_index "$root" "$rf" "$Q_TMP/item" | awk -F'\t' '$1 == "row" && $3 == "x" { print "done " $2; exit } $1 == "row" && $3 == " " && $5 == "open" { print "open " $2; exit }')"
     case "$runs" in
       done\ *) _q_refuse already_done "$rel" "run ${runs#done } already finished it"; continue ;;
       open\ *) _q_refuse in_other_run "$rel" "it is queued in the unfinished run ${runs#open } — retire it there first"; continue ;;
@@ -255,7 +241,7 @@ q_add() {
     Q_REFUSED="run_busy${TAB}run${TAB}the run file write was refused: $(head -n 1 "$Q_TMP/w") — nothing was added
 "; _q_report_refused "$json" "$run"; return 3
   fi
-  _q_rows "$rf" > "$Q_TMP/rows.after"
+  ew_rows "$rf" > "$Q_TMP/rows.after"
   n="$(awk 'END { print NR }' "$Q_TMP/rows.after")"; u="$(awk -F'\t' '$1 == " "' "$Q_TMP/rows.after" | awk 'END { print NR }')"
   p="$(awk -F'\t' '$1 == "x"' "$Q_TMP/rows.after" | awk 'END { print NR }')"
   lim="$(_q_rc "$rf" limit)"; case "$lim" in ''|*[!0-9]*) lim="" ;; esac
