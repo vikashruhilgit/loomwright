@@ -47,9 +47,13 @@
 # setup-token` prints; both names occur in the 2.1.314 binary): when set in the
 # caller's env they cross, and that is the fix for a keychain-only login.
 #
-# THE PROMPT IS ONLY TEXT — PROVIDER_SET_ENV fixes the CLI's own setting for
-# that. It also drops the skill list, which a lens does not need. The probes
-# below run under it too (one launcher), with their fixed prompts.
+# THE PROMPT GOES AS IT STANDS — PROVIDER_SET_ENV fixes the CLI's own setting
+# for that: the CLI adds nothing on account of what the prompt says (probed
+# 2026-12-30, CLI 2.1.358, against a local stand-in for the model). It also
+# drops the skill list, which a lens does not need. It is NOT an empty context:
+# the CLI still adds a short note of its own (folder, date, account), see
+# docs/evidence/pre-planning-requirement-check-trial.md. The probes below run
+# under it too (one launcher), with their fixed prompts.
 
 PROVIDER_CLI_NAME="claude"
 PROVIDER_WORKSPACE_FLAG=0
