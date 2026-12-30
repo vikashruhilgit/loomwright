@@ -781,8 +781,10 @@ EOF_ROWS
 
   _elapsed=0
   _deadline_eff="$DEADLINE"
+  # ONE clock read per pass: a second read after the decision could print CONTINUE remaining=0.
+  _now="$(date +%s)"
   if [ -n "$DEADLINE" ]; then
-    [ "$(date +%s)" -ge "$DEADLINE" ] && _elapsed=1
+    [ "$_now" -ge "$DEADLINE" ] && _elapsed=1
   elif [ "$SECONDS" -ge "$BOUND" ] 2>/dev/null; then
     _elapsed=1
   fi
@@ -792,13 +794,13 @@ EOF_ROWS
       # only PAST the plain deadline: before it, the reported total (CONTINUE remaining=) is the plain bound's
       if [ "$_elapsed" -eq 1 ]; then
         _deadline_eff=$((DEADLINE - BOUND + RUNNING_BOUND))
-        [ "$(date +%s)" -lt "$_deadline_eff" ] && _elapsed=0
+        [ "$_now" -lt "$_deadline_eff" ] && _elapsed=0
       fi
     elif [ "$_elapsed" -eq 1 ] && [ "$SECONDS" -lt "$RUNNING_BOUND" ]; then
       _elapsed=0
     fi
     if [ "$_elapsed" -eq 0 ] && [ "${_ext_logged:-0}" -eq 0 ]; then
-      if { [ -n "$DEADLINE" ] && [ "$(date +%s)" -ge "$DEADLINE" ]; } || { [ -z "$DEADLINE" ] && [ "$SECONDS" -ge "$BOUND" ]; }; then
+      if { [ -n "$DEADLINE" ] && [ "$_now" -ge "$DEADLINE" ]; } || { [ -z "$DEADLINE" ] && [ "$SECONDS" -ge "$BOUND" ]; }; then
         log "--bound ${BOUND}s reached with checks still queued or running at $SHA — waiting up to --running-bound ${RUNNING_BOUND}s"
         _ext_logged=1
       fi
@@ -824,7 +826,7 @@ EOF_ROWS
   # (not a result — the caller calls again with --continue on the same sha).
   if [ -n "$DEADLINE" ] && [ "$SECONDS" -ge "$CALL_MAX" ]; then
     [ -n "$pending_names" ] || pending_names="none"
-    printf 'CONTINUE sha=%s remaining=%s pending=%s%s\n' "$SHA" "$((_deadline_eff - $(date +%s)))" "$pending_names" "$(names_suffix)"
+    printf 'CONTINUE sha=%s remaining=%s pending=%s%s\n' "$SHA" "$((_deadline_eff - _now))" "$pending_names" "$(names_suffix)"
     exit 0
   fi
 
