@@ -1,3 +1,0 @@
-<!-- bump: minor -->
-A session or subagent that stops with a test it started still running alone is told once, and stops it itself
-New `scripts/leftover-check.sh` on Stop and SubagentStop finds a test process, or one using at least half a CPU, whose parent is gone and which this session provably started (its own Bash output file is open in the process group, or its session id is in the environment). It names the process once and gives the agent a command that checks ownership again before stopping it. The hook never stops anything itself. A server that listens on a port, a deliberate daemon, a background task with a live parent, and anything whose starter cannot be proven are left alone. `LOOMWRIGHT_MACHINE_CARE=0` turns it off.

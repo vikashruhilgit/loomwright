@@ -223,6 +223,24 @@
       }
     },
     {
+      "name": "requirement-check",
+      "script": "scripts/requirement-check.sh",
+      "args": [
+        "tally",
+        "--json"
+      ],
+      "schema_version": 1,
+      "host_mode_safe": true,
+      "scope": "checkout",
+      "typical_seconds": 1,
+      "check": {
+        "format": "json",
+        "fields": {
+          "/status": "string"
+        }
+      }
+    },
+    {
       "name": "setup-status",
       "script": "scripts/setup-status.sh",
       "args": [
@@ -1507,6 +1525,7 @@
     },
     "requirement-check.sh": {
       "why": [
+        "egress",
         "user_settings"
       ],
       "except": [
