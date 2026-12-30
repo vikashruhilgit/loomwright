@@ -514,7 +514,7 @@ c_corrupt() { # a record that cannot be read costs only itself, and is named
 wired() {
   local r="$1" f s
   for f in agents/launch-pad.md commands/launch-pad.md; do
-    for s in "start <source_requirement> --root <project root>" "note --root <project root>"; do
+    for s in "start '<source_requirement>' --root '<project root>'" "note --root '<project root>'"; do
       grep -qF "scripts/requirement-check.sh\" $s" "$r/$f" || { printf '%s does not run %s\n' "$f" "$s"; return 1; }
     done
   done
@@ -621,13 +621,21 @@ mutant judged-again c_repeat "calls for one text" 's/2>\/dev\/null)" = not_check
 mutant key-without-text c_changed "calls and records after a change" 's/"\$req" "\$sha" "\$RC_IV"/"$req" "$RC_IV"/'
 
 if out="$(wired "$HERE/..")"; then ok "the prompts run start, note and the owner's marks"; else no "the prompts run start, note and the owner's marks" "$out"; fi
+W="$T/wiring"
+# a repository chooses its file names, so an unquoted one could run a command
+for f in agents/launch-pad.md commands/launch-pad.md; do
+  if grep -qF "[--requirement '<path>']" "$HERE/../$f"; then ok "$f: the budget check quotes the file name"; else no "$f: the budget check quotes the file name"; fi
+  for x in $WIRED; do mkdir -p "$W/${x%/*}"; cp "$HERE/../$x" "$W/$x"; done
+  sed "s/'<source_requirement>'/<source_requirement>/" "$HERE/../$f" >"$W/$f"
+  if has "$(wired "$W")" "$f does not run start"; then ok "$f: an unquoted file name is caught"; else no "$f: an unquoted file name is caught"; fi
+done
 # Each line whose loss must be noticed is dropped from a copy in turn: every one that names the script in the four
 # prompts (the see-also and usage lines of /backlog carry no call, so there only the asks and the calls count).
-W="$T/wiring"; dropped=0; missed=""
+dropped=0; missed=""
 for f in agents/launch-pad.md commands/launch-pad.md; do
   for s in start note; do
     for x in $WIRED; do mkdir -p "$W/${x%/*}"; cp "$HERE/../$x" "$W/$x"; done
-    sed "/requirement-check\.sh\" $s/s/ --root <project root>//" "$HERE/../$f" >"$W/$f"
+    sed "/requirement-check\.sh\" $s/s/ --root '<project root>'//" "$HERE/../$f" >"$W/$f"
     if has "$(wired "$W")" "$f does not run $s"; then ok "$f: $s without the project root is caught"; else no "$f: $s without the project root is caught"; fi
   done
 done
