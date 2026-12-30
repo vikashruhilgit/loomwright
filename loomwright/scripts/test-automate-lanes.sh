@@ -356,6 +356,19 @@ mkdir -p "$P/reqs"; echo "# a" > "$P/reqs/a.md"; echo "# b" > "$P/reqs/b.md"
 # one item per live lane: lane-create refuses a second live lane on one item (22-one-item-one-lane), so a leg that
 # keeps several lanes of one run alive gives lane n the item `tal_item n` (reqs/a.md for L1, reqs/b.md for L2, …, reqs/t.md for L20)
 for x in c d e f g h i j k l m n o p q r s t; do echo "# $x" > "$P/reqs/$x.md"; done
+# tal_solo <parent runfile> <command…> — run it as if that run were the only one in $P: every other run file and lane table
+# is set aside for the call and put back. The fixtures' parents share the items reqs/a.md, reqs/b.md, …, and lane-create
+# refuses an item another run is building (test-automate-elsewhere.sh covers that refusal).
+tal_solo() {
+  local rf="$1" d hold f rc; shift; d="$(dirname "$rf")"; hold="$(mktemp -d "$T/solo.XXXXXX")"
+  for f in "$d"/*.md "$d"/*.lanes; do
+    case "$f" in "$rf"|"${rf%.md}.lanes") continue ;; esac
+    [ ! -f "$f" ] || mv "$f" "$hold/"
+  done
+  "$@"; rc=$?
+  for f in "$hold"/*; do [ ! -f "$f" ] || mv "$f" "$d/"; done
+  rmdir "$hold"; return "$rc"
+}
 tal_item() { printf 'reqs/%s.md' "$(printf '%s' abcdefghijklmnopqrst | cut -c"$1")"; }
 # tal_share_item <table> <item> <lane…> — rewrite those rows' item column: a table written before lane-create refused a
 # second live lane on one item (runs already in flight keep such rows; fleet-closeout and lane-status still read them)

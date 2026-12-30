@@ -55,6 +55,8 @@ has "AF1d … L2 waits for its merge" "$out" "fleet-closeout: waiting — L2 awa
 has "AF1e … L1 checked off in the parent Queue" "$out" "fleet-closeout: check-off — L1 reqs/a.md"
 check "AF1f parent Queue: reqs/a.md checked, reqs/b.md not" "$(grep -c '^- \[x\] reqs/a.md$' "$RF10" | tr -d ' '):$(grep -c '^- \[ \] reqs/b.md$' "$RF10" | tr -d ' ')" "1:1"
 check "AF1g one parent Progress line for it, naming the PR" "$(grep -cxF -- "- fleet closeout: L1 reqs/a.md done (PR $PR101)" "$RF10" | tr -d ' ')" 1
+check "AF1g2 … and one closeout record with the version of the text it built (what another run needs to skip the item)" \
+  "$(grep -c -- "Z closeout record: reqs/a.md — PR 101 — requirement version $(bash "$HERE/automate-helpers.sh" requirement-version "$P/reqs/a.md")\$" "$RF10" | tr -d ' ')" 1
 has "AF1h step 4 pulled the primary onto origin/main" "$out" "fleet-closeout: sync — pulled main"
 check "AF1i … the primary now has the new commit" "$(git -C "$P" rev-parse HEAD)" "$(git -C "$T/af-other" rev-parse HEAD)"
 has "AF1j step 5 removed L1" "$out" "fleet-closeout: remove — L1 removed"
@@ -286,11 +288,11 @@ echo "sweep: summary — dry run: ${SW_STUB_N:-0} would-remove, 0 kept (0 worktr
 EOF
 chmod +x "$T/sw-stub.sh"
 fc_parent automate-2026-10-11-140000; RF17="$FCRF"
-printf '%s\n' "- [ ] reqs/b.md" > "$T/af.q"; awk -v f="$T/af.q" '{ print } /^## Queue$/ { while ((getline l < f) > 0) print l }' "$RF17" > "$T/af.rf" && mv "$T/af.rf" "$RF17"
+printf '%s\n' "- [ ] reqs/af14b.md" > "$T/af.q"; awk -v f="$T/af.q" '{ print } /^## Queue$/ { while ((getline l < f) > 0) print l }' "$RF17" > "$T/af.rf" && mv "$T/af.rf" "$RF17"
 out="$(SW_STUB_N=1 LOOMWRIGHT_PROC_REGISTRY_DIR="$T/af14-procs" LOOMWRIGHT_LANES_SWEEP="$T/sw-stub.sh" fc fleet-closeout "$RF17")"
 check "AF14 wave 1 (a Queue item remains): its sweep is printed, NOT recorded (nor a registry line), and the lock is kept" \
   "$(printf '%s\n' "$out" | grep -cxF 'fleet-closeout: sweep — sweep: summary — dry run: 1 would-remove, 0 kept (0 worktree(s), 1 branch(es) examined)' | tr -d ' '):$(grep -c '^- fleet closeout sweep (dry run): ' "$RF17" | tr -d ' '):$(grep -c '^- fleet closeout registry: ' "$RF17" | tr -d ' '):$(lockst)" "1:0:0:LOCKED"
-sed 's/^- \[ \] reqs\/b.md$/- [x] reqs\/b.md/' "$RF17" > "$T/af.rf" && mv "$T/af.rf" "$RF17"
+sed 's/^- \[ \] reqs\/af14b.md$/- [x] reqs\/af14b.md/' "$RF17" > "$T/af.rf" && mv "$T/af.rf" "$RF17"
 out="$(SW_STUB_N=2 LOOMWRIGHT_PROC_REGISTRY_DIR="$T/af14-procs" LOOMWRIGHT_LANES_SWEEP="$T/sw-stub.sh" fc fleet-closeout "$RF17")"
 check "AF14b wave 2 finalizes: exactly ONE recorded sweep line, and it is the final wave's summary" \
   "$(grep -c '^## Status: done$' "$RF17" | tr -d ' '):$(grep -c '^- fleet closeout sweep (dry run): ' "$RF17" | tr -d ' '):$(grep -cxF -- '- fleet closeout sweep (dry run): sweep: summary — dry run: 2 would-remove, 0 kept (0 worktree(s), 2 branch(es) examined)' "$RF17" | tr -d ' ')" "1:1:1"
@@ -332,7 +334,7 @@ bash "$HERE/run-lock.sh" release --owner "automate-pick:someone-else" --root "$P
 # AF12 mutation control: with the finalize call deleted, the Queue-empty close leaves the parent running
 mkdir -p "$MUT"; FCM="$SC/automate-lanes-nofinalize.sh"
 # (#618: the call's output is captured to report a FAILED finalize — the mutation empties the capture)
-awk '{ if ($0 == "  local fo; fo=\"$(_lanes_fc_finalize \"$rf\" \"$primary\" \"$mb\" \"$sw\")\"") print "  local fo=\"\""; else print }' "$SB" > "$FCM"
+awk '{ if ($0 == "    local fo; fo=\"$(_lanes_fc_finalize \"$rf\" \"$primary\" \"$mb\" \"$1\")\"") print "    local fo=\"\""; else print }' "$SB" > "$FCM"
 fc_parent automate-2026-10-11-120000; RF15="$FCRF"
 if ! cmp -s "$SB" "$FCM" && bash -n "$FCM"; then
   out="$(FC_S="$FCM" fc fleet-closeout "$RF15")"
@@ -354,7 +356,8 @@ if [ -f "$f" ]; then echo "INPUT=0 OUTPUT=0 CACHE_READ=0 CACHE_CREATE=0 TOTAL=$(
 else echo "INPUT=0 OUTPUT=0 CACHE_READ=0 CACHE_CREATE=0 TOTAL=0 EVENTS=0 LEDGER_UNREADABLE=1"; fi
 EOF
 chmod +x "$T/sl-ledger.sh"
-sl() { LOOMWRIGHT_LANES_TOKEN_LEDGER="$T/sl-ledger.sh" LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" bash "$S" "$@" 2>&1; }
+sl() { [ "$1" != lane-create ] || [ -n "${TAL_SOLO:-}" ] || { TAL_SOLO=1 tal_solo "$2" sl "$@"; return; }
+  LOOMWRIGHT_LANES_TOKEN_LEDGER="$T/sl-ledger.sh" LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" bash "$S" "$@" 2>&1; }
 sl_parent() { # <parent_id> <N> — a running parent run file with `- parallel: <N>` and the two items queued
   printf '# Automate Run: %s\n\n## Status: running\n\n## Run Config\n- parallel: %s\n\n## Queue\n- [ ] reqs/a.md\n- [ ] reqs/b.md\n\n## Current\n- item: null | status: null\n- pause_reason: null\n\n## Progress\n- 2026-10-14T00:00:00Z run created\n' "$1" "$2" > "$P/.supervisor/automate/$1.md"
 }
@@ -549,7 +552,7 @@ sl_lane() { # <parent_rf> <lanes_root> <n> <req> <pr> <status> — ae_lane, crea
 }
 sl_lane "$RFF" "$LRF" 1 ".supervisor/requirements/t/sl1.md" "$PRF1" awaiting_merge; LF1="$ABL"
 echo 4242 > "$LF1/.supervisor/sl-tokens"
-out="$(AF_MERGED="$PRF1" LOOMWRIGHT_LANES_TOKEN_LEDGER="$T/sl-ledger.sh" af fleet-closeout "$RFF")"; rc=$?
+out="$(AF_MERGED="$PRF1" LOOMWRIGHT_LANES_TOKEN_LEDGER="$T/sl-ledger.sh" tal_solo "$RFF" af fleet-closeout "$RFF")"; rc=$?
 printf '%s\n' "$out" | sed 's/^/       | /'
 check "SL10 single-lane parent: the merged lane is closed out, checked off and removed (exit 0)" \
   "$rc:$([ -d "$LF1" ] && echo kept || echo removed):$(grep -c '^- \[x\] reqs/a.md$' "$RFF" | tr -d ' ')" "0:removed:1"

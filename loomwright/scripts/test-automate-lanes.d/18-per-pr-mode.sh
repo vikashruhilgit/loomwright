@@ -24,7 +24,8 @@ case "${PP_WAVE:-}" in
 esac
 EOF
 chmod +x "$T/pp/profile.sh"; export PP_PROFILE_LOG="$T/pp/profile.log"; : > "$PP_PROFILE_LOG"
-pp() { LOOMWRIGHT_LANES_PROFILE="$T/pp/profile.sh" LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" bash "$S" "$@" 2>&1; }
+pp() { [ "$1" != lane-create ] || [ -n "${TAL_SOLO:-}" ] || { TAL_SOLO=1 tal_solo "$2" pp "$@"; return; }
+  LOOMWRIGHT_LANES_PROFILE="$T/pp/profile.sh" LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" bash "$S" "$@" 2>&1; }
 pp_parent() { # <parent_id> <N> — a running parent run file with `- parallel: <N>` and the two items queued
   printf '# Automate Run: %s\n\n## Status: running\n\n## Run Config\n- parallel: %s\n\n## Queue\n- [ ] reqs/a.md\n- [ ] reqs/b.md\n\n## Current\n- item: null | status: null\n- pause_reason: null\n\n## Progress\n- 2026-12-15T00:00:00Z run created\n' "$1" "$2" > "$P/.supervisor/automate/$1.md"
 }
@@ -93,7 +94,7 @@ check "PP8 --parallel 1 with the profile's wave: off ⇒ single_lane only, nothi
 # PP9 the real automation-profile.sh feeds the record (no seam): an unresolvable slug reads the default ⇒ nothing
 PPF=automate-2026-12-15-140000; RFF="$P/.supervisor/automate/$PPF.md"; LRF="$T/work/primary-lanes/$PPF"
 pp_parent "$PPF" 2; F0="$(cksum < "$RFF")"
-out="$(LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" bash "$S" lane-create "$RFF" "$(tal_item 1)" 1 --parallel 2 2>&1)"; rc=$?
+out="$(LOOMWRIGHT_LANES_HELPERS="$SC/automate-helpers.sh" tal_solo "$RFF" bash "$S" lane-create "$RFF" "$(tal_item 1)" 1 --parallel 2 2>&1)"; rc=$?
 check "PP9 the real profile reader on a repo with no owner/repo origin ⇒ default on, nothing recorded" "$rc:$(cksum < "$RFF"):$(jq -c 'has("per_pr")' "$LRF/L1/.supervisor/lane.json")" "0:$F0:false"
 
 # PP9b the wave_mode line goes through runfile-write (the parent run file's one writer path): a helpers seam whose
@@ -102,7 +103,7 @@ printf '#!/usr/bin/env bash\nif [ "$1" = runfile-write ]; then c="$(cat)"; case 
 chmod +x "$T/pp/helpers-refuse.sh"
 PPR=automate-2026-12-15-150000; RFR="$P/.supervisor/automate/$PPR.md"
 pp_parent "$PPR" 2
-out="$(PP_WAVE=off LOOMWRIGHT_LANES_PROFILE="$T/pp/profile.sh" LOOMWRIGHT_LANES_HELPERS="$T/pp/helpers-refuse.sh" bash "$S" lane-create "$RFR" "$(tal_item 1)" 1 --parallel 2 2>&1)"; rc=$?
+out="$(PP_WAVE=off LOOMWRIGHT_LANES_PROFILE="$T/pp/profile.sh" LOOMWRIGHT_LANES_HELPERS="$T/pp/helpers-refuse.sh" tal_solo "$RFR" bash "$S" lane-create "$RFR" "$(tal_item 1)" 1 --parallel 2 2>&1)"; rc=$?
 check "PP9b a refused runfile-write ⇒ no wave_mode line, no wave mode Progress line, no per_pr" \
   "$rc:$(rc_lines "$RFR"):$(grep -c ' wave mode: off' "$RFR" | tr -d ' '):$(jq -c 'has("per_pr")' "$T/work/primary-lanes/$PPR/L1/.supervisor/lane.json")" "0::0:false"
 

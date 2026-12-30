@@ -33,3 +33,4 @@
 - 2026-10-15T11:52:24Z closeout https://github.com/vikashruhilgit/loomwright/pull/305: closeout: stamped — .supervisor/requirements/automate-followups/11-post-park-lifecycle.md (## Status: done, brief .supervisor/jobs/done/2026-09-30-post-park-lifecycle.md)
 - 2026-10-15T11:52:24Z closeout https://github.com/vikashruhilgit/loomwright/pull/305: closeout: checked — - [x] .supervisor/requirements/automate-followups/11-post-park-lifecycle.md
 - 2026-10-15T11:52:24Z closeout https://github.com/vikashruhilgit/loomwright/pull/305: closeout: reconciled — ## Current .supervisor/requirements/automate-followups/11-post-park-lifecycle.md status done, pause_reason null
+- 2026-10-15T11:52:24Z closeout record: .supervisor/requirements/automate-followups/11-post-park-lifecycle.md — PR 305 — requirement version 9ab886adeb84

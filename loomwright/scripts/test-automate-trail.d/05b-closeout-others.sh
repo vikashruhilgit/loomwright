@@ -284,7 +284,7 @@ case "$out" in *"closeout: stamped — $REQ (## Status: done, brief .supervisor/
   && ok "(DS2) the file no longer opens with pending: its first ## Status: line reads done" || no "(DS2) first status line: $(grep -m1 '^## Status:' "$P/$REQ")"
 grep -qE '^- \*\*Completed:\*\* [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' "$P/$REQ" && ok "(DS2) Completed is a UTC ISO-8601 timestamp" || no "(DS2) Completed line malformed"
 { printf '# req a\n\n## Status: done\n- **PR:** %s\n' "$PRURL"
-  printf '\n<!-- loomwright:requirement-closeout -->\n## Status: done\n- **Completed:** <TS>\n- **Brief:** .supervisor/jobs/done/brief-a.md\n- **PR:** %s\n' "$PRURL"; } > "$TOP/ds-req-want"
+  printf '\n<!-- loomwright:requirement-closeout -->\n## Status: done\n- **Completed:** <TS>\n- **Brief:** .supervisor/jobs/done/brief-a.md\n- **PR:** %s\n- **Requirement version:** %s\n' "$PRURL" "$(bash "$HERE/automate-helpers.sh" requirement-version "$P/$REQ")"; } > "$TOP/ds-req-want"
 sed -E 's/^(- \*\*Completed:\*\* ).*/\1<TS>/' "$P/$REQ" > "$TOP/ds-req-got"
 cmp -s "$TOP/ds-req-got" "$TOP/ds-req-want" && ok "(DS2) the requirement is the rewritten heading + its PR + the closeout printf block, byte for byte (Completed normalised)" \
   || no "(DS2) stamped bytes differ: $(diff "$TOP/ds-req-want" "$TOP/ds-req-got" | tr '\n' '|')"
@@ -317,7 +317,7 @@ ds4_order="$(awk '/^## Status:/ { sub(/^## Status:[[:space:]]*/, ""); printf "%s
   && ok "(DS4) the status headings read brief-shipped then done: the kept heading first, the done block appended below it" \
   || no "(DS4) status headings in order: '$ds4_order'"
 { cat "$TOP/ds4-req-shipped"
-  printf '\n<!-- loomwright:requirement-closeout -->\n## Status: done\n- **Completed:** <TS>\n- **Brief:** .supervisor/jobs/done/brief-a.md\n- **PR:** %s\n' "$PRURL"; } > "$TOP/ds4-req-want"
+  printf '\n<!-- loomwright:requirement-closeout -->\n## Status: done\n- **Completed:** <TS>\n- **Brief:** .supervisor/jobs/done/brief-a.md\n- **PR:** %s\n- **Requirement version:** %s\n' "$PRURL" "$(bash "$HERE/automate-helpers.sh" requirement-version "$P/$REQ")"; } > "$TOP/ds4-req-want"
 sed -E 's/^(- \*\*Completed:\*\* ).*/\1<TS>/' "$P/$REQ" > "$TOP/ds4-req-got"
 cmp -s "$TOP/ds4-req-got" "$TOP/ds4-req-want" && ok "(DS4) the requirement is the brief-shipped bytes + the closeout printf block, byte for byte (Completed normalised)" \
   || no "(DS4) stamped bytes differ: $(diff "$TOP/ds4-req-want" "$TOP/ds4-req-got" | tr '\n' '|')"
