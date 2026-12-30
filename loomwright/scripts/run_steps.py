@@ -66,17 +66,17 @@ def note(message):
 
 # ---- records of one item ------------------------------------------------------
 
-def segment(text, item):
-    """The Progress lines from each `picked <item>` to the next pick of another item."""
-    out, mine = [], False
+def segments(text):
+    """{item: its Progress lines}: from each `picked <item>` to the next pick of another item. One pass."""
+    out, mine = {}, None
     for line in text.partition("## Progress")[2].splitlines():
         if line.startswith("## "):
             break
         m = re.match(r"- " + sessions.TS + r" picked (\S+)", line)
         if m:
-            mine = sessions.item_path(m.group(1).rstrip(";")) == item
-        if mine:
-            out.append(line)
+            mine = out.setdefault(sessions.item_path(m.group(1).rstrip(";")), [])
+        if mine is not None:
+            mine.append(line)
     return out
 
 
@@ -91,6 +91,12 @@ def result_block(path, name, counts):
         counts["unreadable_result_files"] += 1
         return {}
     return fields
+
+
+def named_prs(lines):
+    """The PRs an item's Progress lines name: those of its builds, else those of its review, park and close-out."""
+    return PR_URL.findall("\n".join(re.findall(r"Z ran /autonomous.*", "\n".join(lines)))) or PR_URL.findall(
+        "\n".join(l for l in lines if "drain" in l or " parked " in l or " closeout https" in l))
 
 
 def own_result(fields, prs, only_item):
@@ -392,12 +398,11 @@ def judge(step, run):
 
 # ---- report -------------------------------------------------------------------
 
-def collect(state, projects_dir, rules, measure, counts):
-    folder = os.path.join(state, "automate")
-    projects = sessions.Projects(projects_dir)
-    scripts = Transcripts(projects, counts)
-    runs, picked_in, empty = [], {}, set()
-    for name in projects._list(folder):
+def read_runs(folder, counts):
+    """(runs, texts): every picked item of every run file, oldest first, and {run id: text}. An item picked in a
+    parallel lane is that lane's run, never again its parent's. Also read by run_endings.py."""
+    runs, texts, picked_in, empty = [], {}, {}, set()
+    for name in sessions.Projects._list(folder):
         if not RUN_FILE.match(name):
             continue
         counts["run_files"] += 1
@@ -407,25 +412,34 @@ def collect(state, projects_dir, rules, measure, counts):
             counts["unreadable_run_files"] += 1
             continue
         run_id = name[:-3]
+        texts[run_id] = text
         parent, lane = sessions.lane_of(run_id)
         items = list(dict.fromkeys(i.rstrip(";") for i in sessions.picked_items(text)))
         if lane:
             picked_in.setdefault(parent, [])   # the parent run picks nothing itself
         elif not items:
             empty.add(run_id)
+        lines = segments(text)
         for item in items:
             if lane:
                 picked_in.setdefault((parent, item), []).append(run_id)
             runs.append({"run_id": run_id, "item": item, "lane": lane, "path": path, "text": text,
-                         "only": len(items) == 1, "named": sessions.named_ids(text, item),
-                         "closed": "\n## Status: done" in text, "last": item == items[-1]})
+                         "lines": lines.get(item, []), "only": len(items) == 1,
+                         "closed": "\n## Status: done" in text or item != items[-1]})
     counts["run_files_without_dated_pick"] = sum(run_id not in picked_in for run_id in empty)
     runs = [r for r in runs if r["lane"] or (r["run_id"], r["item"]) not in picked_in]
     for r in runs:
-        r["lines"] = segment(r["text"], r["item"])
-        r["closed"] = r["closed"] or not r["last"]
         r["picked_at"] = r["lines"][0][2:22] if r["lines"] else None
     runs.sort(key=lambda r: (r["picked_at"] or "", r["run_id"]))
+    return runs, texts
+
+
+def collect(state, projects_dir, rules, measure, counts):
+    folder = os.path.join(state, "automate")
+    scripts = Transcripts(sessions.Projects(projects_dir), counts)
+    runs, _ = read_runs(folder, counts)
+    for r in runs:
+        r["named"] = sessions.named_ids(r["text"], r["item"])
     counts["runs"] = len(runs)
 
     started = time.time()
@@ -464,9 +478,7 @@ def collect(state, projects_dir, rules, measure, counts):
 def one_run(r, scripts, rules, folder, counts):
     base = os.path.join(folder, r["run_id"])
     text = "\n".join(r["lines"])
-    ran = re.findall(r"Z ran /autonomous.*", text)
-    prs = PR_URL.findall("\n".join(ran)) or PR_URL.findall(
-        "\n".join(l for l in r["lines"] if "drain" in l or " parked " in l or " closeout https" in l))
+    prs = named_prs(r["lines"])
     built = own_result(result_block(base + ".supervisor-result.md", "SUPERVISOR_RESULT", counts), prs, r["only"])
     reviewed = own_result(result_block(base + ".review-heal-result.md", "REVIEW_HEAL_RESULT", counts),
                           prs, r["only"])

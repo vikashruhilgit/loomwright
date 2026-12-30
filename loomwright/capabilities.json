@@ -2792,6 +2792,10 @@
       "schema_version": 1
     },
     {
+      "name": "LOOP_EVIDENCE_JSONL",
+      "schema_version": null
+    },
+    {
       "name": "MACHINE_HEALTH_JSON",
       "schema_version": 1
     },

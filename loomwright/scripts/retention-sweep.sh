@@ -128,7 +128,7 @@ policy_rows() {
   row salvage consumed - 'the operator restoring rescued work (worktree-salvage.sh)' 'never — explicitly out of scope'
   row jobs consumed - 'Supervisor lifecycle, reconcile-jobs.sh, stamp-requirement-status.sh, automate-helpers.sh brief-repair, /dreaming, floor/handoff' 'never'
   row requirements consumed - 'user-authored intake; /automate, stamp-requirement-status.sh, brief-pointer.sh' 'never'
-  row automate consumed - '/automate RESUME state, reconcile-jobs.sh, build-floor.sh, build-handoff.sh, build-feature-scorecard.sh' 'never'
+  row automate consumed - '/automate RESUME state, reconcile-jobs.sh, build-floor.sh, build-handoff.sh, build-feature-scorecard.sh, build-loop-evidence.sh' 'never'
   row autonomous consumed - 'session-resume.sh, build-handoff.sh, notify-desktop.sh, send-webhook.sh, hook-dispatch-on-pr-create.sh' 'never'
   row twin consumed - 'read-system-contract.sh (provenance-gated), /dreaming, build-insights.sh' 'never'
   row history consumed - 'archive: cp copies of state.md at FINALIZE; no runtime reader — retained as provenance, read-only after creation' 'never'
