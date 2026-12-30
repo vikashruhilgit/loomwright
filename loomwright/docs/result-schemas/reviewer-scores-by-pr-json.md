@@ -27,7 +27,7 @@ What `scripts/reviewer-score.sh prs <n>[,<n>…] --json [--root <dir>]` prints: 
 | `pr` | integer | The PR number |
 | `status` | string | `no_data` (nothing recorded) · `unknown` (nothing found, and some records could not be read) · `one_reviewer` (the second did not run) · `not_compared` (they never ran in the same round) · `added_problems` · `none_held` (it raised problems of its own, none of which held up and was fixed) · `added_nothing` |
 | `line` | string | The status in a few words, for a folded row |
-| `text` | string | The same as a sentence, with the reason when the second reviewer did not run |
+| `text` | string | The same as a plain sentence (no markdown), with the reason when the second reviewer did not run |
 | `runs`, `rounds`, `rounds_both_ran` | integer or `"unknown"` | How many runs recorded this PR, their review rounds, and those where both ran |
 | `reviewers` | array | The first reviewer, then the second; `[]` when nothing was found |
 

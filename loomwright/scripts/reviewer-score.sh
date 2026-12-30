@@ -534,7 +534,7 @@ cmd_prs() {
               {pr: $n, runs: ([ $mine[].run_id ] | unique | length), rounds: ($run.rounds | length),
                rounds_both_ran: ([ $run.both[] | select(.) ] | length), reviewers: ($run | reviewer_rows)}
               | .reviewers[1] as $s
-              | . + {text: closing}
+              | . + {text: (closing | gsub("`"; ""))}
               + (if $s.rounds_ran == 0 then {status: "one_reviewer", line: "One reviewer; the second did not run"}
                  elif .rounds_both_ran == 0 then {status: "not_compared", line: "The two cannot be compared"}
                  elif $s.only_survived_and_fixed > 0 then {status: "added_problems", line: "The second one added \(plural($s.only_survived_and_fixed; "problem"; "problems"))"}
