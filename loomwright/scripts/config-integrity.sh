@@ -16,6 +16,7 @@
 #   config-integrity.sh check   [--project <root>] [--session-id <id>] [--json] [--report]
 #   config-integrity.sh approve [--project <root>] [--confirm]
 #   config-integrity.sh approve --confirm --owner-host studio --expect <review_id> [--project <root>]
+#   config-integrity.sh revoke  [--confirm [--owner-host studio]]
 #   config-integrity.sh diff    [--project <root>]
 #   config-integrity.sh review  --json [--project <root>]
 #
@@ -62,6 +63,16 @@
 #   its recorded part. Prints ONE CONFIG_INTEGRITY_APPROVE v1 JSON line; exit 0 = approved or nothing to write,
 #   1 = refused (nothing written), 2 = a usage error. Honest limit: it proves the caller, not the owner's press; and a
 #   hostile program running as the owner could imitate the call or write the approved file itself.
+#
+# revoke — turns the approval off again, for EVERY project (there is one approved file): `check` then answers `absent`.
+#   The same callers as `approve`: the owner's own terminal, or `--owner-host studio` from the Studio service itself; a
+#   session, a lane or a script is refused. The file is moved aside by one rename under approve's lock, never deleted
+#   (`approved-config.revoked-<UTC time>.json` beside it, `moved_to` in the answer), and the text copies stay. A
+#   symlink, a folder or a file that is no approval in its place is left alone and refused. Every form prints ONE
+#   CONFIG_INTEGRITY_REVOKE v1 JSON line; without --confirm it only says what it would do. Exit 0 = revoked, nothing
+#   to revoke, or the look; 1 = refused, the approval is as it was; 2 = a usage error. Honest limit: `approve`'s.
+#   A `check` that is running when it lands answers `absent`. No count of running lanes: no run records whether it
+#   started under an approval.
 #
 # diff — the owner's read of the instruction drift: per drifted file `<why> <scope> <path>: +<n> -<n>`, each
 #   added line as `+ <line>` with every byte outside printable ASCII escaped (`\xHH`), then the
@@ -333,7 +344,7 @@ unset _ci_part
 CI_WANT_TEXT=0  # 1 only in `review` outside a session: the hook leg then keeps each command's text on its item (`show`)
 CI_HOSTS="{}"   # `hosts` of the result: a leg that detects a host it does not cover sets it
 
-ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm [--owner-host studio --expect <review_id>]] | diff [--project <root>] | review --json [--project <root>]\n' >&2; return 2; }
+ci_usage() { printf 'config-integrity: usage: config-integrity.sh check [--project <root>] [--session-id <id>] [--json] [--report] | approve [--project <root>] [--confirm [--owner-host studio --expect <review_id>]] | revoke [--confirm [--owner-host studio]] | diff [--project <root>] | review --json [--project <root>]\n' >&2; return 2; }
 
 # ci_sid_ok <id> — guard-backstop.sh's bs_valid_sid (the shape guard-arm.sh applies before an id is
 # used in a path) plus the `[A-Za-z0-9._:-]{1,128}` shape the /automate driver uses. A library that
@@ -668,7 +679,7 @@ CI_EOF
 ci_check() {
   local project="" sid="" sid_given=0 json=0 report=0 root="" floor="" cli_status=ok hooks_status=ok
   local d="" status="" sorted="" advisory="" message="" first_kind="" first_name="" first_why="" n_drift=0
-  local rr="" out="" bare="" reread_pid=""
+  local rr="" out="" bare="" reread_pid="" before=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --project) [ $# -ge 2 ] || { ci_usage; return 2; }; project="$2"; shift 2 ;;
@@ -728,7 +739,13 @@ ci_check() {
   fi
 
   # ---- the opt-in legs (§LEGS) ----
+  before="$CI_ITEMS"
   ci_legs_check "$root"
+  if [ "$CI_APPROVED" = present ] && [ ! -e "$CI_APPROVED_FILE" ] && [ ! -L "$CI_APPROVED_FILE" ]; then
+    # Revoked while the legs were read: answer what a check that starts now would.
+    CI_ITEMS="$before"; CI_RO_ITEMS=""; CI_HOSTS="{}"; CI_APPROVED=absent
+    ci_legs_check "$root"
+  fi
   if [ -n "$reread_pid" ]; then
     wait "$reread_pid" 2>/dev/null
     if [ ! -f "$d/$sid" ]; then ci_item hooks_not_loaded hooks_loaded marker missing; hooks_status=not_loaded; fi
@@ -918,7 +935,7 @@ _ci_approve_run() {
     ci_approve_lock
     case "$?" in
       0) ;;
-      1) _ci_approve_no busy 'approve: another approve is still running'; return 1 ;;
+      1) _ci_approve_no busy 'approve: another approve or a revoke is still running'; return 1 ;;
       *) _ci_approve_no lock_unavailable 'approve: the lock of the approved file could not be taken'; return 1 ;;
     esac
   fi
@@ -1030,6 +1047,9 @@ ci_main() {
   case "$cmd" in
     check) ci_check "$@" ;;
     approve) ci_approve "$@" ;;
+    revoke)
+      declare -F ci_revoke >/dev/null 2>&1 || { printf 'config-integrity: revoke: config-integrity.d/owner.sh did not load; nothing written\n' >&2; return 1; }
+      ci_revoke "$@" ;;
     diff)
       declare -F ci_diff >/dev/null 2>&1 || { printf 'config-integrity: diff: config-integrity.d/instructions.sh did not load\n' >&2; return 1; }
       ci_diff "$@" ;;

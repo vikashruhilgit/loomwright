@@ -1,0 +1,3 @@
+<!-- bump: minor -->
+The setup approval can be turned off again
+`config-integrity.sh approve` had no way back. `config-integrity.sh revoke` moves the approved file aside, so the next check answers `absent` and unattended runs start as they did before the first approval. It covers every project at once, deletes nothing and says where the old file is, in one JSON line. Only the callers that may approve may revoke: the owner in their own terminal, or Loomwright Studio's own service (`revoke --confirm --owner-host studio`, published as the action `config-revoke`). A session, a lane or a script is refused, and a refused or failed revoke leaves the approval in force.

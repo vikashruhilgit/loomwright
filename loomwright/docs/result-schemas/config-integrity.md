@@ -185,16 +185,42 @@ It prints ONE `CONFIG_INTEGRITY_APPROVE` v1 document as one line on stdout. Exit
 |---|---|---|
 | `schema_version` | integer | Always `1`; new keys are additive |
 | `status` | string | `approved` (the file was written) \| `unchanged` (everything was approved already) \| `refused` |
-| `why` | string \| null | On `refused` only: `in_session`, `claude_ancestor`, `not_studio`, `caller_unreadable` (the first test); `review_moved` (the second: review again and show it); `file_moved` (a file changed while it was copied); `busy` (another approve held the lock for 60 s); `source_unreadable`, `approved_file_unreadable`, `cli_unreadable`, `no_repo_key`, `tool_unavailable`, `lock_unavailable`, `write_failed`, `failed` |
+| `why` | string \| null | On `refused` only: `in_session`, `claude_ancestor`, `not_studio`, `caller_unreadable` (the first test); `review_moved` (the second: review again and show it); `file_moved` (a file changed while it was copied); `busy` (another approve or a revoke held the lock for 60 s); `source_unreadable`, `approved_file_unreadable`, `cli_unreadable`, `no_repo_key`, `tool_unavailable`, `lock_unavailable`, `write_failed`, `failed` |
 | `review_id` | string | The `--expect` value |
 | `repo_key` | string \| null | The key under `repos`; `null` when none resolved or it refused earlier |
 | `approved_at` | string \| null | On `approved` only |
 | `counts` | object \| null | `{new, changed, removed}` items recorded, the CLI version left out; `null` on `refused` |
 | `cannot_approve` | array | `{name, why}` of each item left unapproved, `name` as `<kind>:<item name>` |
 
-**Two approves at once.** Both forms of `approve` hold one kernel lock (`.approved-config.lock` beside the approved file) from before they read the file until they have replaced it, so neither loses the other's part. A killed approve leaves no lock behind.
+**Two at once.** Both forms of `approve`, and `revoke`, hold one kernel lock (`.approved-config.lock` beside the approved file) from before they read the file until they have replaced it, so neither loses the other's part. A killed holder leaves no lock behind.
 
 **Honest limit.** This stops a run, a lane or a session from approving its own changes. It does not stop a hostile program running as the owner: such a program could imitate the call (take over the Studio service or its `launchd` job) or write the approved file itself. And it proves which process called, never that the owner pressed: Studio must refuse a request that came from a session.
+
+### Turning the approval off again
+
+`revoke [--confirm]` in the owner's own terminal, or `revoke --confirm --owner-host studio` from Loomwright Studio, takes an approval back. The code is `config-integrity.d/owner.sh`. `capabilities.json` publishes it as the action `config-revoke`, marked `owner_tap_only`. Without `--confirm` (terminal only) it says what it would do and changes nothing.
+
+**What it does.** It moves the approved file aside, to `approved-config.revoked-<UTC time>.json` in the same folder. The next `check` answers `absent`, so an unattended run starts as it did before the first approval; the CLI floor and the hooks check still apply. There is one approved file, so this turns the check off for **every** project, and `--project` is a usage error. Nothing is deleted: the old file and the approved text copies in `config-integrity.d/` stay. A `review` after it lists the whole setup as new, because it has no approval to compare with. There is no `restore` command.
+
+**Who may call it.** The same callers as `approve`, by the same tests: the owner's own terminal, or the Studio service itself with no Claude session above the call. A session, a lane, a script or a git hook is refused. There is no `--expect`: it approves nothing, so there is nothing reviewed to be bound to.
+
+**All or nothing.** The move is one rename under the lock that `approve` holds. Until it succeeds the approval is in force, and a refusal leaves every file as it was. An older revoked file is never written over. A symlink, a folder or a file that is not an approval in the approved file's place is refused and left alone. A `check` that is running at that moment answers `absent`.
+
+It prints ONE `CONFIG_INTEGRITY_REVOKE` v1 document as one line on stdout, in both forms; words for a person go to stderr. Exit 0 = `revoked`, `nothing_to_revoke` or `would_revoke`; 1 = `refused`; 2 = a usage error (one stderr line, no document).
+
+| Key | Type | Meaning and null rule |
+|---|---|---|
+| `schema_version` | integer | Always `1`; new keys are additive |
+| `status` | string | `revoked` \| `nothing_to_revoke` (there was no approved file) \| `would_revoke` (no `--confirm`) \| `refused` |
+| `why` | string \| null | On `refused` only: `in_session`, `claude_ancestor`, `not_studio`, `caller_unreadable`, `not_owner_terminal` (who called); `approved_file_not_regular` (a symlink or a folder in its place); `approved_file_unreadable` (not an approval, or it cannot be read); `busy` (the lock was held for 60 s); `lock_unavailable`, `tool_unavailable`, `move_failed`, `failed` |
+| `moved_to` | string \| null | On `revoked` only: the full path of the old file |
+| `revoked_at` | string \| null | On `revoked` only, UTC ISO 8601 |
+| `approved_at` | string \| null | When the approval was last written; `null` when there was none or it refused |
+| `projects` | integer \| null | How many projects the approval names; `null` as for `approved_at` |
+
+It does not say how many running lanes started under the approval: no run records that. A running lane is not stopped; its next config check answers `absent`.
+
+**Honest limit.** The one of `approve`: a hostile program running as the owner could imitate the call or move the file itself, and the caller test proves which process called, never that the owner pressed.
 
 ### The hooks-live marker
 
@@ -202,7 +228,7 @@ It prints ONE `CONFIG_INTEGRITY_APPROVE` v1 document as one line on stdout. Exit
 
 ### The approved-state file
 
-`~/.claude/loomwright/approved-config.json`, mode `0600` (written under `umask 077` to a temp file, then renamed), written ONLY by `approve --confirm`, from Loomwright Studio (§"Approving from Studio") or from the owner's own terminal (the terminal form is refused with `config_write_needs_owner_terminal` inside a Claude Code session — the host's session variable is set — or when stdin is not a TTY; the file is left byte-unchanged).
+`~/.claude/loomwright/approved-config.json`, mode `0600` (written under `umask 077` to a temp file, then renamed), written ONLY by `approve --confirm`, from Loomwright Studio (§"Approving from Studio") or from the owner's own terminal (the terminal form is refused with `config_write_needs_owner_terminal` inside a Claude Code session — the host's session variable is set — or when stdin is not a TTY; the file is left byte-unchanged). `revoke` moves it aside: §"Turning the approval off again".
 
 ```json
 {
