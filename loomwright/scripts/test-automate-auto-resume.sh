@@ -255,6 +255,21 @@ check "n1a install holds while L2 asks" '[ "$(ncalls lanes)" = 0 ] && grep -q "h
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/54)"
 check "n1b wave_closed holds too" '[ "$(ncalls launcher)" = 0 ]'
 
+# n1c-n1e the answer trigger starts lanes only, so a question in ANOTHER lane never keeps an answered one waiting
+fixture n1c
+lane n1c L1 answer_pending escalated "" 18.11.9
+printf '{"schema_version":1,"lane":"L1","tool_use_id":"toolu_1","answers":{"0":"Go"},"held_at":"%s"}\n' "$(iso_ago 900)" > "$P/.supervisor/automate/$RUN.L1.answer-pending.json"
+lane n1c L2 awaiting_input null "" 18.11.11 '{"questions":[{"id":"toolu_q"}]}'
+for l in L3 L4; do
+  q='[]'; [ "$l" = L3 ] || q='[{"id":"toolu_own"}]'
+  lane n1c "$l" stalled escalated "" 18.11.9 "{\"reason\":\"resume with lane-launch --continue\",\"last_launch_utc\":\"$(iso_ago 2000)\",\"questions\":$q}"
+  printf '{"answers":{},"source":"human","via":"cli","at":"%s"}\n' "$(iso_ago 1000)" > "$ROOT/n1c/lanes/$l/.supervisor/inbox/answers/toolu_3.json"
+done
+out="$(bash "$AR" fire "$RF" --trigger answer)"
+check "n1c the answered lanes are resumed while L2 asks" 'grep -q "^lane-answer $ROOT/n1c/lanes/L1 --deliver-pending" < <(calls lanes) && grep -q "^lane-launch $ROOT/n1c/lanes/L3 .*--continue$" < <(calls lanes)'
+check "n1d … the asking lane is not, nor a lane with a question of its own still open" '! grep -q "lanes/L2 \|lanes/L4 " < <(calls lanes) && [ "$(ncalls lanes)" = 2 ]'
+check "n1e … and no coordinator starts (it would find no owner to ask)" '[ "$(ncalls launcher)" = 0 ]'
+
 echo "(n2) never: the token ceiling was hit"
 fixture n2
 sed -i.bak 's/^- pause_reason: null$/- pause_reason: token_ceiling/' "$RF"; rm -f "$RF.bak"

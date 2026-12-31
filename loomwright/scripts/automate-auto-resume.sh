@@ -51,9 +51,9 @@
 #     sequential run too, and `paused` with `pause_reason: load_hold`);
 #   - the owner stopped or paused it: `## Run Config` `- auto_resume: off …` (`set <rf> auto_resume off`);
 #   - the token ceiling was hit: `pause_reason: token_ceiling` on the run or on any lane;
-#   - a question to the owner is open: any lane `awaiting_input`, or holding an unanswered question (install, answer
-#     and wave_closed; hold_released's and load_cleared's lane actions start a lane, never a coordinator, and a lane
-#     asks through its own inbox);
+#   - a question to the owner is open: any lane `awaiting_input`, or holding an unanswered question (install,
+#     wave_closed, queue_added and parallel_raised; answer's, hold_released's and load_cleared's lane actions start a
+#     lane, never a coordinator, and a lane asks through its own inbox; answer skips a lane whose own question is open);
 #   - (wave_closed only) the owner chose "pause after each wave": `- pause_after_wave: on`;
 #   - (wave_closed, queue_added and parallel_raised) another driver is live: `run-lock.sh probe` reads `run_lock_held …`
 #     (for queue_added and parallel_raised the live driver's lane-wait reports the add or the raise and that driver
@@ -238,7 +238,9 @@ _ar_records() {
   [ -z "$bad" ] || { printf 'hold\tthe token ceiling was hit (%s)\n' "$bad"; return 0; }
   bad="$("$JQ" -r '[.lanes[] | select(.state == "awaiting_input" or (((.questions // []) | length) > 0 and .state != "answer_pending"))
     | .lane + " " + (((.questions // [])[0].id) // "question")] | join(", ")' <<<"$j" 2>/dev/null)"
-  [ -z "$bad" ] || { printf 'hold\ta question to the owner is open (%s)\n' "$bad"; return 0; }
+  # `answer` starts only lanes, each on its own answer, so a question in another lane is no reason to keep it waiting
+  # (the hold is for a coordinator started with no owner present to ask); its rows below skip a lane that asks itself
+  [ -z "$bad" ] || [ "$trig" = answer ] || { printf 'hold\ta question to the owner is open (%s)\n' "$bad"; return 0; }
   case "$trig" in
     wave_closed)
       [ "$(_ar_rc_get "$AR_RF" pause_after_wave)" != on ] \
@@ -292,7 +294,7 @@ _ar_records() {
           [ -n "$held" ] && [ $((now - held)) -ge "$ANSWER_WAIT" ] || continue
           printf '%s\t%s\t%s\tdeliver-pending\t-\t%s answer held %ss without a relaunch\n' "$AR_KIND_LANE" "$lane" "$lp" "$lane" $((now - held))
         done
-      "$JQ" -r '.lanes[] | select(.state == "stalled" and ((.reason // "") | test("--continue")))
+      "$JQ" -r '.lanes[] | select(.state == "stalled" and ((.reason // "") | test("--continue")) and ((.questions // []) | length) == 0)
         | [.lane, .path, (.last_launch_utc // "")] | @tsv' <<<"$j" 2>/dev/null \
         | while IFS="$TAB" read -r lane lp last; do
           _ar_lane_held "$lane" && continue
