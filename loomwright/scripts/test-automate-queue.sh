@@ -192,6 +192,12 @@ o="$(add "$R/03-c.md" "$R/03-c.md" "${own[@]}")"; r=$?
 check "d13 duplicate in one call" '[ "$r" = 3 ] && grep -qF "refused duplicate — $R/03-c.md" <<<"$o" && [ "$(sum)" = "$s0" ]'
 check "d14 no refusal fired auto-resume or took the lock" '[ ! -s "$STUB_REC/ar.calls" ] && [ ! -s "$STUB_REC/runlock.calls" ]'
 
+o="$(add "$R/03-c.md" "$R/16-oth2.md" "$R/02-b.md" "$R/15-other.md" "$R/99-none.md" "${own[@]}")"; r=$?
+check "d15 several items in one call: each gets the refusal it gets alone, in the order given" \
+  '[ "$r" = 3 ] && [ "$(sed -n "s/^queue-add: refused \([a-z_]*\) — .*/\1/p" <<<"$o" | paste -sd , -)" = already_done,in_this_run,in_other_run,item_missing ]'
+o="$(bash -x "$Q" add "$RF" --item "$R/03-c.md" --item "$R/16-oth2.md" --item "$R/15-other.md" "${own[@]}" 2>&1)"
+check "d16 … and the other run files are read once for all of them, not once per item" '[ "$(grep -cE "^\++ ew_index " <<<"$o")" = 1 ]'
+
 echo "(e) plan_breaks, all or nothing"
 fixture e
 req 20-bad 77 src/b1.txt

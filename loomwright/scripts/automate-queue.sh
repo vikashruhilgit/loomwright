@@ -103,7 +103,7 @@ _q_refuse() { Q_REFUSED="$Q_REFUSED$1$TAB$2$TAB$3
 
 # _q_check <runfile> <root> <items…> — fills Q_REFUSED, Q_ADD (rel paths, one per line), Q_FILL (`<item>\t<start|wait>\t<reason>`)
 _q_check() {
-  local rf="$1" root="$2" st par wm it abs rel seen="" lint tv dv runs tmp pout perr j running
+  local rf="$1" root="$2" st par wm it abs rel seen="" lint tv dv runs tmp pout perr j running indexed=0
   shift 2
   Q_REFUSED=""; Q_ADD=""; Q_FILL=""
   st="$(_q_status "$rf")"
@@ -114,6 +114,8 @@ _q_check() {
   wm="$(_q_section "$rf" "Run Config" | awk '/^-[[:space:]]*wave_mode:[[:space:]]*off/ { print "off"; exit }')"
   [ "$wm" = off ] || { _q_refuse wave_run run "a wave run takes no added items (only a per-PR run, wave_mode: off, does)"; return 0; }
   ew_rows "$rf" > "$Q_TMP/rows.this"
+  # what the other run files say about every item of this call, read once, by the first item that gets that far
+  for it in "$@"; do abs="$(_q_abs "$it" "$root")" && printf '%s\n' "${abs#"$root"/}"; done > "$Q_TMP/items"
   for it in "$@"; do
     abs="$(_q_abs "$it" "$root")" || { _q_refuse item_missing "$it" "no such file under the checkout"; continue; }
     case "$abs" in "$root"/*.md) ;; *) _q_refuse item_missing "$it" "not a requirement .md file under the checkout"; continue ;; esac
@@ -131,8 +133,8 @@ _q_check() {
       _q_refuse in_this_run "$rel" "it is already in this run's Queue"; continue
     fi
     # the first other run file here that finished it or still queues it (elsewhere.sh: one scan, shared with the pick)
-    printf '%s\n' "$rel" > "$Q_TMP/item"
-    runs="$(ew_index "$root" "$rf" "$Q_TMP/item" | awk -F'\t' '$1 == "row" && $3 == "x" { print "done " $2; exit } $1 == "row" && $3 == " " && $5 == "open" { print "open " $2; exit }')"
+    if [ "$indexed" = 0 ]; then ew_index "$root" "$rf" "$Q_TMP/items" > "$Q_TMP/index"; indexed=1; fi
+    runs="$(EW_I="$rel" awk -F'\t' '$1 != "row" || $4 != ENVIRON["EW_I"] { next } $3 == "x" { print "done " $2; exit } $3 == " " && $5 == "open" { print "open " $2; exit }' "$Q_TMP/index")"
     case "$runs" in
       done\ *) _q_refuse already_done "$rel" "run ${runs#done } already finished it"; continue ;;
       open\ *) _q_refuse in_other_run "$rel" "it is queued in the unfinished run ${runs#open } — retire it there first"; continue ;;
