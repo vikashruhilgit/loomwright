@@ -184,6 +184,8 @@
 #                       covered, one advisory line. An empty, malformed or back-pointing `.git` takes nothing
 #                       out (the owner agreed, 2026-12-26). Honest limit: a file placed in a real nested repository inside a
 #                       session's own instruction dir is only named by that line.
+#   Many untracked files of one dependency folder (`node_modules`) are covered like any other and are one line of the
+#   list (instructions.sh `_ci_instr_group`); `diff` names each.
 #   A lane's own settings file (hooks.sh `ci_lane_file`: untracked, and exactly what `/automate` writes into a
 #   fresh lane for this plugin root) is no item of this leg or of the hook leg; anything else in it is.
 #   A symlink is compared by its target string and never followed (one advisory line), and by its TYPE: the

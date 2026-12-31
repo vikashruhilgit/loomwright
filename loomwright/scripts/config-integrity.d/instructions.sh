@@ -21,6 +21,7 @@
 #         `first` = the baseline holds no such scope yet
 #   find  cmp with verbs settled (`noblob` = the approved copy is gone) + <lines added> <lines removed>
 #         + the original verb
+#   findg find with the many files of one dependency folder as one `deps` row (_ci_instr_group)
 #
 # Bash 3.2 / BSD-safe: no namerefs, mapfile, associative arrays or GNU-only flags.
 
@@ -396,7 +397,7 @@ _ci_instr_hash() {
 
 # ci_instr_collect <root> <repo key> — reads every covered file once, hashes it and compares it with the
 # approved baseline (an absent file or section is an empty one). Sets CI_INSTR_BAD, CI_INSTR_ADV and
-# leaves $CI_INSTR_T/{rows,cmp,find} for the consumers below. Needs ci_read_approved and ci_legs_collect first.
+# leaves $CI_INSTR_T/{rows,cmp,find,findg} for the consumers below. Needs ci_read_approved and ci_legs_collect first.
 ci_instr_collect() {
   local root="$1" key="$2" t rec name path doc=/dev/null
   CI_INSTR_BAD=""; CI_INSTR_ADV=""; CI_INSTR_N=0; CI_INSTR_MEM=""; CI_INSTR_RS=""; CI_INSTR_CS=""
@@ -405,7 +406,7 @@ ci_instr_collect() {
   # mkdir-ok: a subdirectory of the scratch dir mktemp just made for this process alone, not a lock
   if [ -z "$t" ] || ! mkdir "$t/l"; then _ci_instr_bad tool mktemp failed; return 1; fi
   CI_INSTR_T="$t"
-  : > "$t/rows"; : > "$t/hi"; : > "$t/hsrc"; : > "$t/cmp"; : > "$t/find"
+  : > "$t/rows"; : > "$t/hi"; : > "$t/hsrc"; : > "$t/cmp"; : > "$t/find"; : > "$t/findg"
   _ci_instr_scope user:claude "$HOME/.claude" - "$CI_INSTR_USER"
   if [ -n "$root" ]; then
     CI_INSTR_MEM="$(_ci_instr_memory_rel "$root")"
@@ -424,7 +425,7 @@ CI_EOF
   [ -z "$root" ] || _ci_instr_repo "$root" "$key"
   _ci_instr_hash || { _ci_instr_bad tool sha256 failed; return 1; }
   [ "$CI_APPROVED" = present ] && doc="$CI_APPROVED_FILE"
-  if ! _ci_instr_compare "$doc" < "$t/rows" > "$t/cmp" || ! _ci_instr_findings; then
+  if ! _ci_instr_compare "$doc" < "$t/rows" > "$t/cmp" || ! _ci_instr_findings || ! _ci_instr_group; then
     _ci_instr_bad tool jq failed; return 1
   fi
   return 0
@@ -576,6 +577,29 @@ _ci_instr_findings() {
   done < "$T/cmp" 4< "$T/ncount" 5< "$T/ccount" > "$T/find"
 }
 
+# _ci_instr_group — find -> findg, the list `check` and `review` print: the untracked files of one outermost
+# `node_modules` folder that all are new, all changed or all removed become one row when there are
+# CI_INSTR_DEPS_MIN of them or more: `deps <scope> <folder>/ <how many> - - - <folder>/ <first> -
+# <lines added> <lines removed> <new|changed|removed>`. Only the list is shorter. A session reads the CLAUDE.md of any
+# folder it opens a file in, so none is left out: each stays hashed, compared, in the fingerprint, recorded by
+# `approve` and named by `diff`. A few files, a symlink, a file git tracks and one that cannot be read keep a row of
+# their own.
+CI_INSTR_DEPS_MIN=10
+_ci_instr_group() {
+  env LC_ALL=C awk -F'\t' -v OFS='\t' -v cs="$CI_INSTR_CS" -v min="$CI_INSTR_DEPS_MIN" '
+    function key(   i) {
+      if (cs == "" || $2 != cs || $5 == "l" || $6 == "r" || $10 == "via" || ($1 != "new" && $1 != "changed" && $1 != "removed")) return ""
+      i = index("/" $8, "/node_modules/"); if (!i) return ""
+      d = substr($8, 1, i + 12); return $1 "\t" d
+    }
+    NR == FNR { k = key(); if (k != "") { n[k]++; a[k] += $11; m[k] += $12 } next }
+    { k = key(); if (k == "" || n[k] < min) { print; next }
+      if (k in done) next
+      done[k]; t = (length(d) <= 200 && d ~ /^[A-Za-z0-9._\/@:+-]+$/) ? d : "<unprintable-path>"
+      print "deps", $2, t, n[k], "-", "-", "-", d, $9, "-", a[k], m[k], $1 }
+  ' "$CI_INSTR_T/find" "$CI_INSTR_T/find" > "$CI_INSTR_T/findg"
+}
+
 # ---------------------------------------------------------------------------------------------- check
 # ci_instr_check <root> <repo key> — the leg's share of `check`: unreadable and drift items through
 # ci_item, the report-only ones into CI_RO_ITEMS, CI_INSTR_ST and CI_INSTR_VIA. Tokens and counts only.
@@ -593,6 +617,7 @@ CI_EOF
   if [ -n "$CI_INSTR_T" ]; then
     while IFS="$CI_TAB" read -r v s n a ty ro src raw first via la lr o; do
       st=drift; ex="{\"scope\":\"$s\",\"lines_added\":$la,\"lines_removed\":$lr}"
+      if [ "$v" = deps ]; then v="$o"; ex="${ex%\}},\"files\":$a}"; fi
       case "$v" in
         unreadable|noblob) st=unreadable; why=unreadable; ex="{\"scope\":\"$s\"}" ;;
         new) why=instruction_new ;;
@@ -611,7 +636,7 @@ CI_EOF
       fi
       ci_item "$st" instruction "$n" "$why" "$ex"
       if [ "$st" = unreadable ]; then CI_INSTR_ST=unreadable; elif [ "$CI_INSTR_ST" = ok ]; then CI_INSTR_ST=drift; fi
-    done < "$CI_INSTR_T/find"
+    done < "$CI_INSTR_T/findg"
   fi
   ci_instr_cleanup
   return 0

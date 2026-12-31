@@ -107,26 +107,29 @@ _ci_review_lines() {
 }
 
 # _ci_review_files <lines: 1|0> — one JSON line per instruction file `approve` would record differently, from
-# $CI_INSTR_T/find. Every shown file comes from a verified copy ($T/snap/<n>); one that no longer hashes to its
+# $CI_INSTR_T/findg (its `deps` row, many files of one dependency folder, is one line with their count).
+# Every shown file comes from a verified copy ($T/snap/<n>); one that no longer hashes to its
 # row, or cannot be copied, adds a finding to $T/moved. With no approved file at all, every file is new: they are
 # named and counted (`first_approval`), never printed.
 _ci_review_files() {
-  local T="$CI_INSTR_T" v s n a ty ro src raw first via la lr o sha i=0 note body path chg
+  local T="$CI_INSTR_T" v s n a ty ro src raw first via la lr o sha i=0 note body path chg many
   : > "$T/moved"
   # mkdir-ok: a subdirectory of this process's own scratch dir, not a lock
   mkdir -p "$T/snap" || return 1
   # The hash each row was fingerprinted with, joined on the file it was read from.
   awk -F'\t' -v OFS='\t' '
     FILENAME == ARGV[1] { if ($1 == "H") h[$2] = $3; else if ($1 == "R") k[$8] = $2; next }
-    { print (($7 in k) ? h[k[$7]] : "-"), $0 }' "$T/rows" "$T/find" > "$T/findh" || return 1
+    { print (($7 in k) ? h[k[$7]] : "-"), $0 }' "$T/rows" "$T/findg" > "$T/findh" || return 1
   while IFS="$CI_TAB" read -r sha v s n a ty ro src raw first via la lr o; do
     [ "$via" != via ] && [ "$ro" != r ] || continue
-    case "$v" in new|changed|removed|noblob) ;; *) continue ;; esac
-    i=$((i + 1)); note=""; body=""; chg="$o"
+    case "$v" in new|changed|removed|noblob|deps) ;; *) continue ;; esac
+    i=$((i + 1)); note=""; body=""; chg="$o"; many=""
+    [ "$v" != deps ] || { many=",\"files\":$a"; [ "$o" != new ] || v=new; }
     [ "$o" = same ] && chg=changed
     path="$(printf '%s' "$raw" | _ci_instr_esc | sed -e 's/\\/&&/g' -e 's/"/\\"/g')" || return 1
     if [ "$1" = 0 ]; then note=in_session
     elif [ "$v" = new ] && [ "$first" = first ] && [ "$CI_APPROVED" = absent ]; then note=first_approval
+    elif [ -n "$many" ]; then note=dependency_files
     elif [ "$v" = noblob ] && [ "$o" != changed ]; then note=approved_copy_missing
     else
       if [ "$chg" != removed ]; then
@@ -154,8 +157,8 @@ _ci_review_files() {
       rm -f "$T/snap/$i"
     fi
     case "$ty" in l) ty="symlink" ;; f) ty="file" ;; *) ty="" ;; esac
-    printf '{"kind":"instruction","scope":"%s","name":"%s","path":"%s","change":"%s","entry":"%s","not_shown":"%s","lines_added":%s,"lines_removed":%s%s}\n' \
-      "$s" "$n" "$path" "$chg" "$ty" "$note" "$la" "$lr" "$body"
+    printf '{"kind":"instruction","scope":"%s","name":"%s","path":"%s","change":"%s","entry":"%s","not_shown":"%s","lines_added":%s,"lines_removed":%s%s%s}\n' \
+      "$s" "$n" "$path" "$chg" "$ty" "$note" "$la" "$lr" "$body" "$many"
   done < "$T/findh"
   return 0
 }
@@ -267,7 +270,7 @@ CI_EOF
         else . + {added: ($add | flines), removed: ($rem | flines)} end
       | . + {lines_added: ($add | length), lines_removed: ($rem | length), lines_omitted: 0};
     def filechange: . as $c
-      | {kind, scope, name, label: (.path | unhex), change, refuses_run: true, cannot_approve: null, source: null,
+      | {kind, scope, name, label: ((.path | unhex) + (if .files then " (\(.files) instruction files)" else "" end)), change, refuses_run: true, cannot_approve: null, source: null,
          entry: (if .entry == "" then null else .entry end),
          not_shown: (if .not_shown == "" then null else .not_shown end),
          added: (if .added == null then null else .added | map(unhex | line($max)) end),
@@ -275,7 +278,8 @@ CI_EOF
          lines_added: (.added_n // .lines_added), lines_removed: (.removed_n // .lines_removed)}
       | .lines_omitted = (if .added == null and .removed == null then .lines_added + .lines_removed
                           else .lines_added + .lines_removed - ((.added // []) | length) - ((.removed // []) | length) end)
-      | if .lines_omitted > 0 and .not_shown == null then .not_shown = "too_long" else . end;
+      | if .lines_omitted > 0 and .not_shown == null then .not_shown = "too_long" else . end
+      | if $c.files then .files = $c.files else . end;
     [inputs | fromjson | if .kind == "instruction" then filechange else legchange end
      | if $lines == "0" then .label = .name | .source = null else . end] as $c
     | ($bad | split("\n") | map(select(. != "") | split("\t") | {kind: .[0], name: .[1], why: .[2]}) | unique) as $u

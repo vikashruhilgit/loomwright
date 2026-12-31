@@ -6,6 +6,7 @@ declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "
 #
 #   V1  read-only: no byte of HOME, the repo or its git dir changes; only `claude --version` runs
 #   V2  the change list equals what `check` refuses, before and after an approval
+#   V2b many instruction files of one node_modules folder are one change with their count, and still refuse
 #   V3  the fingerprint moves with every thing `check` compares, and with nothing that changes by itself
 #   V4  inside a session: names and counts, no line, no label, no fingerprint
 #   V5  the lines are the bytes fingerprinted: a file that moves between the two is unreadable
@@ -64,6 +65,32 @@ eq "V2 a marketplace: its new source" "source: github:evil/fixmkt" "$(chg market
 eq "V2 a plugin: only its version and hash, and it says so" plugin_files "$(chg plugin fixplug@fixmkt .not_shown)"
 fx_check; hasnt "V2 check still prints no line" "$OUT" "$PLANT"
 hasnt "V2 ...nor does the log" "$(cat "$R/.supervisor/logs/$S.jsonl")" "$PLANT"
+
+echo "== review V2b: a dependency folder's instruction files are one line, never left out"
+# A session reads any subfolder's CLAUDE.md once it opens a file there, so these stay covered: hashed, fingerprinted,
+# refusing. Only the list is shorter.
+instr_case; fx_approve --confirm
+dep() { mkdir -p "$R/web/node_modules/$1"; printf 'one\n%s\n' "$PLANT" > "$R/web/node_modules/$1/CLAUDE.md"; }
+for n in 1 2 3; do dep "p$n"; done; rv
+eq "V2b a few are listed one by one, with their lines" "3 3" "$(jf '[.changes[] | select(.kind == "instruction")] | "\(length) \([.[] | select(.added != null)] | length)"')"
+for n in 4 5 6 7 8 9 10 11 12; do dep "p$n"; done; mkdir -p "$R/src"; printf 'own\n' > "$R/src/CLAUDE.md"; rv; DEPID="$(jf .review_id)"
+eq "V2b many are one change that says how many" "2 new 12 24 24 dependency_files null" \
+  "$(jf '.changes | length') $(chg instruction web/node_modules/ '"\(.change) \(.files) \(.lines_added) \(.lines_omitted) \(.not_shown) \(.added)"')"
+eq "V2b ...its label too, for a screen that knows nothing of it" "web/node_modules/ (12 instruction files)" "$(chg instruction web/node_modules/ .label)"
+eq "V2b the project's own file beside them keeps its line" "new own" "$(chg instruction src/CLAUDE.md '"\(.change) \(.added[0].text)"')"
+RK="$(kinds)"; fx_check
+eq "V2b check refuses, with the same items" "drift 1 $RK" "$(jf .status) $RC $(jf '[.items[] | .kind + ":" + .name] | sort | join(" ")')"
+eq "V2b ...and the count" "12 24" "$(jf '.items[] | select(.name == "web/node_modules/") | "\(.files) \(.lines_added)"')"
+printf 'x\n' >> "$R/web/node_modules/p7/CLAUDE.md"
+[[ "$DEPID" =~ $HX ]] && [ "$(rid)" != "$DEPID" ] && ok "V2b one more line in one of them moves the fingerprint" || no "V2b the fingerprint did not move"
+ci "$FLOOR" diff; has "V2b diff still names each file" "$OUT" "web/node_modules/p7/CLAUDE.md: +3 -0"
+fx_approve --confirm; rv; eq "V2b approved: none" "none" "$(jf .status)"
+printf 'x\n' >> "$R/web/node_modules/p1/CLAUDE.md"; rv
+eq "V2b one that changes later is named, with its line" "changed x" "$(chg instruction web/node_modules/p1/CLAUDE.md '"\(.change) \(.added[0].text)"')"
+for n in 1 2 3 4 5 6 7 8 9 10 11 12; do ln -sf ../nowhere "$R/web/node_modules/p$n/CLAUDE.md"; done; rv
+eq "V2b links are listed one by one" 12 "$(jf '[.changes[] | select(.entry == "symlink")] | length')"
+git -C "$R" add -f web && git -C "$R" commit -q -m deps; for n in 1 2 3 4 5 6 7 8 9 10 11 12; do rm "$R/web/node_modules/p$n/CLAUDE.md"; dep "p$n"; done; rv
+eq "V2b files the repo itself tracks are listed one by one" 12 "$(jf '[.changes[] | select(.change == "new" and (.name | startswith("web/")))] | length')"
 
 echo "== review V3: what moves the fingerprint"
 # v3 <moves|stays> <label> <command…> — one case, changed step by step: the fingerprint before and after each.
