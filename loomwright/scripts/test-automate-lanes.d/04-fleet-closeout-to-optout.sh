@@ -776,8 +776,8 @@ out="$(env "$OPT_ON" LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-launch "$L63" --
 zq "$L63" toolu_ai1 sess-ai1
 PF63="$P/.supervisor/automate/$PARENT6.L3.answer-pending.json"; AF63="$L63/.supervisor/inbox/answers/toolu_ai1.json"
 n6="$(claude_calls)"
-out="$(printf '%s' '{"answers":{"0":"Red","1":"A,B"}}' | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L63" toolu_ai1 --owner-command "$OWN" --via test --answered-by manager 2>&1)"; rc=$?
-check "AI7c --answered-by on a lane question (not scope_hold) ⇒ refused exit 1, nothing pending or written" \
+out="$(printf '%s' '{"answers":{"0":"Red","1":"A,B"}}' | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L63" toolu_ai1 --owner-command "$OWN" --via test --answered-by "manager;x" 2>&1)"; rc=$?
+check "AI7c a malformed --answered-by on a lane question ⇒ refused exit 1, nothing pending or written" \
   "$rc:$([ -e "$PF63" ] && echo pending || echo none):$([ -e "$AF63" ] && echo written || echo none):$(( $(claude_calls) - n6 ))" "1:none:none:0"
 out="$(printf '%s' '{"answers":{"0":"Red","1":"A,B"},"note":"keep it small"}' | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L63" toolu_ai1 --owner-command "$OWN" --via test 2>&1)"; rc=$?
 check "AI8 lane-answer without the opt-out ⇒ BLOCKED exit 3, no spawn, nothing written into the lane" \
@@ -829,12 +829,15 @@ n7="$(claude_calls)"
 out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --via studio --answered-by "manager, auto mode" --answer "Go on without it" 2>&1)"; rc=$?
 check "AO2 --answered-by a host's agent on AUT-OPTOUT ⇒ refused exit 1 (owner-only), nothing written, no spawn" \
   "$rc:$(printf '%s\n' "$out" | grep -c 'AUT-OPTOUT is owner-only' | tr -d ' '):$([ -e "$AF71" ] && echo written || echo none):$(( $(claude_calls) - n7 ))" "1:1:none:0"
-out="$(printf '%s' '{"other":{"0":"stop here"}}' | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --via studio 2>&1)"; rc=$?
+out="$(printf '%s' '{"other":{"0":"stop here"}}' | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --via studio --answered-by owner 2>&1)"; rc=$?
 check "AO2b a typed answer on AUT-OPTOUT ⇒ refused exit 1, nothing written" \
   "$rc:$([ -e "$AF71" ] && echo written || echo none):$(( $(claude_calls) - n7 ))" "1:none:0"
-out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --answer "Relaunch with the opt-out" --without-gate-optout 2>&1)"; rc=$?
+out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --answered-by owner --answer "Relaunch with the opt-out" --without-gate-optout 2>&1)"; rc=$?
 check "AO2c Relaunch with the opt-out together with --without-gate-optout ⇒ refused exit 1, nothing written" \
   "$rc:$([ -e "$AF71" ] && echo written || echo none):$(( $(claude_calls) - n7 ))" "1:none:0"
+out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --via studio-manager --answer "Go on without it" 2>&1)"; rc=$?
+check "AO2d an answer on AUT-OPTOUT that does not say who chose ⇒ refused exit 1 (never taken as the owner's), nothing written, no spawn" \
+  "$rc:$(printf '%s\n' "$out" | grep -c 'add --answered-by owner when the owner chose' | tr -d ' '):$([ -e "$AF71" ] && echo written || echo none):$(( $(claude_calls) - n7 ))" "1:1:none:0"
 # AO3 the relaunch answer: ONE spawn resuming the parked session, the opt-out in that child's env only
 out="$(env -u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --via test --answered-by owner --answer "Relaunch with the opt-out" 2>&1)"; rc=$?
 wait_gone "$L71"
@@ -851,7 +854,7 @@ out="$(env -u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_LANE_RECHECK_S=0 bas
 wait_gone "$L71"
 check "AO4 a later --continue resume ⇒ launches without the opt-out (not carried, not BLOCKED)" "$rc:$(( $(claude_calls) - n7 )):$(lenv)" "0:1:unset"
 # AO5 the other answers carry nothing: Go on without it resumes without the opt-out
-out="$(env -u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L72" toolu_ao2 --owner-command "$OWN" --via test --answer "Go on without it" 2>&1)"; rc=$?
+out="$(env -u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L72" toolu_ao2 --owner-command "$OWN" --via test --answered-by owner --answer "Go on without it" 2>&1)"; rc=$?
 wait_gone "$L72"
 check "AO5 Go on without it ⇒ the resume runs without the opt-out, no gate opt-out line" \
   "$rc:$(lenv):$(grep -c 'gate opt-out: L2' "$HELPERS_LOG" | tr -d ' ')" "0:unset:0"

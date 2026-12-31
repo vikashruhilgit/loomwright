@@ -16,13 +16,14 @@ Appended (never rewritten), like every `## Progress` line. Each is written only 
 
 One JSON file per answered lane question, beside its question file `inbox/questions/<tool_use_id>.json` (`{id, asked_at, questions}`). Two writers, one shape:
 
-| Field | Owner answer (`lane-answer`) | Policy answer (the lane's `relay-hook`) |
+| Field | Human answer (`lane-answer`) | Policy answer (the lane's `relay-hook`) |
 |---|---|---|
 | `answers` | `{"<question text>": "<label[,label…]>", …}` — keyed by the question's text, valued with its own option labels, or with the owner's typed text for a question answered "Other" (the `lane-answer` input is index-keyed, typed answers under `other`; `_lanes_validate_answers` re-keys both) | labels only |
 | `typed` | present only when the owner typed an answer: the question texts answered in the owner's own words (control characters but newline and tab removed first; then at least one non-whitespace character and at most 2,000 characters); absent on a picked-label answer, so that file is unchanged | never |
 | `selection` | present only on an AUT-DISMISS `Fix selected on this PR` answer: `{picks, drafts}` — `picks` the draft numbers to fix (ascending, unique, each 1..n), `drafts` the asked draft paths in the question's 1..n order, read by `lane-answer` from the lane driver's own pending ask (`<lane>/.supervisor/automate/<run_id>.next-step.json`), never from the question text. The driver reads it there (`automate-next-step.sh` `ns_lane_selection`, bound to that exact draft list) and it wins over the note, so the decision never rests on the lane session copying a note; absent on every other answer, so that file is unchanged | never (AUT-DISMISS is human-only) |
 | `note` | the owner's optional note, or `null` | `null` — a policy carries no note |
-| `source` | `"human"` | `"policy"` |
+| `source` | `"human"`: not the lane policy. Who it was is `answered_by`, never this field | `"policy"` |
+| `answered_by` | who chose, when `lane-answer` was told (`--answered-by`): `"owner"`, or another's name (`"manager, auto mode"`). Absent = not known, and never read as the owner. `relay-hook` tells the lane which of the three it is (`permissionDecisionReason` and `additionalContext`). A phase session's answer file takes the same field (`phase-answer --answered-by`) | never |
 | `via` | the client the owner answered through | `"policy"` |
 | `at` | UTC timestamp | UTC timestamp |
 | `policy_sha` | — | the carried policy's `policy_sha` (sha256 of its canonical answers) |

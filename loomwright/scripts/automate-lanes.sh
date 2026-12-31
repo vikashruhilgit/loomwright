@@ -47,7 +47,7 @@
 #        lane_busy|merge_in_progress|merge_state_unreadable|inbox_unwritable|queue_failed — …` (5). Starts nothing, so no
 #        owner command (notes.sh)
 #   relay-hook                                           PreToolUse / PermissionRequest hook (stdin: hook JSON)
-#   lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>] [--answered-by owner] [--without-gate-optout]
+#   lane-answer <lane_dir> <tool_use_id> --owner-command '<cmd>' [--via <client>] [--answered-by <who>] [--without-gate-optout]
 #        [--answer <label> [--note-file <path>] [--selection <n,m>] | --answers-file <path>]
 #        the answer: --answer (question "0"; the note read from --note-file), or --answers-file (a file holding the JSON
 #        below), else stdin: {"answers":{"0":"<label>"},"note":"<optional free text>"} — the flags need no pipe or
@@ -59,7 +59,9 @@
 #        characters but newline and tab removed, refused blank or > 2000 chars; delivered as that question's answer
 #        AUT-DISMISS `Fix selected on this PR`: the picks as --selection "1,3" (beside --answer) or "selection":[1,3]
 #        (else a numbers-only note), checked against the lane driver's pending draft list; none ⇒ refused
-#        AUT-OPTOUT (owner-only; --answered-by owner is the only --answered-by it takes, a typed answer is refused):
+#        --answered-by: who chose — `owner`, or a host's agent (`manager, auto mode`). It is kept in the answer file
+#        (`answered_by`) and the lane is told; left out, the lane is told that who answered is not known
+#        AUT-OPTOUT (owner-only; refused without --answered-by owner, a typed answer is refused):
 #        `Relaunch with the opt-out` resumes the lane once with LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 in that child's env
 #        only (no .gate-optout fact, nothing stored: the next launch runs without it, unblocked) and appends one
 #        `gate opt-out: <lane> relaunched once …` line to the coordinator run file; refused with --without-gate-optout
@@ -71,9 +73,9 @@
 #        the answer as above (--answer, --answers-file, else stdin {"answers":{"0":"<label>"}}); the owner's answer to the scope re-gate question --inbox lists for a
 #        held lane (LP-SCOPE / AUT-OVERLAP): re-checks, accepts only that question's labels, runs the matching
 #        lane-scope-decide with its --gate (scope.sh _lanes_scope_answer); --without-gate-optout reaches its relaunch;
-#        --answered-by names who chose when it was not the owner (a host's agent: `manager, auto mode`), so the parent
-#        line reads `<lane> answered <gate>: <label> (by <who>, via <client>)`, never `owner answered`; --answered-by is
-#        refused on any other lane-answer (a tool_use_id answer, --deliver-pending), except no_pr_stop (next)
+#        --answered-by names who chose: the parent line reads `<lane> owner answered <gate>: <label> (via <client>)`
+#        for `owner`, `<lane> answered <gate>: <label> (by <who>, via <client>)` for another (a host's agent:
+#        `manager, auto mode`), and claims no one (no `owner`, no `by`) when it is left out
 #   lane-answer <lane_dir> no_pr_stop --owner-command '<cmd>' [--via <client>] [--answered-by <who>]
 #        [--answer <label> | --answers-file <path>]
 #        the answer to the AUT-NOPR question --inbox lists for a lane that stopped with no PR: Defer ⇒ lane-scope-decide
@@ -192,7 +194,7 @@
 #        no owner command ⇒ BLOCKED (exit 3, no process)
 #   phase-wait <runfile> <phase> [--timeout S]           `phase-wait: done|running|question|died — …`
 #        (exit 0 / 3 / 5 / 6)
-#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answer <label> [--note-file <path>] |
+#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answered-by <who>] [--answer <label> [--note-file <path>] |
 #        --answers-file <path>] (neither: stdin {"answers":{…},"note":"…"}; the flags exactly as lane-answer's);
 #        validates like lane-answer, records, resumes the SAME session (phase.sh header: the whole contract)
 #   scope-outside <item> <brief> [--root <dir>]          READ-ONLY: the brief's paths outside the item's Touches
@@ -268,7 +270,8 @@
 #                                       (automate-helpers.d/owner-notes.sh names the folders)
 #   <lanes root>/<lane>.takes-notes     lane-launch: this lane's driver looks for notes while it works (lane-note)
 #   <lanes root>/<lane>.notes.json      a removed lane's notes, for lane-status and a repeated lane-note --id
-#   <lane>/.supervisor/inbox/answers/<tool_use_id>.json     written by lane-answer (`source: "human"`), or by
+#   <lane>/.supervisor/inbox/answers/<tool_use_id>.json     written by lane-answer (`source: "human"`, + `answered_by` when
+#                                       it was told who chose), or by
 #                                       relay-hook ITSELF — the lane's own hook, not the coordinator — for a
 #                                       policy answer (`source: "policy"`, `policy_sha`, `gate`, `via: "policy"`)
 #   <primary>/.supervisor/automate/<parent_run_id>.lanes    D6 lane table (TSV, untracked): lane, path, item,
