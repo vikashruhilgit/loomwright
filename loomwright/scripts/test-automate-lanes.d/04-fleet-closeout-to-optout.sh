@@ -838,6 +838,24 @@ check "AO2c Relaunch with the opt-out together with --without-gate-optout ⇒ re
 out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --via studio-manager --answer "Go on without it" 2>&1)"; rc=$?
 check "AO2d an answer on AUT-OPTOUT that does not say who chose ⇒ refused exit 1 (never taken as the owner's), nothing written, no spawn" \
   "$rc:$(printf '%s\n' "$out" | grep -c 'add --answered-by owner when the owner chose' | tr -d ' '):$([ -e "$AF71" ] && echo written || echo none):$(( $(claude_calls) - n7 ))" "1:1:none:0"
+# AO2e/AO2f an answer KEPT for later (the machine was busy) is held to the same rule when it is delivered: one that
+# does not say the owner gave it (kept by an older version, or another's) is thrown away and the question asked again
+PF71="$P/.supervisor/automate/$PARENT7.L1.answer-pending.json"
+ao_kept() { # <jq edit of the kept answer> — keep the owner's answer, edit who gave it, deliver
+  local kept
+  STUB_LOAD=busy bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --answered-by owner --answer "Relaunch with the opt-out" >/dev/null 2>&1
+  kept="$(jq -r '.answered_by' "$PF71" 2>/dev/null)"
+  jq -c "$1" "$PF71" > "$T/ao-kept.json" && cp "$T/ao-kept.json" "$PF71"
+  out="$(LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" --deliver-pending --owner-command "$OWN" 2>&1)"; rc=$?
+  wait_gone "$L71"
+  printf '%s:%s:%s:%s:%s:%s:%s' "$kept" "$rc" "$(printf '%s\n' "$out" | grep -c 'the kept answer does not say the owner gave it' | tr -d ' ')" \
+    "$([ -e "$PF71" ] && echo kept || echo gone)" "$([ -e "$AF71" ] && echo written || echo none)" "$(( $(claude_calls) - n7 ))" \
+    "$(bash "$S" lane-status "$RF7" --inbox --json 2>/dev/null | jq '[.questions[] | select(.tool_use_id == "toolu_ao1")] | length')"
+}
+check "AO2e a kept answer that does not say who gave it ⇒ --deliver-pending refuses, discards it, writes and starts nothing, the question is asked again" \
+  "$(ao_kept 'del(.answered_by)')" "owner:1:1:gone:none:0:1"
+check "AO2f a kept answer another gave ⇒ the same" \
+  "$(ao_kept '.answered_by = "manager, auto mode"')" "owner:1:1:gone:none:0:1"
 # AO3 the relaunch answer: ONE spawn resuming the parked session, the opt-out in that child's env only
 out="$(env -u LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$L71" toolu_ao1 --owner-command "$OWN" --via test --answered-by owner --answer "Relaunch with the opt-out" 2>&1)"; rc=$?
 wait_gone "$L71"
