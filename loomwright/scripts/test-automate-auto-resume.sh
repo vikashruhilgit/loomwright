@@ -14,7 +14,8 @@
 #        resume, ONE notify (latched); check-cause parks 18.13.0 wrote ⇒ resumed by 18.13.1 (moved-head settle)
 #   (t5) trigger answer — a HELD answer older than the bound ⇒ --deliver-pending; a stalled lane answered
 #        after its last launch ⇒ --continue; inside the bound ⇒ nothing
-#   (n1) never: a question to the owner is open        (n2) never: the token ceiling (run and lane)
+#   (t6) a refused --deliver-pending is recorded once per reason, not once per scan
+#   (n1) never: a question to the owner is open (the answer trigger: in that lane only)        (n2) never: the token ceiling (run and lane)
 #   (n3) never: the owner stopped (auto_resume: off) / the run is not running
 #   (n4) never: another driver holds the run lock (wave_closed)
 #   (cs) trigger checks_settled (drain-slow-ci, run automate-2026-12-17-202218) — ONE lane parked escalated
@@ -246,6 +247,40 @@ check "t5d each resume wrote its own Progress line" '[ "$(prog | grep -c "auto-r
 check "t5e the held-answer line names its lane and the wait" 'grep -qE "^- .*auto-resume: answer — L1 answer held [0-9]+s without a relaunch — " < <(prog)'
 check "t5f the continue line names its lane and how long ago it was answered" 'grep -qE "^- .*auto-resume: answer — L2 answered (99[0-9]|10[0-9][0-9])s ago and has not run since — " < <(prog)'
 
+echo "(t6) a refused delivery is recorded once per reason"
+fixture t6
+lane t6 L1 answer_pending escalated "" 18.11.9
+t6_pend() { printf '{"schema_version":1,"lane":"L1","tool_use_id":"%s","answers":{"0":"Go"},"held_at":"%s"}\n' "$1" "$(iso_ago 900)" > "$P/.supervisor/automate/$RUN.L1.answer-pending.json"; }
+t6_pend toolu_1
+KEPT="lane-answer: pending answer kept for L1 — not delivered"
+t6_fire() { STUB_LANES_RC="$1" STUB_LANES_OUT="$2" bash "$AR" fire "$RF" --trigger ${3:-answer}; }
+t6_lines() { prog | grep -c "auto-resume: .* — deliver-pending: " | tr -d ' '; }
+out="$(t6_fire 3 "lane-launch: BLOCKED — L1 — load at 91 — need the owner
+$KEPT")"
+check "t6a the first refusal is recorded, with its own reason" '[ "$(t6_lines)" = 1 ] && grep -q "deliver-pending: lane-launch: BLOCKED — L1 — load at 91 — need the owner (exit 3)" < <(prog)'
+out="$(t6_fire 3 "lane-launch: BLOCKED — L1 — load at 92 — need the owner
+$KEPT")"
+check "t6b the next scan's same refusal (another number in it) writes nothing more, and says so on stdout" '[ "$(t6_lines)" = 1 ] && grep -q "refused again for the same reason" <<<"$out"'
+check "t6c … the delivery itself was tried both times" '[ "$(ncalls lanes)" = 2 ]'
+out="$(t6_fire 4 "lane-launch: HELD — L1 — memory_pressure
+$KEPT")"
+check "t6d another reason is recorded" '[ "$(t6_lines)" = 2 ] && grep -q "memory_pressure" < <(prog)'
+out="$(t6_fire 3 "lane-launch: BLOCKED — L1 — load at 91 — need the owner
+$KEPT")"
+check "t6e the first reason come back is a change too" '[ "$(t6_lines)" = 3 ]'
+t6_pend toolu_2
+out="$(t6_fire 3 "lane-launch: BLOCKED — L1 — load at 91 — need the owner
+$KEPT")"
+check "t6f a newer answer refused for that reason is recorded" '[ "$(t6_lines)" = 4 ]'
+out="$(t6_fire 3 "lane-launch: BLOCKED — L1 — load at 91 — need the owner
+$KEPT" "hold_released --lane L1")"
+check "t6g the owner's own release is always answered" '[ "$(t6_lines)" = 5 ]'
+out="$(t6_fire 0 "lane-launch: launched L1")"; out="$(t6_fire 0 "lane-launch: launched L1")"
+check "t6h a delivery that works is recorded each time" '[ "$(t6_lines)" = 7 ]'
+out="$(t6_fire 3 "lane-launch: BLOCKED — L1 — load at 91 — need the owner
+$KEPT")"
+check "t6i … and the refusal after it is new again" '[ "$(t6_lines)" = 8 ]'
+
 echo "(n1) never: a question to the owner is open"
 fixture n1
 lane n1 L1 escalated escalated push_failed 18.11.9
@@ -254,6 +289,21 @@ out="$(bash "$AR" fire "$RF" --trigger install --installed 18.11.11)"
 check "n1a install holds while L2 asks" '[ "$(ncalls lanes)" = 0 ] && grep -q "held — a question to the owner is open (L2 toolu_q)" < <(printf "%s" "$out")'
 out="$(STUB_GH_STATE=MERGED bash "$AR" fire "$RF" --trigger wave_closed --pr https://github.com/o/r/pull/54)"
 check "n1b wave_closed holds too" '[ "$(ncalls launcher)" = 0 ]'
+
+# n1c-n1e the answer trigger starts lanes only, so a question in ANOTHER lane never keeps an answered one waiting
+fixture n1c
+lane n1c L1 answer_pending escalated "" 18.11.9
+printf '{"schema_version":1,"lane":"L1","tool_use_id":"toolu_1","answers":{"0":"Go"},"held_at":"%s"}\n' "$(iso_ago 900)" > "$P/.supervisor/automate/$RUN.L1.answer-pending.json"
+lane n1c L2 awaiting_input null "" 18.11.11 '{"questions":[{"id":"toolu_q"}]}'
+for l in L3 L4; do
+  q='[]'; [ "$l" = L3 ] || q='[{"id":"toolu_own"}]'
+  lane n1c "$l" stalled escalated "" 18.11.9 "{\"reason\":\"resume with lane-launch --continue\",\"last_launch_utc\":\"$(iso_ago 2000)\",\"questions\":$q}"
+  printf '{"answers":{},"source":"human","via":"cli","at":"%s"}\n' "$(iso_ago 1000)" > "$ROOT/n1c/lanes/$l/.supervisor/inbox/answers/toolu_3.json"
+done
+out="$(bash "$AR" fire "$RF" --trigger answer)"
+check "n1c the answered lanes are resumed while L2 asks" 'grep -q "^lane-answer $ROOT/n1c/lanes/L1 --deliver-pending" < <(calls lanes) && grep -q "^lane-launch $ROOT/n1c/lanes/L3 .*--continue$" < <(calls lanes)'
+check "n1d … the asking lane is not, nor a lane with a question of its own still open" '! grep -q "lanes/L2 \|lanes/L4 " < <(calls lanes) && [ "$(ncalls lanes)" = 2 ]'
+check "n1e … and no coordinator starts (it would find no owner to ask)" '[ "$(ncalls launcher)" = 0 ]'
 
 echo "(n2) never: the token ceiling was hit"
 fixture n2

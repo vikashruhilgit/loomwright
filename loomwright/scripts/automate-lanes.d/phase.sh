@@ -23,8 +23,9 @@
 #                                removes the previous one, so a stale sidecar never reads as this one's). A died
 #                                phase is not "nothing happened": the driver still runs its fallbacks on the
 #                                died report (the Launch Pad pending-brief diff; the Supervisor open-PR check)
-#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answer <label> [--note-file <path>] |
-#        --answers-file <path>]   (neither flag: stdin {"answers":{…},"note":"…"}; the flags exactly as lane-answer's)
+#   phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answered-by <who>] [--answer <label> [--note-file <path>] |
+#        --answers-file <path>]   (neither flag: stdin {"answers":{…},"note":"…"}; the flags exactly as lane-answer's,
+#                                --answered-by too: the phase session is told who answered, or that it is not known)
 #                                validates as lane-answer does (the question's own labels only — a typed `other`
 #                                answer is lane-answer's alone; a note alone refused), writes the answer file,
 #                                resumes the SAME session with `--resume`, returns; the caller goes back to
@@ -463,13 +464,14 @@ lanes_phase_wait() {
   echo "phase-wait: done — session ${sid:-unknown} result $PH_SIDECAR"
 }
 
-# phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answer <label> [--note-file <path>] | --answers-file <path>]
+# phase-answer <runfile> <phase> <tool_use_id> --owner-command '<cmd>' [--answered-by <who>] [--answer <label> [--note-file <path>] | --answers-file <path>]
 # (neither flag: stdin answers JSON; read once by relay.sh _lanes_answer_input, so a host that refuses pipes can answer)
 lanes_phase_answer() {
-  local rf="" ph="" id="" owner="" qf af last in out sid csid note rc alabel="" ahave=0 afile="" nfile=""
+  local rf="" ph="" id="" owner="" qf af last in out sid csid note rc alabel="" ahave=0 afile="" nfile="" by=""
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --owner-command) _lanes_need "$#" phase-answer "$1"; owner="$2"; shift 2 ;;
+      --answered-by) _lanes_need "$#" phase-answer "$1"; [ -n "$2" ] || die "phase-answer: refused — --answered-by needs a name"; by="$2"; shift 2 ;;
       --answer) _lanes_need "$#" phase-answer "$1"; alabel="$2"; ahave=1; shift 2 ;;
       --answers-file) _lanes_need "$#" phase-answer "$1"; [ -n "$2" ] || die "phase-answer: refused — --answers-file needs a path"; afile="$2"; shift 2 ;;
       --note-file) _lanes_need "$#" phase-answer "$1"; [ -n "$2" ] || die "phase-answer: refused — --note-file needs a path"; nfile="$2"; shift 2 ;;
@@ -477,6 +479,7 @@ lanes_phase_answer() {
     esac
   done
   _lanes_phase_ctx "$rf" "$ph" phase-answer
+  _lanes_by_check "$by" phase-answer
   case "$id" in ''|*[!A-Za-z0-9_-]*) die "phase-answer: bad tool_use_id '$id'" ;; esac
   qf="$PH_DIR/inbox/questions/$id.json"; af="$PH_DIR/inbox/answers/$id.json"
   [ -s "$qf" ] || die "phase-answer: refused — no recorded question $id"
@@ -502,7 +505,7 @@ lanes_phase_answer() {
     _lt_unlock "$PH_DIR/launch"
     echo "phase-answer: BLOCKED — $PH_PHASE — CLI advertises no pinnable permission regime — need the owner"; return 3
   fi
-  _lanes_answer_file_write "$af" "$out" "$note" "phase-answer" \
+  _lanes_answer_file_write "$af" "$out" "$note" "phase-answer" "" "" "$by" \
     || { _lt_unlock "$PH_DIR/launch"; die "phase-answer: cannot write the answer file"; }
   [ -n "$note" ] && echo "phase-answer: note recorded and delivered to the session as an annotation (never the decision)"
   _lanes_phase_spawn "" "$sid" resumed "(after answer $id)" "$csid"; rc=$?

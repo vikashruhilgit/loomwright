@@ -1151,6 +1151,23 @@ else
     no "(v-C5c) gate_eval hits='$ge_hits' last-cond='$ge_last' cond8-merge-overlap-lines=$ge_eight cond9-base-current-lines=$ge_ninth cond10+-lines=$ge_ten cond10-owner-note-lines=$ge_note"
   fi
 fi
+# (v-C5d) every place that says how many conditions the gate has says the number the code runs: `_GE_CONDITION_IDS`
+# counted by condition number (cond1, cond1b and cond1c are one), as a word, wherever one is written.
+gc_n="$(sed -n 's/^_GE_CONDITION_IDS="\(.*\)"$/\1/p' "$AH" | tr ' ' '\n' | sed -n 's/^cond\([0-9]*\).*/\1/p' | sort -un | wc -l | tr -d ' ')"
+gc_w="$(printf '%s\n' zero one two three four five six seven eight nine ten eleven twelve | sed -n "$((gc_n + 1))p")"
+gc_bad=""
+# gc <file> <text before> <text after> — the word between the two, any case
+gc() { local w; w="$(sed -n "s/.*$2\([A-Za-z]*\)$3.*/\1/p" "$HERE/../../$1" | head -n 1 | tr 'A-Z' 'a-z')"; [ -n "$gc_w" ] && [ "$w" = "$gc_w" ] || gc_bad="$gc_bad $1=${w:-nothing}"; }
+gc README.md "only when its " "-condition, fail-closed"
+gc CLAUDE.md "only when ALL " " trusted-merge conditions"
+gc loomwright/skills/automate-loop/modes-and-merge-gate.md "\*\*ALL " "\*\* conditions hold"
+gc loomwright/skills/automate-loop/modes-and-merge-gate.md "On all " " holding"
+gc loomwright/skills/automate-loop/lanes.md "once all " " conditions hold"
+for gc_f in CLAUDE.md:own\ conditions\ 2– loomwright/skills/automate-loop/modes-and-merge-gate.md:computes\ conditions\ 2– loomwright/scripts/automation-profile.sh:gate-eval,\ conditions\ 1- loomwright/scripts/automate-lanes.d/notify-guards.sh:§10,\ conditions\ 1–; do
+  grep -qF "${gc_f#*:}$gc_n" "$HERE/../../${gc_f%%:*}" || gc_bad="$gc_bad ${gc_f%%:*}"
+done
+[ -z "$gc_bad" ] && ok "(v-C5d) every place that counts the gate's conditions says $gc_w, as many as the code runs" \
+  || no "(v-C5d) the gate runs ${gc_n:-?} conditions, but not here:$gc_bad"
 
 echo
 echo "RESULT: $pass passed, $fail failed"

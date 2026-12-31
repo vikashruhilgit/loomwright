@@ -52,7 +52,7 @@ check "SQ2c no owner command ⇒ BLOCKED exit 3, nothing written" \
 # SQ3 — Extend Touches ⇒ lane-scope-decide continue --gate LP-SCOPE: widening accepted, released, relaunched. Answered with
 # --answer and --note-file, no stdin (events 112425 / 112428: a host gate refused the pipe and the here-string).
 printf '%s' 'owner note' > "$T/sq3-note.txt"
-out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --note-file "$T/sq3-note.txt" --owner-command "$OWN" --via studio </dev/null 2>&1)"; rc=$?
+out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --note-file "$T/sq3-note.txt" --owner-command "$OWN" --via studio --answered-by owner </dev/null 2>&1)"; rc=$?
 has "SQ3n … the note is read from the file and named as not carried (a scope decision has no session)" "$out" "lane-answer: note not delivered"
 if [ "$rc" = 0 ] && grep -qx -- '- pause_reason: null' "$sq_lrf" && grep -q ' scope re-gate released (continue)$' "$sq_lrf" \
    && grep -qx -- "- accepted: LP-SCOPE $(date -u +%Y-%m-%d)" "$SGL/L2/.supervisor/jobs/pending/L2.md" \
@@ -84,6 +84,10 @@ out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touche
 check "SQ3m2 --answered-by manager ⇒ decided as before (exit 0, released)" "$rc|$(grep -c ' scope re-gate released (continue)$' "$sq_lrf" | tr -d ' ')" "0|1"
 has "SQ3m3 the parent run file names the answerer and the client" "$(cat "$SGRF")" "scope re-gate: L2 answered LP-SCOPE: Extend Touches (by manager, auto mode, via studio-manager)"
 check "SQ3m4 … and no line reads it as the owner's" "$(grep -c 'owner answered LP-SCOPE: Extend Touches (via studio-manager)' "$SGRF" | tr -d ' ')" "0"
+sq_fx_widen
+out="$(sq_env bash "$S" lane-answer "$SGL/L2" scope_hold --answer "Extend Touches" --owner-command "$OWN" --via studio-manager </dev/null 2>&1)"; rc=$?
+check "SQ3m9 no --answered-by ⇒ decided as before, and the line claims no one" \
+  "$rc|$(grep -c 'scope re-gate: L2 answered LP-SCOPE: Extend Touches (via studio-manager)' "$SGRF" | tr -d ' ')|$(grep -c 'owner answered LP-SCOPE: Extend Touches (via studio-manager)' "$SGRF" | tr -d ' ')" "0|1|0"
 
 # SQ4 — Stop ⇒ drop --gate LP-SCOPE: the lane leaves, its Queue row is checked off # skipped:
 sq_fx_widen
@@ -419,7 +423,7 @@ out="$(sq_ans '{"answers":{"0":"Extend Touches"}}' --owner-command "$OWN")"; rc=
 check "SQD1d another question's label ⇒ refused exit 1, still held, nothing launched" \
   "$rc|$(sed -n 's/^- pause_reason: //p' "$sr_rf")|$(grep -c . "$SGR/launch.log" | tr -d ' ')" "1|scope_hold|0"
 # SQD2 — Continue anyway ⇒ continue --gate AUT-DRIFT: it takes effect
-out="$(sq_ans '{"answers":{"0":"Continue anyway"}}' --owner-command "$OWN" --via studio)"; rc=$?
+out="$(sq_ans '{"answers":{"0":"Continue anyway"}}' --owner-command "$OWN" --via studio --answered-by owner)"; rc=$?
 if [ "$rc" = 0 ] && grep -qx -- '- pause_reason: null' "$sr_rf" \
    && [ "$(grep -c " scope re-gate released (continue — superseded requirement $SGV_y..$SGV_y2)$" "$sr_rf")" = 1 ] \
    && grep -qF "LAUNCH $SGL/L2 --continue --owner-command $OWN" "$SGR/launch.log"; then

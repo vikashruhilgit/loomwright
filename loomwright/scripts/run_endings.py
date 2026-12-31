@@ -56,22 +56,6 @@ def row_of(rows, item):
     return item, None
 
 
-def own_prs(picked):
-    """{(run id, item): its PRs}. A PR is the item's whose build made it. The next item's lines can still name it
-    (a close-out comes when the owner merges), and that does not make it the next item's."""
-    out, owner = {}, {}
-    for r in picked:
-        out[r["run_id"], r["item"]] = made = steps.PR_URL.findall(
-            "\n".join(l for l in r["lines"] if "Z ran /autonomous" in l))
-        for pr in made:
-            owner.setdefault((r["run_id"], pr), r["item"])
-    for r in picked:
-        if not out[r["run_id"], r["item"]]:
-            named = steps.named_prs(r["lines"])
-            out[r["run_id"], r["item"]] = [p for p in named if owner.setdefault((r["run_id"], p), r["item"]) == r["item"]]
-    return out
-
-
 def closed_out(text):
     """{PR: when} of every PR a close-out in this run file read as merged."""
     out = {}
@@ -119,7 +103,7 @@ def read(folder, head):
     counts = dict.fromkeys(("run_files", "unreadable_run_files", "unreadable_result_files"), 0)
     picked, texts = steps.read_runs(folder, counts)
     queues = {run_id: sessions.queue_rows(text) for run_id, text in texts.items()}
-    prs_of = own_prs(picked)
+    prs_of = steps.own_prs(picked)
     closed = {run_id: closed_out(text) for run_id, text in texts.items()}
     seen, runs = set(), []
     for r in picked:

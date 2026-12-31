@@ -18,7 +18,8 @@ WHERE EACH STEP'S OUTCOME COMES FROM (<run> = .supervisor/automate/<run id>)
   self_review  the same block's `heal_loop_ran`, `heal_decision`, `heal_iterations`.
   pr_review    phase-timing.sh's `owned_drains`, else <run>.review-heal-result.md `decision`.
   merge        `closeout <pr>: closeout: …` lines (closeout does nothing before it has read the PR as merged),
-               else the item's last `parked` line.
+               else the item's last `parked` line. A close-out is the item's whose PR it names, also when it was
+               written after the next item was picked.
   A result file holds the run's LAST item, so it is used only for the item whose PR it names (or when the
   run picked one item).
   time, tokens read-token-ledger.sh --per-item --json, for the newest runs only; plan review's time is its
@@ -52,6 +53,7 @@ PR_URL = re.compile(r"https://[^\s/]+/[^\s/]+/[^\s/]+/pull/\d+")
 ASK_TOOL = "AskUserQuestion"   # the transcript row that holds a question to the owner
 CODE = re.compile(r"^[A-Z]{2,4}(-[A-Z]+)+$")
 VERDICT = re.compile(r"\bdecision:[\s*`\"\\]*(PASS|FAIL|NEEDS_HUMAN)\b")
+CLOSEOUT = re.compile(r"Z closeout (https://\S+/pull/\d+):")
 MERGED = re.compile(r" closeout: (synced|removed|stamped|checked|reconciled)\b")
 # What a step's time also holds, because no record separates it.
 INCLUDES = {"planning": ["requirement", "plan_review", "owner_waits"], "build": ["owner_waits"],
@@ -97,6 +99,41 @@ def named_prs(lines):
     """The PRs an item's Progress lines name: those of its builds, else those of its review, park and close-out."""
     return PR_URL.findall("\n".join(re.findall(r"Z ran /autonomous.*", "\n".join(lines)))) or PR_URL.findall(
         "\n".join(l for l in lines if "drain" in l or " parked " in l or " closeout https" in l))
+
+
+def own_prs(picked):
+    """{(run id, item): its PRs}. A PR is the item's whose build made it. The next item's lines can still name it
+    (a close-out comes when the owner merges), and that does not make it the next item's.
+    Also read by run_endings.py."""
+    out, owner = {}, {}
+    for r in picked:
+        out[r["run_id"], r["item"]] = made = PR_URL.findall(
+            "\n".join(l for l in r["lines"] if "Z ran /autonomous" in l))
+        for pr in made:
+            owner.setdefault((r["run_id"], pr), r["item"])
+    for r in picked:
+        if not out[r["run_id"], r["item"]]:
+            named = named_prs(r["lines"])
+            out[r["run_id"], r["item"]] = [p for p in named if owner.setdefault((r["run_id"], p), r["item"]) == r["item"]]
+    return out
+
+
+def give_closeouts(runs):
+    """Each run's PRs (`prs`), and every close-out line moved to the item whose PR it names. One that names a PR of
+    no item stays where it was written."""
+    prs_of, owner = own_prs(runs), {}
+    for r in runs:
+        r["prs"] = prs_of[r["run_id"], r["item"]]
+        for pr in r["prs"]:
+            owner.setdefault((r["run_id"], pr), r)
+    for r in runs:
+        r["kept"] = []
+    for r in runs:
+        for line in r["lines"]:
+            m = CLOSEOUT.search(line)
+            (owner.get((r["run_id"], m.group(1)), r) if m else r)["kept"].append(line)
+    for r in runs:
+        r["lines"] = r.pop("kept")
 
 
 def own_result(fields, prs, only_item):
@@ -438,6 +475,7 @@ def collect(state, projects_dir, rules, measure, counts):
     folder = os.path.join(state, "automate")
     scripts = Transcripts(sessions.Projects(projects_dir), counts)
     runs, _ = read_runs(folder, counts)
+    give_closeouts(runs)
     for r in runs:
         r["named"] = sessions.named_ids(r["text"], r["item"])
     counts["runs"] = len(runs)
@@ -478,7 +516,7 @@ def collect(state, projects_dir, rules, measure, counts):
 def one_run(r, scripts, rules, folder, counts):
     base = os.path.join(folder, r["run_id"])
     text = "\n".join(r["lines"])
-    prs = named_prs(r["lines"])
+    prs = r["prs"]
     built = own_result(result_block(base + ".supervisor-result.md", "SUPERVISOR_RESULT", counts), prs, r["only"])
     reviewed = own_result(result_block(base + ".review-heal-result.md", "REVIEW_HEAL_RESULT", counts),
                           prs, r["only"])

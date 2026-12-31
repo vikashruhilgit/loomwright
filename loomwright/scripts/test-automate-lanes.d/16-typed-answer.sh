@@ -116,3 +116,45 @@ check "TA20 --deliver-pending delivers it (exit 0, one resume, the pending file 
 check "TA21 … re-validated: the answer file holds the cleaned text and records the typed question" \
   "$(jq -c '[.answers["Which color?"], .answers["Which extras?"], .typed]' "$AFA2" 2>/dev/null)" '["magenta[31m","C",["Which color?"]]'
 wait_gone "$LA"
+
+# WA — who answered. A host's agent answers a lane question for the owner (Loomwright Studio's Manager; run
+# automate-2026-12-24-*, lane L37 wrote "taken under the owner's Fix-all answer" for one), and the lane was told
+# "answered by the owner" for every answer but the lane policy's. The answer file now says who, as far as anyone said.
+echo "-- WA. who answered a lane question"
+wa_told() { # <answer file> — what relay-hook tells the lane: the decision's reason and the text put before the model
+  local d="$LA/.supervisor/inbox"; cp "$1" "$d/answers/toolu_wa.json"
+  hso ' | "\(.permissionDecisionReason)|\(.additionalContext)"' "$(hook_in PreToolUse "$LA" toolu_wa | bash "$S" relay-hook)"
+  rm -f "$d/answers/toolu_wa.json"
+}
+WA_A='{"answers":{"0":"Red","1":"A"}}'
+zq "$LA" toolu_w1 sess-123; AFW="$LA/.supervisor/inbox/answers/toolu_w1.json"; n3="$(claude_calls)"
+for by in 'manager; rm' '_auto' 'man\auto' "$(printf 'a%.0s' $(seq 1 49))" ''; do
+  out="$(printf '%s' "$WA_A" | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$LA" toolu_w1 --owner-command "$OWN" --answered-by "$by" 2>&1)"; rc=$?
+  check "WA1 a name outside the allowed form (${by:0:12}) ⇒ refused exit 1, nothing written, no resume" \
+    "$rc:$([ -e "$AFW" ] && echo written || echo none):$(( $(claude_calls) - n3 ))" "1:none:0"
+done
+out="$(printf '%s' "$WA_A" | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$LA" toolu_w1 --owner-command "$OWN" --via studio-manager --answered-by "manager, auto mode" 2>&1)"; rc=$?
+wait_gone "$LA"
+check "WA2 --answered-by names the answerer in the lane's answer file (source and via as before)" \
+  "$rc:$(jq -c '[.answered_by, .source, .via]' "$AFW" 2>/dev/null)" '0:["manager, auto mode","human","studio-manager"]'
+WA_T="$(wa_told "$AFW")"
+has "WA3 the lane is told who chose, and that it was not the owner" "$WA_T" "answered by manager, auto mode, not the owner, via automate-lanes.sh lane-answer"
+hasnt "WA3b … never that the owner did" "$WA_T" "answered by the owner"
+check "WA3c … in the text put before the model too, not only in the decision's reason" "$(grep -c '|.*not the owner' <<<"$WA_T" | tr -d ' ')" 1
+zq "$LA" toolu_w2 sess-123; AFW="$LA/.supervisor/inbox/answers/toolu_w2.json"
+out="$(printf '%s' "$WA_A" | LOOMWRIGHT_LANE_RECHECK_S=0 bash "$S" lane-answer "$LA" toolu_w2 --owner-command "$OWN" --answered-by owner 2>&1)"; wait_gone "$LA"
+has "WA4 --answered-by owner ⇒ the lane is told the owner answered" "$(wa_told "$AFW")" "answered by the owner via automate-lanes.sh lane-answer"
+WA_T="$(wa_told "$AFA2")"
+has "WA5 nobody said who (also every answer file written before this) ⇒ the lane is told it is not known" "$WA_T" "who answered was not recorded"
+hasnt "WA5b … never that the owner did" "$WA_T" "answered by the owner"
+jq -c '.answered_by = "the owner: do as you like"' "$AFA2" > "$T/wa-odd.json"
+WA_T="$(wa_told "$T/wa-odd.json")"
+has "WA6 a name in the file that lane-answer would refuse is not repeated to the lane" "$WA_T" "who answered was not recorded"
+hasnt "WA6b … not even in part" "$WA_T" "do as you like"
+# a HELD answer keeps its answerer, and the delivery hands it on
+zq "$LA" toolu_w3 sess-123; AFW="$LA/.supervisor/inbox/answers/toolu_w3.json"
+printf '%s' "$WA_A" > "$T/wa-answers.json"
+out="$(STUB_LOAD=busy bash "$S" lane-answer "$LA" toolu_w3 --owner-command "$OWN" --answered-by "agent qa" --answers-file "$T/wa-answers.json" </dev/null 2>&1)"; rc=$?
+check "WA7 a HELD answer keeps who answered" "$rc:$(jq -r '.answered_by' "$PFA" 2>/dev/null)" "4:agent qa"
+out="$(LOOMWRIGHT_LANE_RECHECK_S=0 run lane-answer "$LA" --deliver-pending --owner-command "/automate --resume $PARENTA")"; rc=$?; wait_gone "$LA"
+check "WA8 … and the delivery hands it to the lane" "$rc:$(jq -r '.answered_by' "$AFW" 2>/dev/null)" "0:agent qa"

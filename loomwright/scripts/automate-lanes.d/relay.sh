@@ -62,8 +62,11 @@ lanes_relay_hook() {
 _lanes_relay_defer() { echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"defer"}}'; }
 
 # _lanes_relay_allow <hook JSON> <answer_file> <human writer> — the answered branch's reply: `allow` with
-# `updatedInput.answers` (+ the note as `annotations`). The reason names the policy, or the human writer
-# (`automate-lanes.sh lane-answer` for a lane, `automate-lanes.sh phase-answer` for a phase session). An answer
+# `updatedInput.answers` (+ the note as `annotations`). The reason says who answered: the policy; the owner, or the
+# one the answer file's `answered_by` names (`--answered-by`), through the human writer (`automate-lanes.sh lane-answer`
+# for a lane, `automate-lanes.sh phase-answer` for a phase session); without the field, or with a name those verbs
+# would refuse, that it is not known, never that it was the owner. `additionalContext` carries the same words: an
+# allow's reason is shown to the user, not to the model, and the ask tool's own result reads as the user's. An answer
 # file carrying an AUT-DISMISS `selection` and no note annotates the picks as a numbers-only note ("1, 3") — the
 # pre-selection form a lane session may still copy into its --result; the driver itself reads the structured
 # `selection` from the answer file (automate-next-step.sh ns_lane_selection), so the decision never rests on that copy.
@@ -72,10 +75,14 @@ _lanes_relay_allow() {
     ($ans[0].answers) as $A
     | (if ($ans[0].note // "") == "" and ($ans[0].selection.picks | type) == "array"
        then ($ans[0].selection.picks | map(tostring) | join(", ")) else $ans[0].note end) as $N
+    | ($ans[0].answered_by | if type == "string" and test("\\A[A-Za-z0-9][A-Za-z0-9 _.,-]{0,47}\\z") then . else null end) as $by
+    | (if $ans[0].source == "policy"
+       then "answered by the stamped lane policy (gate \($ans[0].gate // "?"), policy_sha \(($ans[0].policy_sha // "?")[0:12])) via automate-lanes.sh relay-hook"
+       elif $by == "owner" then "answered by the owner via \($hw)"
+       elif $by != null then "answered by \($by), not the owner, via \($hw)"
+       else "answered via \($hw); who answered was not recorded, so do not call it the owner\u0027s decision" end) as $why
     | {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "allow",
-        permissionDecisionReason: (if $ans[0].source == "policy"
-          then "answered by the stamped lane policy (gate \($ans[0].gate // "?"), policy_sha \(($ans[0].policy_sha // "?")[0:12])) via automate-lanes.sh relay-hook"
-          else "answered by the owner via \($hw)" end),
+        permissionDecisionReason: $why, additionalContext: "This question was \($why).",
         updatedInput: ({questions: .tool_input.questions, answers: $A}
           + (if ($N // "") == "" then {} else {annotations: ($A | with_entries(.value = {notes: $N}))} end))}}' <<<"$1"
 }
@@ -146,7 +153,7 @@ _lanes_policy_apply() {
 }
 
 # ==================================================================================================
-# lane-answer <lane_dir> <tool_use_id|scope_hold> --owner-command '<cmd>' [--via <client>] [--answered-by <who>, scope_hold only]
+# lane-answer <lane_dir> <tool_use_id|scope_hold> --owner-command '<cmd>' [--via <client>] [--answered-by <who>]
 #             [--answer <label> [--note-file <path>] [--selection <n,m>] | --answers-file <path>]   (neither flag: stdin answers JSON)
 # lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>'   (no answer flag, no --answered-by: it delivers the stored one)
 #
@@ -278,29 +285,38 @@ _lanes_answer_parked() {
   printf '%s' "$last"
 }
 
-# _lanes_answer_file_write <answer_file> <validated> <note> <via> [<typed>] [<selection>] — THE human answer file
+# _lanes_by_check <who> <verb> — refuses a --answered-by that is not `owner` or 1-48 of letters, digits, space and
+# _.,- starting with a letter or digit (scope.sh's and stop-question.sh's rule); empty = nobody said who, accepted
+_lanes_by_check() {
+  case "$1" in '') return 0 ;; [A-Za-z0-9]*) case "${1// /}" in *[!A-Za-z0-9_.,-]*) ;; *) [ "${#1}" -gt 48 ] || return 0 ;; esac ;; esac
+  die "$2: refused — --answered-by '$1': use owner, or 1-48 of letters, digits, space and _.,- starting with a letter or digit"
+}
+
+# _lanes_answer_file_write <answer_file> <validated> <note> <via> [<typed>] [<selection>] [<who>] — THE human answer file
 # (lane-answer and phase-answer): {answers, note (null when empty), source: "human", via, at}, written atomically;
 # returns 1 (nothing left behind) when it cannot be written. <typed> (a JSON array of question texts answered in the
 # owner's own words) adds `typed` when it is not empty; <selection> (_lanes_dismiss_selection's object) adds
-# `selection` when not null; with neither the file is byte-for-byte the picked-label shape.
+# `selection` when not null; <who> (--answered-by) adds `answered_by` when somebody said it; with none of them the
+# file is byte-for-byte the picked-label shape. `source: "human"` means "not the lane policy", never "the owner".
 _lanes_answer_file_write() {
   local af="$1"
-  if ! { jq -n --argjson a "$2" --arg note "$3" --arg via "$4" --arg at "$(now_utc)" --argjson typed "${5:-[]}" --argjson sel "${6:-null}" \
+  if ! { jq -n --argjson a "$2" --arg note "$3" --arg via "$4" --arg at "$(now_utc)" --argjson typed "${5:-[]}" --argjson sel "${6:-null}" --arg by "${7:-}" \
       '{answers: $a, note: (if $note == "" then null else $note end), source: "human", via: $via, at: $at}
        + (if ($typed | length) > 0 then {typed: $typed} else {} end)
-       + (if $sel == null then {} else {selection: $sel} end)' > "$af.tmp.$$" \
+       + (if $sel == null then {} else {selection: $sel} end)
+       + (if $by == "" then {} else {answered_by: $by} end)' > "$af.tmp.$$" \
       && mv "$af.tmp.$$" "$af"; }; then
     rm -f "$af.tmp.$$"; return 1
   fi
 }
 
-# _lanes_answer_write_resume <id> <validated> <note> <via> <sid> <typed> [<selection>] — caller holds the launch lock and
+# _lanes_answer_write_resume <id> <validated> <note> <via> <sid> <typed> [<selection>] [<who>] — caller holds the launch lock and
 # passed _lanes_gate: writes the lane's answer file, drops any pending copy, resumes the session. The resume
 # names only the id and the client: a typed answer reaches the lane as the answer value alone (relay-hook's
 # updatedInput.answers), never in a command line or the resume prompt.
 _lanes_answer_write_resume() {
-  local id="$1" out="$2" note="$3" via="$4" sid="$5" typed="${6:-[]}" sel="${7:-null}" af="$LN_INBOX/answers/$1.json" rc
-  _lanes_answer_file_write "$af" "$out" "$note" "$via" "$typed" "$sel" || { _lanes_launch_unlock; die "lane-answer: cannot write the answer file"; }
+  local id="$1" out="$2" note="$3" via="$4" sid="$5" typed="${6:-[]}" sel="${7:-null}" by="${8:-}" af="$LN_INBOX/answers/$1.json" rc
+  _lanes_answer_file_write "$af" "$out" "$note" "$via" "$typed" "$sel" "$by" || { _lanes_launch_unlock; die "lane-answer: cannot write the answer file"; }
   rm -f "$(_lanes_pending_file)"
   [ -n "$note" ] && echo "lane-answer: note recorded and delivered to the lane as an annotation (never the decision)"
   [ "$sel" != null ] && echo "lane-answer: Fix selected on this PR — drafts $(jq -r '.picks | map(tostring) | join(", ")' <<<"$sel") recorded for the lane's AUT-DISMISS decision"
@@ -341,7 +357,7 @@ _lanes_answer_input() {
 }
 
 # AUT-OPTOUT (lane-policy.sh catalog; asked by automate-next-step.sh's optout step) is OWNER-ONLY: lane-answer refuses
-# `--answered-by` anyone but `owner` and a typed answer on it, and carries out its `Relaunch with the opt-out` itself —
+# every answer on it without `--answered-by owner` and a typed one, and carries out its `Relaunch with the opt-out` itself —
 # the delivering resume IS the relaunch, with LOOMWRIGHT_ALLOW_GATE_CONFIG_EDITS=1 in that child's environment only
 # (launch.sh LN_OPTOUT_ONCE): never stored, never a `.gate-optout` fact, so a later resume runs without it.
 LN_OPTOUT_GATE="AUT-OPTOUT"; LN_OPTOUT_RELAUNCH="Relaunch with the opt-out"
@@ -352,13 +368,11 @@ _lanes_optout_once() {
       | select((.value.header? // "") == $g) | .key | tostring] as $ks
     | any($ks[]; (($in.answers // {})[.] // "" | tostring | sub(" *\\(Recommended\\)$"; "")) == $l)' "$1" >/dev/null 2>&1
 }
-# _lanes_optout_check <question_file> <answer_json> <by> <byset> — the owner-only refusals; sets LN_OPTOUT_ONCE
+# _lanes_optout_check <question_file> <answer_json> <by> — the owner-only refusals; sets LN_OPTOUT_ONCE
 _lanes_optout_check() {
   LN_OPTOUT_ONCE=0
-  if ! _lanes_optout_q "$1"; then
-    [ "$4" = 0 ] || die "lane-answer: refused — --answered-by applies to a scope_hold, no_pr_stop or $LN_OPTOUT_GATE answer only"
-    return 0
-  fi
+  _lanes_optout_q "$1" || return 0
+  [ -n "$3" ] || die "lane-answer: refused — $LN_OPTOUT_GATE is owner-only, and this answer does not say who chose: add --answered-by owner when the owner chose; nothing written"
   [ "$3" = owner ] || die "lane-answer: refused — $LN_OPTOUT_GATE is owner-only: no one but the owner answers it (--answered-by '$3'); nothing written"
   jq -e '.other == null' >/dev/null 2>&1 <<<"$2" || die "lane-answer: refused — $LN_OPTOUT_GATE takes one of its own labels, never a typed answer; nothing written"
   if _lanes_optout_once "$1" "$2"; then
@@ -376,7 +390,7 @@ _lanes_optout_record_once() {
 }
 
 lanes_answer() {
-  local dir="" id="" owner="" via=cli by=owner byset=0 deliver=0 alabel="" ahave=0 afile="" nfile="" selflag="" selhave=0
+  local dir="" id="" owner="" via=cli by="" byset=0 deliver=0 alabel="" ahave=0 afile="" nfile="" selflag="" selhave=0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --owner-command) _lanes_need "$#" lane-answer "$1"; owner="$2"; shift 2 ;;
@@ -392,7 +406,7 @@ lanes_answer() {
     esac
   done
   _lane_ctx "$dir" || die "lane-answer: not a lane: ${dir:-<none>}"
-  { [ "$byset" = 0 ] || [ "$deliver" = 0 ]; } || die "lane-answer: refused — --answered-by applies to a scope_hold, no_pr_stop or $LN_OPTOUT_GATE answer only"
+  { [ "$byset" = 0 ] || [ "$deliver" = 0 ]; } || die "lane-answer: refused — --deliver-pending takes no --answered-by (the kept answer holds who gave it)"
   if [ "$deliver" = 1 ]; then
     [ -z "$id" ] || die "lane-answer: --deliver-pending takes no tool_use_id (it delivers the stored one)"
     { [ "$ahave" = 0 ] && [ "$selhave" = 0 ] && [ -z "$afile$nfile" ]; } || die "lane-answer: --deliver-pending takes no answer (it delivers the stored one)"
@@ -411,9 +425,9 @@ lanes_answer() {
   if [ "$id" = scope_hold ]; then _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; _lanes_scope_answer "$owner" "$via" "$by"; return $?; fi
   # `no_pr_stop`: a lane that stopped with no PR, answered Defer or Drop (stop-question.sh); --answered-by only as given
   if [ "$id" = no_pr_stop ]; then
-    [ "$byset" = 1 ] || by=""
     _lanes_answer_input "$alabel" "$ahave" "$afile" "$nfile"; _lanes_stop_answer "$owner" "$via" "$by"; return $?
   fi
+  _lanes_by_check "$by" lane-answer
   case "$id" in ''|*[!A-Za-z0-9_-]*) die "lane-answer: bad tool_use_id '$id'" ;; esac
   local qf="$LN_INBOX/questions/$id.json" af="$LN_INBOX/answers/$id.json" last in out rc pf sup
   if sup="$(_lanes_superseded_msg "$LN_INBOX" "$id")"; then die "lane-answer: refused — $sup"; fi
@@ -429,7 +443,7 @@ lanes_answer() {
   out="$(_lanes_validate_answers "$qf" "$in" typed)" || die "lane-answer: refused — $(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
   local sel; sel="$(_lanes_dismiss_selection "$qf" "$in")" || die "lane-answer: refused — $sel"
   local typed; typed="$(_lanes_typed_questions "$qf" "$in")"
-  _lanes_optout_check "$qf" "$in" "$by" "$byset"
+  _lanes_optout_check "$qf" "$in" "$by"
   local sid; sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_session_id)"
   [ -n "$sid" ] || die "lane-answer: refused — no session id to resume"
   local note; note="$(jq -r '.note // ""' <<<"$in")"
@@ -443,9 +457,10 @@ lanes_answer() {
     # — never the owner command — so the owner's answer is not lost while the resume waits.
     pf="$(_lanes_pending_file)"; case "$via" in *[!A-Za-z0-9_.-]*) via=cli ;; esac
     if jq -n -c --arg lane "$LN_LANE" --arg id "$id" --argjson a "$(jq -c '.answers' <<<"$in")" --arg note "$note" \
-        --arg via "$via" --arg at "$(now_utc)" --argjson o "$(jq -c '.other' <<<"$in")" --argjson sel "$sel" \
+        --arg via "$via" --arg at "$(now_utc)" --argjson o "$(jq -c '.other' <<<"$in")" --argjson sel "$sel" --arg by "$by" \
         '{schema_version: 1, lane: $lane, tool_use_id: $id, answers: $a, note: (if $note == "" then null else $note end), via: $via, held_at: $at}
-         + (if $o == null then {} else {other: $o} end) + (if $sel == null then {} else {selection: $sel.picks} end)' \
+         + (if $o == null then {} else {other: $o} end) + (if $sel == null then {} else {selection: $sel.picks} end)
+         + (if $by == "" then {} else {answered_by: $by} end)' \
         > "$pf.tmp.$$" 2>/dev/null && mv "$pf.tmp.$$" "$pf"; then
       if [ "$rc" = 3 ]; then
         echo "lane-answer: answer kept pending ($(basename "$pf")) — $LN_LANE reads answer_pending; deliver it with the opt-out set, or with --without-gate-optout (lane-answer <lane_dir> --deliver-pending --owner-command '<cmd>' [--without-gate-optout])"
@@ -458,13 +473,13 @@ lanes_answer() {
     _lanes_launch_unlock; _lanes_arm_answer_check; return "$rc"
   fi
   [ "$rc" = 0 ] || { _lanes_launch_unlock; return "$rc"; }
-  _lanes_answer_write_resume "$id" "$out" "$note" "$via" "$sid" "$typed" "$sel"
+  _lanes_answer_write_resume "$id" "$out" "$note" "$via" "$sid" "$typed" "$sel" "$by"
 }
 
 # _lanes_deliver_pending <owner_cmd> — the delivery form (see lanes_answer). Nothing is written into
 # the lane before every re-check and the full _lanes_gate pass.
 _lanes_deliver_pending() {
-  local owner="$1" pf id qf af last in out sid note via rc sup
+  local owner="$1" pf id qf af last in out sid note via rc sup by
   pf="$(_lanes_pending_file)"
   [ -s "$pf" ] || die "lane-answer: refused — no pending answer for $LN_LANE ($(basename "$pf"))"
   _discard() { rm -f "$pf"; die "lane-answer: refused — the pending answer for $LN_LANE no longer matches ($1); discarded — the question is shown again"; }
@@ -481,8 +496,11 @@ _lanes_deliver_pending() {
   out="$(_lanes_validate_answers "$qf" "$in" typed)" || _discard "$(sed -E 's/^jq: error \(at [^)]*\): //' <<<"$out")"
   local sel; sel="$(_lanes_dismiss_selection "$qf" "$in")" || _discard "$sel"
   note="$(jq -r '.note // ""' <<<"$in")"; via="$(jq -r '.via // "cli"' "$pf")"; case "$via" in ''|*[!A-Za-z0-9_.-]*) via=cli ;; esac
-  # the pending answer's own pick decides the one-launch grant again (a held AUT-OPTOUT relaunch is delivered with it)
-  _lanes_optout_check "$qf" "$in" owner 0
+  by="$(jq -r '.answered_by // "" | tostring' "$pf")"; ( _lanes_by_check "$by" lane-answer ) >/dev/null 2>&1 || by=""
+  # the pending answer's own pick decides the one-launch grant again (a held AUT-OPTOUT relaunch is delivered with it);
+  # one kept with no word of who gave it is asked again: that gate is the owner's alone
+  [ "$by" = owner ] || ! _lanes_optout_q "$qf" || _discard "$LN_OPTOUT_GATE is owner-only and the kept answer does not say the owner gave it"
+  _lanes_optout_check "$qf" "$in" "$by"
   sid="$(jq -r '.session_id // empty' <<<"$last")"; [ -n "$sid" ] || sid="$(_lanes_session_id)"
   [ -n "$sid" ] || die "lane-answer: refused — no session id to resume"
   _lanes_launch_lock || die "lane-answer: refused — $LN_LANE — $LN_LOCK_WHY"
@@ -493,6 +511,6 @@ _lanes_deliver_pending() {
     echo "lane-answer: pending answer kept for $LN_LANE — not delivered"
     return "$rc"
   fi
-  _lanes_answer_write_resume "$id" "$out" "$note" "$via (delivered pending)" "$sid" "$(_lanes_typed_questions "$qf" "$in")" "$sel"
+  _lanes_answer_write_resume "$id" "$out" "$note" "$via (delivered pending)" "$sid" "$(_lanes_typed_questions "$qf" "$in")" "$sel" "$by"
 }
 
