@@ -68,7 +68,8 @@
 #   automate-auto-resume.sh fire <parent_runfile> --trigger <t> [--pr <url>] [--installed X.Y.Z] [--lane L<n>] [--delay S]
 #        decide, under the run's resume CLAIM, then act. Every action writes ONE `## Progress` line
 #        `auto-resume: <trigger> — <detail> — <outcome>`; a held wave_closed writes `auto-resume: held — …`.
-#        Prints `auto-resume: …` lines. Exit 0 (fail SAFE: a resumer never breaks its caller).
+#        A refused --deliver-pending is recorded once: again only when its reason or the kept answer changes (or on
+#        hold_released, the owner's own act). Prints `auto-resume: …` lines. Exit 0 (fail SAFE: a resumer never breaks its caller).
 #   automate-auto-resume.sh scan [--root <dir>] [--installed X.Y.Z] [--detach]
 #        every running coordinator run under <root> (default: this checkout): fire install, then answer.
 #        Skipped in a lane clone. --detach (the SessionStart caller) runs it in the background and honours
@@ -583,6 +584,18 @@ _ar_spawn_coordinator() {
   kill -0 "$pid" 2>/dev/null || [ -n "${LOOMWRIGHT_AUTO_RESUME_LAUNCHER:-}" ] || return 1
   printf '%s' "$pid"
 }
+# _ar_deliver_repeat <lane> <exit> <reason> — 0 when this refusal is the last one already recorded for the lane's kept
+# answer (every scan tries the delivery again). One `deliver-pending<TAB><lane><TAB><key>` line per change in the notified
+# latch; the key is the kept answer's question, the exit code and the reason with its numbers out (a load figure moves).
+# Exit 0 writes `-`, so a refusal after a delivery is new. A latch that cannot be written repeats, never hides.
+_ar_deliver_repeat() {
+  local latch="$AR_DIR/$AR_RUN.auto-resume-notified" key=- last
+  last="$(awk -F'\t' -v l="$1" '$1 == "deliver-pending" && $2 == l { k = $3 } END { print k }' "$latch" 2>/dev/null)"
+  [ "$2" = 0 ] || key="$("$JQ" -r '.tool_use_id // "?"' "$AR_DIR/$AR_RUN.$1.answer-pending.json" 2>/dev/null | tr -cd 'A-Za-z0-9_-') $2 $(printf '%s' "$3" | sed 's/[0-9][0-9.]*/N/g' | tr '\t' ' ')"
+  [ "$key" != "$last" ] || return 0
+  [ "$key" = - ] && [ -z "$last" ] || printf 'deliver-pending\t%s\t%s\n' "$1" "$key" >> "$latch" 2>/dev/null
+  return 1
+}
 # _ar_act <trigger> <record> — runs ONE action, records it, prints its outcome line
 _ar_act() {
   local trig="$1" kind lane lp act arg detail out rc pid cmd
@@ -608,12 +621,17 @@ _ar_act() {
         deliver-pending) out="$(bash "$LANES" lane-answer "$lp" --deliver-pending --owner-command "$cmd" 2>&1 </dev/null)"; rc=$? ;;
         *) out="unknown action $act"; rc=1 ;;
       esac
+      # a refused delivery ends with `pending answer kept … not delivered`: its reason is the line before
+      [ "$act:$rc" = deliver-pending:0 ] || out="$(printf '%s\n' "$out" | sed '/pending answer kept for .* not delivered$/{ 1!d; }')"
       out="$(printf '%s\n' "$out" | sed '/^$/d' | tail -n 1 | cut -c1-300)"
       # load_cleared: a launch HELD again (exit 4) is a non-event — the lane stays held_for_load, as it was, and
       # lane-wait tries again after its backoff. No Progress line and no notification, or a load that hovers at the bar
       # would write one of each per attempt.
       if [ "$trig" = load_cleared ] && [ "$rc" = 4 ]; then
         echo "auto-resume: $trig — $lane $act (exit $rc) — HELD again, kept held_for_load"; return 0
+      fi
+      if [ "$act" = deliver-pending ] && _ar_deliver_repeat "$lane" "$rc" "$out" && [ "$rc" != 0 ] && [ "$trig" != hold_released ]; then
+        echo "auto-resume: $trig — $lane $act (exit $rc) — refused again for the same reason, already recorded"; return 0
       fi
       _ar_progress "$trig — $detail — $act: ${out:-no output} (exit $rc)"
       [ "$rc" = 0 ] || _ar_notify "/automate run $AR_RUN: $lane was not resumed automatically ($trig, exit $rc): ${out:-no output}"
