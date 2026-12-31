@@ -1,6 +1,6 @@
-# test-config-integrity.d/00-studio.sh — the stand-in process list and helpers of the two `approve --owner-host studio`
+# test-config-integrity.d/00-studio.sh — the stand-in process list and helpers of the three `--owner-host studio`
 declare -F new_case >/dev/null && [ -n "${TMP:-}" ] && [ -d "$TMP" ] || { echo "${BASH_SOURCE[0]##*/}: run via test-config-integrity.sh, never standalone (it shares that runner's helpers and counters)" >&2; exit 2; }
-# parts (08-approve-studio, 09-approve-studio-mutations), which each source it and call `studio_end` when done.
+# parts (08-approve-studio, 09-approve-studio-mutations, 10-revoke), which each source it and call `studio_end` when done.
 # It judges only its own fixture. Never run standalone.
 #
 # The process list is faked in a COPY of the scripts, by editing the two tool paths owner.sh names: the shipped file

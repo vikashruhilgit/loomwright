@@ -172,6 +172,23 @@
     },
     {
       "args": [
+        "revoke",
+        "--confirm",
+        "--owner-host",
+        "studio"
+      ],
+      "effect": "local-write",
+      "manual_only": true,
+      "name": "config-revoke",
+      "needs_input": [],
+      "never_from_host": true,
+      "owner_tap_only": true,
+      "refuses": "refuses inside a Claude session or under one, any caller but the running Studio service itself, a caller it cannot read, a symlink, a folder or a file that is no approval in the approved file's place, a held approve lock and a move that fails (exit 1, one JSON line naming why, the approval stays in force); it turns the approval off for every project, deletes nothing, and an approval that is not there is an answer (exit 0)",
+      "report": null,
+      "script": "scripts/config-integrity.sh"
+    },
+    {
+      "args": [
         "apply",
         "--seat",
         "<route>"
@@ -2526,7 +2543,7 @@
     "state_dir_env": "LOOMWRIGHT_HOST_STATE_DIR"
   },
   "plugin_name": "loomwright",
-  "plugin_version": "19.5.3",
+  "plugin_version": "19.6.0",
   "reports": [
     {
       "args": [

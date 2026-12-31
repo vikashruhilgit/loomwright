@@ -52,7 +52,8 @@
 #   07-review                `review --json`: the change list, its fingerprint, what it never prints or writes
 #   08-approve-studio        `approve --owner-host studio`: who may call it, `--expect`, two approves at once
 #   09-approve-studio-mutations  each of its guards taken out, and the case that then fails
-#   (00-studio holds the fixture 08 and 09 share)
+#   10-revoke                `revoke`: the approval turned off again, by whom, and what it leaves alone
+#   (00-studio holds the fixture 08, 09 and 10 share)
 #
 # THE SEVEN MUTATIONS of R6 and the suite that pins each:
 #   (a)  an unreadable version treated as `ok`           — this suite (R1 garbage / fail / hang / no claude)
@@ -81,8 +82,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # `00-core` is the 08a section of this file; every other part is test-config-integrity.d/<part>.sh, listed by name
 # (never globbed). 06 and 07 use 05's helpers, so the three stay together.
 # usage: test-config-integrity.sh [--group <g> | --all]
-TCI_PARTS="00-core 01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions 06-false-alarms 07-review 08-approve-studio 09-approve-studio-mutations"
-TCI_GROUPS="1=00-core,01-plugins-marketplaces,02-mcp,03-hooks-codex,04-errors-mutations 2=05-instructions,06-false-alarms,07-review 3=08-approve-studio 4=09-approve-studio-mutations"
+TCI_PARTS="00-core 01-plugins-marketplaces 02-mcp 03-hooks-codex 04-errors-mutations 05-instructions 06-false-alarms 07-review 08-approve-studio 09-approve-studio-mutations 10-revoke"
+TCI_GROUPS="1=00-core,01-plugins-marketplaces,02-mcp,03-hooks-codex,04-errors-mutations 2=05-instructions,06-false-alarms,07-review 3=08-approve-studio 4=09-approve-studio-mutations 5=10-revoke"
 . "$HERE/part-groups-lib.sh"
 pg_select "$HERE/test-config-integrity.sh" "$TCI_PARTS" "$TCI_GROUPS" "$@" || exit 1
 set --
