@@ -7,7 +7,7 @@
 #   R3  skipped, switched off, no entry and a build with a failed part are told apart (AC 2, 3)
 #   R4  runs that stopped: plan blocked, build died, plan aborted, still working, closed without a word
 #   R5  a parallel item counts in its lane, never again in the parent (AC 8)
-#   R6  a run with two items: the one result file belongs to the item whose PR it names
+#   R6  a run with two items: the one result file belongs to the item whose PR it names, and so does a close-out
 #   R7  10 judged runs are needed; the share decides; the last plan review decides (AC 4)
 #   R8  a changed rule changes the answer; no rule, a broken rule and unreadable rules (AC 7)
 #   R9  an unreadable run file, result file and transcript are counted, exit 0 (AC 9)
@@ -161,6 +161,16 @@ project two; R=automate-2026-01-01-030000
 built $R 2 completed 0 "$ESC" pass; report
 is "the last item has the result" "$(st $R k.md)" "requirement=finished planning=finished build=finished checks=finished self_review=failed pr_review=finished merge=finished"
 is "the first has none" "$(st $R i.md)" "requirement=finished planning=finished pr_review=finished merge=finished"
+
+# a close-out comes when the owner merges, which may be after the next item was picked
+project late; R=automate-2026-01-01-031000
+{ whole x 1 | sed '/closeout/d'; whole x 2 | sed 's/i\.md/k.md/; /ran \/autonomous/,$d'
+  echo "- 2026-01-01T05:00:00Z closeout $PR/1: closeout: stamped — i.md"; } | run $R running; report
+is "a late close-out is its own item's merge" "$(st $R i.md | tr ' ' '\n' | grep ^merge) $(j '.runs[] | select(.item == "i.md") | .pr')" "merge=finished $PR/1"
+is "…and not the item being built by then" "$(st $R k.md) $(count merge finished) $(j '.runs[] | select(.item == "k.md") | .pr')" "requirement=finished planning=finished 1 null"
+{ whole x 1 | sed '/closeout/d'; whole x 2 | sed 's/i\.md/k.md/; /closeout/d'
+  echo "- 2026-01-01T05:00:00Z closeout $PR/1: closeout: stamped — i.md"; } | run $R running; report
+is "…nor one that waits for its own merge" "$(st $R i.md | tr ' ' '\n' | grep ^merge) $(st $R k.md | tr ' ' '\n' | grep ^merge)" "merge=finished merge=waiting"
 
 echo "== R7. enough runs, and the share =="
 project ten
