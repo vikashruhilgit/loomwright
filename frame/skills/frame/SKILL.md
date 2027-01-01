@@ -1,7 +1,7 @@
 ---
 name: frame
-description: Make a picture, photo, short clip, animation or GIF that matches what the person asked for, or fix or check one they already have. Use when someone asks for an image, photo, drawing, video clip, animation or looping GIF, says a generated picture or clip is wrong, wants one thing changed without changing the rest, or wants a clip turned into a GIF.
-version: "0.1.0"
+description: Make a picture, photo, short clip, animation or GIF that matches what the person asked for, or fix or check one they already have. Use when someone asks for an image, photo, drawing, video clip, animation or looping GIF, says a generated picture or clip is wrong, wants one thing changed without changing the rest, wants a clip turned into a GIF, or wants a whole film, trailer, short or advert with a story, voices and several shots.
+version: "0.2.0"
 lastUpdated: "2027-01-01"
 ---
 
@@ -17,6 +17,9 @@ The first result is often wrong. Frame is the way from there to what the person 
 3. Run `frame next NAME`, do the one thing it says, and repeat until it says DONE.
 
 `ASK THE PERSON` means stop and ask. Pass on their exact words: a question, or "yes, but…", isn't a yes. Never answer for them, and never write their yes yourself.
+
+## A whole film
+A story, voices or several shots: read `references/film/start.md` and follow it instead of the steps above. The rules below still hold.
 
 ## Rules
 1. **Ask before anything is sent, uploaded, bought or downloaded,** and say how many versions. Frame sends nothing itself.
@@ -56,4 +59,4 @@ If the change touches the whole picture, such as the light or the style, it isn'
 - A loop or GIF: `frame loop CLIP OUT.gif --least 1 --most 4`
 
 ## Limits to tell them
-Frame can't see whether a picture is good, count fingers, or tell if movement is natural. Fresh viewers miss things too, so the person makes the last check. Faces are only compared within one clip, and only on a Mac. Full films with a story, voices and many shots aren't here yet.
+Frame can't see whether a picture is good, count fingers, or tell if movement is natural. Fresh viewers miss things too, so the person makes the last check. Faces are only compared within one clip, and only on a Mac. A film's rough-cut voices, lip check and people check also need a Mac.
