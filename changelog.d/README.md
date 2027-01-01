@@ -3,7 +3,8 @@
 A feature PR does **not** edit `loomwright/.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` or
 `CHANGELOG.md`. It adds one fragment here instead. Distinct fragment files never conflict, so two open PRs can no
 longer collide on the version number or on the CHANGELOG's top line. `bash scripts/bump-version.sh` turns the
-pending fragments into the bump. The one exception is a selvedge-only PR (below): it adds **no** fragment here.
+pending fragments into the bump. The one exception is a selvedge-only PR (below): it adds **no** fragment here. The same goes for `frame/`, the other
+self-releasing plugin: read "selvedge" below as "selvedge or frame".
 
 **A selvedge-only PR releases selvedge, never loomwright (decision D19).** `selvedge/` is a self-releasing sibling
 plugin. A branch whose changes, outside the files the bump owns, all sit under `selvedge/` adds no fragment here

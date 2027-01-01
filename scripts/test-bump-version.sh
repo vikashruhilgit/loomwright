@@ -631,6 +631,16 @@ g "$D" commit -q -am "marketplace: the selvedge entry"
 [ "$(jq -r '.plugins[] | select(.name == "selvedge") | .version' "$D/$MJ")" = "0.1.0" ]; check $? "scope precondition: the branch added marketplace.json's selvedge entry"
 expect_ok "$D" "check OK — not bumped (version 1.2.3" "scope: a selvedge-only branch that also edits marketplace.json's selvedge entry passes"
 
+# The same rule for the list's second plugin, alone and together with the first.
+fr_files() { mkdir -p "$1/frame/.claude-plugin"; echo '{"name":"frame","version":"0.1.0"}' > "$1/frame/.claude-plugin/plugin.json"; }
+D="$TMP/v1c"; make_fixture "$D"; g "$D" update-ref refs/remotes/origin/main HEAD; g "$D" checkout -q -b feature
+fr_files "$D"; g "$D" add -A && g "$D" commit -q -m "frame only"
+expect_ok "$D" "check OK — not bumped (version 1.2.3" "scope: a frame-only branch with no fragment and no bump passes"
+frag "$D" fr.md 'Frame headline\n'; g "$D" add -A && g "$D" commit -q -m "frame + a fragment"
+expect_fail "$D" "carries a changelog.d fragment (changelog.d/fr.md)" "scope: a frame-only branch carrying a fragment FAILS"
+D="$TMP/v1d"; make_sv_branch "$D"; fr_files "$D"; frag "$D" both.md 'Both headline\n'; g "$D" add -A && g "$D" commit -q -m "both + a fragment"
+expect_fail "$D" "carries a changelog.d fragment (changelog.d/both.md)" "scope: a branch changing only the two self-releasing plugins FAILS with a fragment"
+
 D="$TMP/v2"; make_sv_branch "$D"; frag "$D" sv.md 'Selvedge headline\n'; g "$D" add -A && g "$D" commit -q -m "selvedge + a fragment"
 expect_fail "$D" "selvedge-only change carries a changelog.d fragment (changelog.d/sv.md)" "scope: a selvedge-only branch carrying a changelog.d fragment FAILS"
 grep -qF 'bump selvedge/.claude-plugin/plugin.json and add the release to selvedge/CHANGELOG.md' "$TMP/last.out" \

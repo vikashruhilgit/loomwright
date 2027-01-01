@@ -12,7 +12,7 @@
 # script's own name must never appear on such a line.
 #
 # Scope: changelog.d/ fragments release the loomwright plugin only. A branch that changes nothing
-# but a self-releasing sibling plugin (bump-version.sh's SELF_RELEASING_PLUGINS, today selvedge/)
+# but a self-releasing sibling plugin (bump-version.sh's SELF_RELEASING_PLUGINS)
 # fails when it carries a new fragment or a loomwright bump — it releases through its own
 # plugin.json + CHANGELOG.md. That rule lives in bump-version.sh --check too (its SCOPE section).
 #

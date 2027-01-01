@@ -70,7 +70,10 @@
 #   (AG) iq02 T08: the REAL ci.yml `ci` job's inline aggregation block, extracted and run against
 #        manifests built from the real shards: all green ⇒ 0; a dropped manifest, a test no shard
 #        ran, a test run twice (named once — never also as outside the suite), a test outside the
-#        suite, a non-zero rc, a failed or skipped needed job ⇒ exit 1, each named
+#        suite, a non-zero rc, a failed or skipped needed job ⇒ exit 1, each named; a frame-only change
+#        passes on the early tests alone, and no other change does
+#   (FR) the scope job's decision, extracted and run: only frame/ (and its own marketplace entry) ⇒ the
+#        short run; anything mixed, unreadable or empty ⇒ everything
 #   (EM) `# run-self-tests: early`: --select-marked early prints the marked subset in input order and
 #        runs nothing; in a default run the marker is inert (the test stays concurrent); a test
 #        marked both early and serial ⇒ exit 1, named (default run and --select-marked)
@@ -691,8 +694,42 @@ if [ -s "$T/sv.sh" ] && bash -n "$T/sv.sh"; then
   grep -qx 'run=true' "$T/sv.out" && ok "(SV) an unreadable diff runs them" || no "(SV) unreadable diff: $(cat "$T/sv.out")"
 else no "(SV) could not extract the selvedge decision from $CI_YML"; fi
 
+echo "== (FR) ci.yml runs frame's tests only for frame, and little else for a frame-only change =="
+awk '/- name: Decide what this change needs/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r { exit }' "$CI_YML" > "$T/fr.sh"
+FRD="$T/fr-repo"
+fr() {  # fr <event> <before> <marketplace after> <changed file>... — "<frame> <only_frame>"
+  local ev="$1" bf="$2" mk="$3" f; shift 3
+  rm -rf "$FRD"; mkdir -p "$FRD/.claude-plugin"; : > "$T/fr.out"
+  ( cd "$FRD" && git init -q . && git config user.email t@example.com && git config user.name t || exit 1
+    echo '{"plugins":[{"name":"a","version":"1"},{"name":"frame","version":"1"}]}' > .claude-plugin/marketplace.json
+    git add -A && git commit -q -m base || exit 1
+    [ -z "$mk" ] || printf '%s\n' "$mk" > .claude-plugin/marketplace.json
+    for f in "$@"; do mkdir -p "$(dirname "$f")" && echo x > "$f" || exit 1; done
+    git add -A && git commit -q --allow-empty -m change || exit 1
+    [ "$bf" != parent ] || bf="$(git rev-parse HEAD^1)"
+    EVENT="$ev" BEFORE="$bf" GITHUB_OUTPUT="$T/fr.out" bash -e "$T/fr.sh" ) > /dev/null 2>&1
+  printf '%s %s' "$(sed -n 's/^frame=//p' "$T/fr.out")" "$(sed -n 's/^only_frame=//p' "$T/fr.out")"
+}
+fr_is() {  # fr_is <want> <label> <fr args>...
+  local want="$1" label="$2" got; shift 2; got="$(fr "$@")"
+  [ "$got" = "$want" ] && ok "(FR) $label ⇒ $want" || no "(FR) $label: got [$got], want [$want]"
+}
+if [ -s "$T/fr.sh" ] && bash -n "$T/fr.sh"; then
+  fr_is "true true" "only frame/" pull_request "" "" frame/a.py
+  fr_is "true true" "frame/ and its own marketplace entry" pull_request "" '{"plugins":[{"name":"a","version":"1"},{"name":"frame","version":"2"}]}' frame/a.py
+  fr_is "true false" "frame/ and another plugin's marketplace entry" pull_request "" '{"plugins":[{"name":"a","version":"2"},{"name":"frame","version":"2"}]}' frame/a.py
+  fr_is "true false" "frame/ and a marketplace file that isn't JSON" pull_request "" 'broken' frame/a.py
+  fr_is "true false" "frame/ and loomwright/" pull_request "" "" frame/a.py loomwright/b.sh
+  fr_is "true false" "frame/ and the workflow" pull_request "" "" frame/a.py .github/workflows/ci.yml
+  fr_is "false false" "only loomwright/" pull_request "" "" loomwright/b.sh
+  fr_is "false false" "a folder whose name only starts like frame" pull_request "" "" framework/b.sh
+  fr_is "true true" "a one-commit push of frame/" push parent "" frame/a.py
+  fr_is "true false" "a push of several commits" push 0000000000000000000000000000000000000000 "" frame/a.py
+  fr_is "true false" "an empty diff" pull_request "" ""
+else no "(FR) could not extract the scope decision from $CI_YML"; fi
+
 echo "== (AG) ci.yml's aggregating ci job fails closed =="
-awk '/- name: Aggregate static, selvedge \+ every shard/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r && !/^          / && NF { exit }' "$CI_YML" > "$T/agg.sh"
+awk '/- name: Aggregate static, selvedge, frame \+ every shard/ { f = 1 } f && /^        run: \|$/ { r = 1; next } r && /^          / { sub(/^          /, ""); print; next } r && !/^          / && NF { exit }' "$CI_YML" > "$T/agg.sh"
 AGT="$T/agg-temp"; AGM="$T/agg-m"
 agg_setup() {
   rm -rf "$AGT" "$AGM"; mkdir -p "$AGT"
@@ -702,8 +739,8 @@ agg_setup() {
     ( cd "$REPO_ROOT" && bash "$RUNNER" --shard "$k/3" --list ) | awk '{ printf "0\t1\t%s\n", $0 }' > "$AGM/self-test-manifest-$k/self-test-manifest.tsv"
   done
 }
-agg_run() {  # agg_run <static> <suite> [<selvedge>] — runs the extracted block from the repo root
-  ( cd "$REPO_ROOT" && STATIC_RESULT="$1" SUITE_RESULT="$2" SELVEDGE_RESULT="${3:-success}" MDIR="$AGM" SHARDS=3 RUNNER_TEMP="$AGT" bash "$T/agg.sh" ) > "$T/agg.out" 2>&1
+agg_run() {  # agg_run <static> <suite> [<selvedge>] [<frame>] [<scope>] [<only_frame>] — runs the extracted block from the repo root
+  ( cd "$REPO_ROOT" && STATIC_RESULT="$1" SUITE_RESULT="$2" SELVEDGE_RESULT="${3:-success}" FRAME_RESULT="${4:-success}" SCOPE_RESULT="${5:-success}" ONLY_FRAME="${6:-false}" MDIR="$AGM" SHARDS=3 RUNNER_TEMP="$AGT" bash "$T/agg.sh" ) > "$T/agg.out" 2>&1
 }
 if [ -s "$T/agg.sh" ] && grep -q 'comm -23' "$T/agg.sh" && bash -n "$T/agg.sh"; then
   agg_setup; agg_run success success; rc=$?
@@ -726,7 +763,22 @@ if [ -s "$T/agg.sh" ] && grep -q 'comm -23' "$T/agg.sh" && bash -n "$T/agg.sh"; 
   [ "$rc" -eq 1 ] && grep -q "job static: skipped" "$T/agg.out" && ok "(AG) a skipped static job ⇒ ci fails (skipped is not success)" || no "(AG) static skipped: rc=$rc"
   agg_setup; agg_run success success failure; rc=$?
   [ "$rc" -eq 1 ] && grep -q "job selvedge: failure" "$T/agg.out" && ok "(AG) a failed selvedge job ⇒ ci fails" || no "(AG) selvedge failure: rc=$rc"
-  grep -qx '    needs: \[static, selvedge, suite\]' "$CI_YML" && ok "(AG) ci needs static, selvedge and suite" || no "(AG) ci's needs line changed"
+  agg_setup; agg_run success success success failure; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "job frame: failure" "$T/agg.out" && ok "(AG) a failed frame job ⇒ ci fails" || no "(AG) frame failure: rc=$rc"
+  agg_setup; agg_run success success success success failure; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "job scope: failure" "$T/agg.out" && ok "(AG) a failed scope job ⇒ ci fails" || no "(AG) scope failure: rc=$rc"
+  # A frame-only change: shard 1 holds the early tests, the other manifests are empty.
+  agg_early() {
+    agg_setup; : > "$AGM/self-test-manifest-2/self-test-manifest.tsv"; : > "$AGM/self-test-manifest-3/self-test-manifest.tsv"
+    ( cd "$REPO_ROOT" && bash "$RUNNER" --list | xargs bash "$RUNNER" --select-marked early ) | awk '{ printf "0\t1\t%s\n", $0 }' > "$m1"
+  }
+  agg_early; agg_run success success success success success true; rc=$?
+  [ "$rc" -eq 0 ] && ok "(AG) a frame-only change passes on the early tests alone" || no "(AG) frame-only: rc=$rc $(cat "$T/agg.out")"
+  agg_run success success success success success false; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "tests no shard ran" "$T/agg.out" && ok "(AG) the early tests alone never pass any other change" || no "(AG) early on a full change: rc=$rc"
+  agg_early; sed -i.bak '1d' "$m1"; agg_run success success success success success true; rc=$?
+  [ "$rc" -eq 1 ] && grep -q "tests no shard ran" "$T/agg.out" && ok "(AG) a missing early test fails a frame-only change" || no "(AG) early missing: rc=$rc"
+  grep -qx '    needs: \[scope, static, selvedge, frame, suite\]' "$CI_YML" && ok "(AG) ci needs scope, static, selvedge, frame and suite" || no "(AG) ci's needs line changed"
 else no "(AG) could not extract the ci job's aggregation block from $CI_YML"; fi
 if grep -qx '  ci:' "$CI_YML" && [ "$(grep -c '^  [a-z][a-z_-]*:$' "$CI_YML")" -ge 3 ] && grep -q '^    if: always()$' "$CI_YML" \
    && grep -q '^      fail-fast: false$' "$CI_YML" && ! grep -q . < <(awk '/^  ci:$/ { f = 1 } f && /bash scripts\//' "$CI_YML"); then

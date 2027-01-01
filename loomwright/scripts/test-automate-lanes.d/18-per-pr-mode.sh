@@ -207,7 +207,7 @@ else bad "PP12c MUTATION CONTROL: the mutant did not change wave-mode.sh (or doe
 # PP12d the decision waits on the lane-table lock: a live holder (this test shell) ⇒ refused, nothing recorded
 PPL=automate-2026-12-15-170000; RFL="$P/.supervisor/automate/$PPL.md"; TBL="$P/.supervisor/automate/$PPL.lanes"
 pp_parent "$PPL" 2; L0="$(cksum < "$RFL")"; : > "$PP_PROFILE_LOG"
-mkdir -p "$TBL.lock" && printf '%s %s\n' "$$" "$(env LC_ALL=C ps -o lstart= -p "$$" | sed 's/^ *//;s/ *$//')" > "$TBL.lock/holder"
+mkdir -p "$TBL.lock" && printf '%s %s\n' "$$" "$(env LC_ALL=C ps -o lstart= -p "$$" | tr -s ' ' | sed 's/^ //; s/ $//')" > "$TBL.lock/holder"
 out="$(PP_WAVE=off LOOMWRIGHT_LANES_LOCK_WAIT_S=1 pp lane-create "$RFL" "$(tal_item 1)" 1 --parallel 2)"; rc=$?
 rm -rf "$TBL.lock"
 check "PP12d a held lane-table lock ⇒ lane-create refused (exit 1), the parent byte-unchanged, the profile not read" \
