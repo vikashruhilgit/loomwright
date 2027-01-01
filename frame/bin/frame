@@ -21,6 +21,7 @@
 On any file, without a request:
   frame same OLD NEW [--box l,t,w,h]          what changed between two pictures?
   frame clip FILE [--still PICTURE] [--camera moves]
+  frame send PROMPT.txt OUT.png --words "their yes"     asks Grok for it, if they have Grok. See: frame send --help
   frame loop CLIP OUT.gif|OUT.mp4 [--least 1] [--most 6] [--way auto|cut|blend|bounce] [--width 640] [--mb 5]
 
 A whole film, from idea to finished:
@@ -85,8 +86,16 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("film", "tool"):
         return film(argv)
+    if argv and argv[0] == "send":
+        if has("numpy") and has("cv2"):
+            import send
+            return send.main(argv[1:])
+        if "--json" in argv:
+            print('{"ok": false, "sent": false, "stage": "setup", "why": "Something is missing. Run: frame doctor"}')
+        print("Something is missing. Run: frame doctor", file=sys.stderr)
+        return 2
     p = argparse.ArgumentParser(prog="frame", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("do", choices="doctor new next list agree prompt add brief judge sheet fix approve reject reopen finish status same clip loop".split())
+    p.add_argument("do", choices="doctor new next list agree prompt add brief judge sheet fix approve reject reopen finish status same clip loop send".split())
     p.add_argument("rest", nargs="*")
     for f in ("words", "why", "note", "still"):
         p.add_argument("--" + f, default="")

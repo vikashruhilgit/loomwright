@@ -1,5 +1,7 @@
 # Using Grok's website
 
+If the person has Grok's command-line tool, use `../grok.md` instead: nothing to click, and it shares less.
+
 What we met on grok.com/imagine in November and December 2026. It changes, so look before you click. The person signs in themselves. Ask before every send: each one uses their plan.
 
 ## Just before sending

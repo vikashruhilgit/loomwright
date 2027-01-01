@@ -2,6 +2,15 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.4.0 — 2027-01-01
+
+New: `frame send` asks Grok's command-line tool for one picture or clip, if the person has it. It is optional, and every send needs their yes.
+
+- Grok is run with an empty home folder, so the person's own instructions, skills, plugins and settings can't go along. Nothing is sent unless Grok's own `inspect` agrees that it sees none.
+- Attached pictures go under plain names, without the place and date a photo can carry.
+- `--json` gives other programs a clear answer, including whether anything left the computer.
+- Clips are built in, but haven't been tried on the real service yet.
+
 ## 0.3.1 — 2027-01-01
 
 The film guides hold more of what was learned by making real pictures: cropping references, when to attach a cut-out object, changing only the light, and how to check hands, cords, faces and every object in a new picture.

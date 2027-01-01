@@ -1,7 +1,7 @@
 ---
 name: frame
 description: Make a picture, photo, short clip, animation or GIF that matches what the person asked for, or fix or check one they already have. Use when someone asks for an image, photo, drawing, video clip, animation or looping GIF, says a generated picture or clip is wrong, wants one thing changed without changing the rest, wants a clip turned into a GIF, or wants a whole film, trailer, short or advert with a story, voices and several shots.
-version: "0.3.1"
+version: "0.4.0"
 lastUpdated: "2027-01-01"
 ---
 
@@ -22,8 +22,8 @@ The first result is often wrong. Frame is the way from there to what the person 
 A story, voices or several shots: read `references/film/start.md` and follow it instead of the steps above. The rules below still hold.
 
 ## Rules
-1. **Ask before anything is sent, uploaded, bought or downloaded,** and say how many versions. Frame sends nothing itself.
-2. **Use the tool they already have.** If you can't reach it, give them the prompt and the pictures to attach, and ask for the files back.
+1. **Ask before anything is sent, uploaded, bought or downloaded,** and say how many versions. Frame sends nothing itself, except `frame send`, and that needs their yes each time.
+2. **Use the tool they already have.** If it is Grok, `references/grok.md` shows how to send from here. If you can't reach it, give them the prompt and the pictures to attach, and ask for the files back.
 3. **Whoever made it doesn't judge it.** Give the text from `frame brief` to a new agent that hasn't seen this work, add nothing to it, and save the answer exactly as it comes back. Frame can't tell an invented answer from a real one. If you can't start one, ask the person to look.
 4. **"Unsure" and "LOOK" aren't passes.** Tell the person in plain words.
 5. **Always fix from the best version,** never from a fix of a fix that went wrong.
