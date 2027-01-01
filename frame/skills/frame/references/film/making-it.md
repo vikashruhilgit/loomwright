@@ -34,7 +34,7 @@ For each shot:
 3. **Ask** as `asking-for-pictures.md` says.
 4. **Choose** from two to four versions: free checks first, then whether it shows what was asked, then beauty. Reject all of them if all have a fault.
 5. **Put back what should not have changed.** After an edit, copy only the wanted area onto the approved picture.
-6. **Check closely:** run `frame film check NAME FILE`, then look at hands, faces, eyes, writing, and every place where two things touch.
+6. **Check closely:** run `frame film check NAME FILE`, then look at every object, hands, faces, eyes, writing, and every place where two things touch.
 
 Fix a fault here. A clip only copies it.
 
