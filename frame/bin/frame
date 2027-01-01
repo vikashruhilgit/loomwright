@@ -42,6 +42,7 @@ import sys
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+from answer import FORMAT
 
 
 def doctor():
@@ -92,7 +93,7 @@ def main(argv=None):
         where = os.path.abspath(os.environ["FRAME_PROJECT"])
         if not os.path.isdir(where):
             if "--json" in argv:
-                print(json.dumps({"format": 1, "ok": False, "sent": False, "private": [], "error": "FRAME_PROJECT isn't a folder", "stage": "setup", "why": "FRAME_PROJECT isn't a folder"}))
+                print(json.dumps({"format": FORMAT, "ok": False, "sent": False, "private": [], "error": "FRAME_PROJECT isn't a folder", "stage": "setup", "why": "FRAME_PROJECT isn't a folder"}))
             print("Stopped: FRAME_PROJECT isn't a folder: %s" % where, file=sys.stderr)
             return 1
         os.environ["FRAME_PROJECT"] = where
@@ -104,7 +105,6 @@ def main(argv=None):
             import send
             return send.main(argv[0], argv[1:])
         if "--json" in argv:
-            from answer import FORMAT
             print(json.dumps({"format": FORMAT, "ok": False, "sent": False, "private": [], "stage": "setup", "why": "Something is missing. Run: frame doctor"}))
         print("Something is missing. Run: frame doctor", file=sys.stderr)
         return 2
@@ -131,7 +131,7 @@ def main(argv=None):
         return doctor()
     if not (has("numpy") and has("cv2")):
         if a.json:
-            print('{"format": 1, "ok": false, "error": "Something is missing. Run: frame doctor"}')
+            print(json.dumps({"format": FORMAT, "ok": False, "error": "Something is missing. Run: frame doctor"}))
         print("Something is missing. Run: frame doctor", file=sys.stderr)
         return 2
     import clips
@@ -214,7 +214,7 @@ def main(argv=None):
         return 0
     except Stop as e:
         if a.json:
-            print(json.dumps({"format": 1, "ok": False, "error": str(e)}, ensure_ascii=False))
+            print(json.dumps({"format": FORMAT, "ok": False, "error": str(e)}, ensure_ascii=False))
         print("Stopped: %s" % e, file=sys.stderr)
         return 1
 

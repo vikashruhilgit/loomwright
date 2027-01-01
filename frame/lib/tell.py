@@ -10,9 +10,9 @@ import re
 import sys
 
 import job
+from answer import FORMAT
 from common import Stop, need, sha
 
-FORMAT = 1           # goes up when the JSON changes in a way that could break its reader
 WHO = {"you": "working", "person": "waiting", "done": "done"}
 
 
