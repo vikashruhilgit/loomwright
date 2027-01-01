@@ -157,6 +157,13 @@ def tests(d):
     for t, why, name in ((tag, "ok", "no reason"), ("0" * 64, "either red is fine here", "an answer to an older prompt")):
         reply(t, why)
         say(run()[0] == 1, "  but not with " + name)
+    put("previz/places/looks/hut.json", {"keep": [keep], "skip": {}, "todo": [{"name": "the lamp"}]})
+    try:
+        run()
+        why = ""
+    except SystemExit as e:
+        why = str(e.code)
+    say("still to do" in why, "a detail still to do with parts missing stops with a reason")
     put("previz/places/looks/hut.json", {"keep": [keep], "skip": {"2-2": "the wall is plain in every plan"}, "todo": [{"name": "the lamp", "details": ["3-3"], "views": ["hut"]}]})
     answer(fine)
     say("the plan doesn't have it yet" in run()[1], "a detail still to be planned stops the views that show it")

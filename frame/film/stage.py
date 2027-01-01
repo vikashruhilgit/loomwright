@@ -577,6 +577,10 @@ def draw(scene, room, out, plain):
         if p["h"] > h:
             cv2.ellipse(img, P(x, y + h * 0.85, z), (int(p["w"] * k * 0.33), int((p["h"] - h * 0.85) * k)), 0, 180, 360, c, max(3, int(1.4 * k)), AA)
 
+    lost = ["%s is on %s" % (p["name"], p["on"]) for p in scene.get("people", []) if p.get("at") and base_of(p, scene, room) is None]
+    if lost:
+        sys.exit("Stopped: %s, which isn't in the scene" % "; ".join(lost))
+
     def person(p):
         base, (x, z), k, (hw, hh) = base_of(p, scene, room) or 0, p["at"], K(*p["at"]), p["head"]
         c, sh, r = (p.get("shade", 150),) * 3, base + shoulder(p), p["w"] * 0.4
@@ -787,6 +791,8 @@ def main(a):
                 key, got = arg.split("=")
                 n, part = key.split(".", 1)
                 want, got = exp[n][part], float(got)
+                if not want:
+                    sys.exit("Stopped: '%s' sits on the picture's edge here, so it can't be compared. Measure another part" % key)
             except (ValueError, KeyError):
                 sys.exit("Stopped: can't use '%s'. Write name.part=pixels, with one of: %s" % (arg, ", ".join("%s.%s" % (n, q) for n in exp for q in exp[n])))
             r = float(got) / want

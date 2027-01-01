@@ -132,6 +132,9 @@ def must_match(place, room_name, room, old, prompt, attached):
     for k in keep:
         if not k.get("name") or not k.get("parts") or not k.get("words") or not k.get("details") or not k.get("shown_in"):
             sys.exit("Stopped: every kept detail in %s needs a name, details, parts, words and shown_in" % path)
+    for t in todo:
+        if not t.get("name") or not t.get("details") or not t.get("views"):
+            sys.exit("Stopped: every detail still to do in %s needs a name, details and views" % path)
     kept = {n for k in keep + todo for n in numbers({d: "" for d in k["details"]})}
     done = kept | {n for n, w in skip.items() if len(str(w).split()) > 2}
     open_ = sorted(set(listed) - done)

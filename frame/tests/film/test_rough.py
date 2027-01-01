@@ -148,6 +148,9 @@ with tempfile.TemporaryDirectory() as d:
     rough_cut.count = keep
     say(cut, "a reading that stops early is refused")
     write(SCRIPT)
+    r = run(path, "--check", "--seconds", "1=0")
+    say(r[0] == "stop" and "0 seconds long" in r[1], "a shot of 0 seconds is refused, and the message says so")
+    write(SCRIPT)
     r = run(path, "--check", "--voice", "ADA=Nobody Atall")
     say(r[0] == "stop" and "no voice" in r[1], "a voice this Mac doesn't have is refused")
 

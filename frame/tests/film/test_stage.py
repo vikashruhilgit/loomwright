@@ -119,6 +119,22 @@ def main():
     moved = copy.deepcopy(ROOM)
     moved["camera"]["y"] -= 40
     say(any(d > stage.ROOM_PX for _, d in stage.check_room(moved)), "a wrong camera is caught")
+    lost = {"people": [{"name": "ada", "at": [0, 100], "on": "bennch"}]}
+    try:
+        stage.draw(lost, ROOM, os.devnull, True)
+        why = ""
+    except SystemExit as e:
+        why = str(e.code)
+    say("ada is on bennch" in why, "drawing stops when someone sits on a thing that isn't there")
+    edge = (stage.load_scene, stage.sizes, stage.same_camera, stage.check)
+    stage.load_scene, stage.sizes, stage.same_camera, stage.check = lambda *a: ({}, ROOM), lambda *a: {"cup": {"top.y": 0}}, lambda *a: 1, lambda *a: ([], [])
+    try:
+        stage.main(["measure", "x", "y.png", "cup.top.y=5"])
+        why = ""
+    except SystemExit as e:
+        why = str(e.code)
+    stage.load_scene, stage.sizes, stage.same_camera, stage.check = edge
+    say("picture's edge" in why, "a size measured from the picture's edge stops with a reason")
     print("%d failed" % fails)
     return int(bool(fails))
 

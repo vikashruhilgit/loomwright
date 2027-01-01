@@ -317,9 +317,12 @@ def main(argv=None):
             sys.exit("Stopped: Shot %s's picture isn't there: %s" % (k, f))
     for s in shots:
         s["secs"] = secs.get(s["id"], s["secs"])
-    unclear = [s["id"] for s in shots if not s["secs"]]
+    unclear = [s["id"] for s in shots if s["secs"] is None]
     if unclear:
         sys.exit("Stopped: no single length for Shot %s. Give each one with --seconds" % ", ".join(unclear))
+    none = [s["id"] for s in shots if not s["secs"]]
+    if none:
+        sys.exit("Stopped: Shot %s is 0 seconds long. Give it a length, or take it out of the script" % ", ".join(none))
     target = None
     if a.target:
         try:

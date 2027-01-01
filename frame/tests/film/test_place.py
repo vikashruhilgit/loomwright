@@ -115,10 +115,26 @@ def review_tests(d):
     say("out of date" in run("check")[1], "a review goes out of date when an earlier picture changes")
 
 
+def loop_test(tmp):
+    os.makedirs(tmp + "/previz/rooms", exist_ok=True)
+    for a, b in (("loop_a", "loop_b"), ("loop_b", "loop_a")):
+        with open("%s/previz/rooms/%s.json" % (tmp, a), "w") as f:
+            f.write('{"same_as": "%s"}' % b)
+    try:
+        sp.place_of("loop_a")
+        why = ""
+    except SystemExit as e:
+        why = str(e.code)
+    say("only point at each other" in why, "two rooms that point at each other stop with a reason")
+    for a in ("loop_a", "loop_b"):
+        os.remove("%s/previz/rooms/%s.json" % (tmp, a))
+
+
 with tempfile.TemporaryDirectory() as tmp:
     tmp = os.path.realpath(tmp)
     stage.ROOT = sp.ROOT = tmp
     place_tests(tmp)
     review_tests(tmp)
+    loop_test(tmp)
 print("\n%d failed" % fails)
 sys.exit(1 if fails else 0)

@@ -34,13 +34,15 @@ def rel(path):
     return os.path.relpath(os.path.realpath(path), os.path.realpath(ROOT)).replace(os.sep, "/")
 
 
-def place_of(room):
+def place_of(room, seen=()):
     """The place a room file belongs to. A room with no place file is a place of its own."""
     path = os.path.join(ROOT, "previz", "rooms", room + ".json")
     if not os.path.isfile(path):
         return None
+    if room in seen:
+        sys.exit("Stopped: these rooms only point at each other with same_as: %s" % ", ".join(seen))
     r = stage.load(path)
-    return place_of(r["same_as"]) if "same_as" in r else r.get("place", room)
+    return place_of(r["same_as"], seen + (room,)) if "same_as" in r else r.get("place", room)
 
 
 def sheets():
