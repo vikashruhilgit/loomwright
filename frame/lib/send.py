@@ -251,7 +251,10 @@ def make(a):
                     added.append(now.add(f, maker=a.maker))
                 except Stop as e:
                     os.makedirs(os.path.join(j.dir, "loose"), exist_ok=True)
-                    to = os.path.join(j.dir, "loose", "%d-%s" % (time.time(), os.path.basename(f)))
+                    n = len(os.listdir(os.path.join(j.dir, "loose"))) + 1
+                    while glob.glob(os.path.join(glob.escape(j.dir), "loose", "%d.*" % n)):      # never over another one
+                        n += 1
+                    to = os.path.join(j.dir, "loose", "%d%s" % (n, os.path.splitext(f)[1]))
                     shutil.copyfile(f, to)
                     r.update(ok=False, stage=r.get("stage", "added"), why="%s. The file is kept in %s" % (e, to))
             sends.append(r)
