@@ -4,6 +4,8 @@ Run these from the folder that holds `frame-work/` and `stories/`, or name it in
 
 `status` and `show` change nothing in a project. Each prints one object with a `format` number, now 1, which goes up when a change could break a reader. New fields can appear without that. Paths are relative to the folder.
 
+If something unexpected goes wrong, `status`, `show`, `brief`, `approve`, `finish` and `film approve` with `--json` still print one object, with `ok` false and the reason as `error`, and exit code 1.
+
 ## `frame status --json`
 Every picture, clip, GIF and film. It's quick, so it can be asked often. Exit code 0 even if a project is broken.
 
