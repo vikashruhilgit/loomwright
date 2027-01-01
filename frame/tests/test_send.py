@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """frame send, tried against a stand-in for Grok. Nothing leaves this computer, and the real Grok is never run."""
+import glob
 import json
 import os
 import subprocess
@@ -83,6 +84,7 @@ with tempfile.TemporaryDirectory() as d:
             out = {"bad": r.stdout}
         return r.returncode, out, [x for x in did if x["do"] == "send"], r.stderr
 
+    before = set(glob.glob("/tmp/frame-*"))
     yes = ("--words", "yes, send it")
     c, o, s, e = go("--check")
     say(c == 0 and o == {"ok": True, "sent": False, "private": []} and not s, "checking sends nothing", (o, e))
@@ -106,6 +108,8 @@ with tempfile.TemporaryDirectory() as d:
         say(c == 1 and o.get("sent") is False and o.get("why") and not s, "nothing is sent with %s" % name, (o, s, e))
     c, o, s, e = go("p.txt", "no.png", *yes, env={"HOME": d})
     say(c == 1 and "signed in" in o.get("why", "") and not s, "nothing is sent without a login", (o, e))
+
+    say(set(glob.glob("/tmp/frame-*")) <= before, "a stop leaves no folder behind", set(glob.glob("/tmp/frame-*")) - before)
 
     # ---- one picture
     c, o, s, e = go("p.txt", "out/one.png", *yes)

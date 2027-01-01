@@ -64,12 +64,12 @@ class Room:
     """An empty home for Grok, gone when we're done. Its path has nobody's name in it."""
 
     def __enter__(self):
+        where, self.grok = login(), program()                     # these can stop, so before there is a folder to leave behind
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="frame-", dir="/tmp" if os.path.isdir("/tmp") else None))
         for n in ("home", "grok", "work"):
             os.mkdir(os.path.join(self.dir, n))
         self.work = os.path.join(self.dir, "work")
-        self.env = dict(OFF, PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=os.path.join(self.dir, "home"), GROK_HOME=os.path.join(self.dir, "grok"), TMPDIR=self.dir, LANG="en_US.UTF-8", GROK_AUTH_PATH=login())
-        self.grok = program()
+        self.env = dict(OFF, PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=os.path.join(self.dir, "home"), GROK_HOME=os.path.join(self.dir, "grok"), TMPDIR=self.dir, LANG="en_US.UTF-8", GROK_AUTH_PATH=where)
         return self
 
     def __exit__(self, *_):
