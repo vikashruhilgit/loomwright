@@ -16,6 +16,7 @@ PY
 bad=0
 python3 "$here/tests/test_frame.py" || bad=1
 python3 "$here/tests/test_send.py" || bad=1
+python3 "$here/tests/test_folder.py" || bad=1
 for t in "$here"/tests/film/test_*.py; do
   name="$(basename "$t" .py)"
   # these need the Mac's own voices or its face finder

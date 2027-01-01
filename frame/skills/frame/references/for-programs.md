@@ -1,0 +1,48 @@
+# For other programs
+
+Run these from the folder that holds `frame-work/` and `stories/`, or name it in `FRAME_PROJECT`. Everything Frame keeps for a project stays in that folder, and it lists only that folder. The same name can be used again in another one. While an AI is being asked, copies of the prompt and pictures are in a temporary folder, deleted afterwards.
+
+`status` and `show` change nothing in a project. Each prints one object with a `format` number, now 1, which goes up when a change could break a reader. New fields can appear without that. Paths are relative to the folder.
+
+## `frame status --json`
+Every picture, clip, GIF and film. It's quick, so it can be asked often. Exit code 0 even if a project is broken.
+
+| Field | Meaning |
+|---|---|
+| `name`, `type` | `photo`, `gif`, `clip` or `film`. `null` if it's too broken to tell |
+| `who` | Who acts next: `working` (the AI), `waiting` (the person), `done`, or `broken` |
+| `step`, `do` | Where it is, and a fixed word for what happens next, listed below |
+| `picture` | A picture to show for it, full size, or `null` |
+| `changed` | When its own files last changed, in UTC |
+| `not_checked` | Slow checks that weren't run, because something changed since the last time. Until they are, `who` is `working` |
+| `error` | Only when it's broken |
+
+| Type | `step` | `do` |
+|---|---|---|
+| Picture, GIF, clip | `still`, `move` | `list` write the list, `agree`, `prompt`, `make`, `view` a fresh viewer looks, `choose`, `finish`, `done` |
+| Film | `brief`, `story`, `script`, `roughcut`, `look`, `cast`, `pictures`, `clips`, `edit`, `release` | `write`, `rough_cut`, `route`, `replan`, `staging`, `reality`, `checks`, `make`, `approve`, `edit`, `facts`, `check` run the slow checks, `done` |
+
+The person acts on `agree`, `make`, `choose` and `approve`.
+
+## `frame show NAME --json`
+The same fields for one project, and everything else about it. Add `--type request` or `--type film` if the name is both. A film's slow checks are run, which can take a minute, and their answers aren't kept. `frame film next NAME` runs them and keeps the answers, so `status` knows them too. Add `--quick` to skip them as `status` does.
+
+| A picture, GIF or clip | |
+|---|---|
+| `words`, `request`, `list`, `assumed`, `agreed`, `faults` | The person's words, the settings, the list with its line ids, what the AI chose, their yes, and what the list still lacks |
+| `stages` | Each `open`, `approved` or `later` |
+| `versions` | `file`, `sha`, `stage`, `maker`, `unchanged`, `rejected`, `waiting_for_viewer`, the viewer's `answers` and `extra`, `measured` faults, and what a fix came from |
+| `best`, `approvals`, `finished` | The closest version, each yes with the faults they accepted, and the finished file |
+
+| A film | |
+|---|---|
+| `film` | Title, kind, style, seconds and format |
+| `steps`, `missing`, `notes` | The ten steps, what the open one still needs, and what is worth a look |
+| `asks` | The shot and file the open step is about, with its `sha` |
+| `shots` | Each picture and clip: `approved`, `why_not`, what the checks `found`, what they were `unsure` of, and every try |
+| `approvals`, `finished` | Each yes with its files, and the finished film |
+
+## Approving what was seen
+Add `--sha` to `frame approve` or `frame film approve`, with the `sha` of the file the person was shown. If the file is another one by now, nothing is approved. For a film's step, it's the `sha` under `asks`.
+
+Asking an AI for pictures: `sending.md`.

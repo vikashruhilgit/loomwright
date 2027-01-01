@@ -15,6 +15,7 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(HERE, "film"))
+import agree
 import sheets
 import studio
 
@@ -38,7 +39,9 @@ def go(*args):
 
 
 def now():
-    return json.loads(go("next", "kite", "--json")[0])
+    n = json.loads(go("next", "kite", "--json")[0])
+    agree.same(studio, n)
+    return n
 
 
 def ff(*a):
@@ -188,5 +191,6 @@ with tempfile.TemporaryDirectory() as d:
             end = str(e.code)
     say(not end, "the guide's own example passes", out.getvalue() + str(end))
 
+say(not agree.wrong and all(x.startswith("reality ") for x in agree.late) and len(set(agree.asked)) > 4, "the quick status agreed every one of %d times, and ran and changed nothing" % len(agree.asked), (agree.wrong[:2], agree.late, set(agree.asked)))
 print("%d failed" % fails)
 sys.exit(bool(fails))
