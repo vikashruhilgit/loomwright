@@ -195,6 +195,13 @@ with tempfile.TemporaryDirectory() as d:
     plan("2", "--route", "clip")
     say("filmed footage" in str(studio.Project("kite").approved(V)), "but calling it filmed doesn't last once the shot isn't")
     sheets.passing(d, "kite", V, start=B)
+    import tell
+    kept, row = read(S + "shots.json"), lambda: {r["name"]: r for r in tell.status()["projects"]}["kite"]
+    take("2", V)
+    say(row()["do"] == "approve" and (row()["clip"], row()["clip_sha"]) == (V, studio.sha(os.path.join(d, V))), "another program is given the clip that waits for the person", row())
+    take("2", V, "rejected")
+    say(row()["do"] == "make" and os.path.isfile(os.path.join(d, V)) and row()["clip"] is None, "but not one that was rejected, though its file is still there", row())
+    put("stories/kite/shots.json", kept)
     say(take("2", V)[1] == 0 and not yes(V)[1] and now()["step"] == "edit", "with a passing sheet the clip is kept and approved", now())
 
     # one quality for all its clips

@@ -227,6 +227,13 @@ def main(argv=None):
             print(json.dumps({"format": FORMAT, "ok": False, "error": str(e)}, ensure_ascii=False))
         print("Stopped: %s" % e, file=sys.stderr)
         return 1
+    except Exception as e:                                        # a program still gets its one object
+        if not a.json:
+            raise
+        why = "%s: %s" % (type(e).__name__, e)
+        print(json.dumps({"format": FORMAT, "ok": False, "error": why}, ensure_ascii=False))
+        print("Stopped: " + why, file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

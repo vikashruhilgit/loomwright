@@ -313,6 +313,11 @@ with tempfile.TemporaryDirectory() as d:
     clips.seam = real
     say(c1 == 0 and w["ok"] and "a jump may show" in " ".join(w["warnings"]) and w["file"] == "frame-work/wave/result.gif" and w["sha"] == row()["finished"]["sha"], "a GIF that may jump is saved, and the warning is a field", w)
     say(c2 == 1, "without --json it still ends with code 1")
+    path = os.environ["PATH"]
+    os.environ["PATH"] = ""
+    c1, w = told("finish", "wave", "--json")
+    os.environ["PATH"] = path
+    say(c1 == 1 and not w["ok"] and w["error"], "without ffmpeg a program still gets one object", w)
     c1, w = told("finish", "wave", "--json")
     say(c1 == 0 and w["warnings"] == [], "one that runs smoothly has no warning", w)
     say(c == 0 and go("finish", "wave")[0] == 0 and "DONE" in go("next", "wave")[1] and os.path.exists("frame-work/wave/result.gif"), "the GIF is finished", t)

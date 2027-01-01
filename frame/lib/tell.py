@@ -77,8 +77,11 @@ def job_row(name):
     def face(stage):
         """The version to show for a step: the approved one, or the best, or the newest."""
         have = [k for k in j.versions(stage) if k not in j.state["rejected"] and os.path.isfile(j.path(k))]
-        a, best = j.state["approved"].get(stage), j.best(stage)
-        v = a["version"] if a and a["version"] in have else best if best in have else have[-1] if have else None
+        a = j.state["approved"].get(stage)
+        v = a["version"] if a and a["version"] in have else None
+        if have and not v:                                        # best() reads every file, so it's asked only when it's needed
+            best = j.best(stage)
+            v = best if best in have else have[-1]
         return (j.path(v), j.state["versions"][v]["sha"]) if v else (None, None)
     (still, still_sha), (clip, clip_sha) = face("still"), face("move")
     done, out = j.state.get("done"), j.result()
@@ -121,6 +124,8 @@ def film_row(name, quick=True):
     face = next((f for f in faces if os.path.isfile(s.full(f))), None)
     whole = mark(s, p.film)
     clip = file if file and s.kind_of(file) == "clip" and os.path.isfile(s.full(file)) else None
+    if shot and clip != p.shots.get(shot, {}).get("clip"):        # a rejected one keeps its file, under the name the next one will get
+        clip = None
     row = {"type": "film", "who": WHO[who], "step": step, "do": do, "picture": face, "picture_sha": mark(s, face), "clip": clip, "clip_sha": whole if clip == p.film else mark(s, clip),
            "finished": {"file": p.film, "sha": whole, "current": not step} if whole else None, "not_checked": sorted(set(p.late))}
     return (s, p, shots, shot, file, faults, notes), row

@@ -62,7 +62,7 @@ Save its JSON answer to a file, and keep it with `frame judge NAME ANSWER.json`.
 ## Approving what was seen
 Add `--sha` to `frame approve` or `frame film approve`, with the `sha` of the file the person was shown. If the file is another one by now, nothing is approved. For a film's step, it's the `sha` under `asks`.
 
-Add `--json` too, and a refusal prints `ok` false and the reason as `error`, with exit code 1. `frame film approve --json` also prints an object when it worked, with `ok`, `name` and `thing`. `frame approve --json` then prints a line of text, with exit code 0.
+Add `--json` too, and a refusal prints `ok` false and the reason as `error`, with exit code 1. `frame film approve --json` also prints an object when it worked, with `ok`, `name` and `thing`. `frame approve --json` then prints a line of text, with exit code 0. A command with a part left out, such as `--words`, prints how to use it and no object, with exit code 2.
 
 ## `frame finish NAME --json`
 Exit code 0 and `ok` true if the file was saved, with `name`, `file`, `sha` and `warnings`. A warning, such as a join that may show, is for a person to look at: the file is there. If nothing was saved, `ok` is false, with `error` and exit code 1. Without `--json`, the exit code is also 1 for a GIF that is saved but may jump.
