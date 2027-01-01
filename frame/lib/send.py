@@ -9,7 +9,8 @@
        [--with PICTURE ...]      pictures to work from, in order. They are uploaded
        [--shape 16:9]            such as 1:1, 16:9, 9:16, 3:2, 2:3
   frame send PROMPT.txt OUT.mp4 --maker grok --start PICTURE --words "their yes"    one clip that starts from a picture
-       [--end PICTURE] [--seconds 6] [--quality 480p|720p] [--film NAME: use the quality that film keeps]
+       [--end PICTURE] [--seconds 6] [--quality 480p|720p]
+       [--film NAME]             use the quality that film keeps, unless --quality says another
 
 Each maker is one file in lib/makers. What keeps private things in is here, so every maker gets it: an empty home folder that is thrown away
 afterwards, none of the person's settings or keys, and plain copies of the pictures without the place and date a photo can carry. A maker has to
@@ -101,7 +102,7 @@ def check(m, want, out):
     can = m.CAN.get(job)
     need(can, "%s can't do this: %s" % (m.LABEL, job))
     need(want["shape"] in can["shapes"], "%s can't make %s here. It can make: %s" % (m.LABEL, want["shape"], ", ".join(can["shapes"])))
-    need(want["quality"] is None or can["quality"], "%s has no quality to choose for a picture. It decides the size itself" % m.LABEL)
+    need(want["quality"] is None or can["quality"], "%s has no quality to choose for %s. It decides the size itself" % (m.LABEL, {"picture": "a picture", "change": "a change to a picture"}.get(job, "a clip")))
     need(want["quality"] is None or want["quality"] in can["quality"], "%s can't make %s here. It can make: %s" % (m.LABEL, want["quality"], ", ".join(can["quality"])))
     if clip:
         low, high = can["seconds"]
