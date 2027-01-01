@@ -140,15 +140,9 @@ When you run `/automate --parallel`, the sibling **loomwright-lanes** plugin add
 
 It is optional and holds no state: it reads `lane-status --json` / `lane-feed` and answers only through `lane-answer`, so the lanes run identically without it (`lane-status --watch` is the plain view). Details: [`loomwright-lanes/README.md`](loomwright-lanes/README.md).
 
-### Optional: pictures, clips and GIFs
+### Optional: Frame
 
-The sibling **frame** plugin turns a plain request into the picture, short clip or GIF you asked for, using any image or video tool you already have. It writes the request down as a list, checks every version against it, and fixes one thing at a time.
-
-```
-/plugin install frame@atelier
-```
-
-Then `/frame:make a red mug on a wooden table in morning light`. It works without Loomwright. Details: [`frame/README.md`](frame/README.md).
+The sibling **frame** plugin makes pictures and video from plain words. What it does, how to install it and how to use it: [`frame/README.md`](frame/README.md).
 
 ---
 
@@ -210,7 +204,7 @@ Optional next: run `/setup` for a status dashboard and guided configuration of o
 | **Rules** (command)   | `/rules [list\|suggest\|add\|retract\|audit\|check]` | House Rules substrate — committed `.agent/rules/` conventions store + fail-safe reader; list/suggest/add/retract/audit/check (`audit` re-validates the standing store read-only) | Capturing durable team conventions |
 | **Propose** (command) | `/propose` · `/propose --domain` | Evidence-carrying candidate work items under `.supervisor/requirements/proposed/` from one basis per invocation: the churn ledger (inward, local, zero external calls); `--from-verify <run_dir>`, one Selvedge run's `verdict.json` drafted into per-FAIL requirement files; `--from-scorecard`, an enhance-or-retire draft per feature the feature scorecard flags `review:`; or, with `--domain`, the project's domain — what competent apps in it do that this one does not, from `.agent/product.json` plus fetched sources — proposes, never queues | Deciding what to work on next   |
 
-> Acceptance verification and QA live in the Selvedge plugin — install Selvedge (`/plugin install selvedge@atelier`, then `selvedge install-cli`) and use `/selvedge:verify`; see [`loomwright/docs/rationale/qa-split.md`](loomwright/docs/rationale/qa-split.md).
+> Acceptance verification and QA live in the sibling **selvedge** plugin: [`selvedge/README.md`](selvedge/README.md). Why they moved: [`loomwright/docs/rationale/qa-split.md`](loomwright/docs/rationale/qa-split.md).
 
 
 ### Internal Agents

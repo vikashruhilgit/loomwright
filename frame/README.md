@@ -2,6 +2,16 @@
 
 Say what you want in normal words, and Frame helps you get there: a photo, a short clip, a looping GIF or a whole film.
 
+## Install
+Inside Claude Code:
+
+```text
+/plugin marketplace add vikashruhilgit/loomwright
+/plugin install frame@atelier
+```
+
+It works on its own, without Loomwright. Then try:
+
 ```text
 /frame:make a red mug on a wooden table in morning light
 ```
