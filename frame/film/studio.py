@@ -22,6 +22,7 @@ A picture or clip isn't kept or approved until its reality sheet passes, and a p
 An AI never approves for the person: --words is what the person really said about that thing. The record can be read by everyone.
 """
 import argparse
+import contextlib
 import datetime
 import hashlib
 import glob
@@ -39,8 +40,10 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.environ.get("FRAME_PROJECT") or os.getcwd()      # the person's project. Frame's own files sit beside this one
 sys.path.insert(0, HERE)
+sys.path.append(os.path.join(os.path.dirname(HERE), "lib"))
 import reality
 import record
+from answer import FORMAT
 
 KINDS = {"trailer": "90:150", "short": "60:180", "episode": "300:1500", "advert": "15:60", "test": "8:30"}      # usual lengths; only the trailer's is measured
 STYLES = ("anime", "painted", "3d", "realistic")
@@ -201,6 +204,11 @@ class Project:
 
     def layouts(self):
         return [s["layout"] for n, s in sorted(self.shots.items()) if s.get("layout") and os.path.isfile(full(s["layout"]))]
+
+    def old_cut(self):
+        """The script or a drawing is newer than the rough cut, and the person's yes wasn't about these very files."""
+        cut, *rest = self.files("roughcut")
+        return any(os.path.getmtime(full(cut)) < os.path.getmtime(full(f)) for f in rest if os.path.isfile(full(f))) and self.approved("roughcut", [cut] + rest) is not True
 
     def rough_cut(self):
         """Everything rough_cut.py needs to know, from the project."""
@@ -405,7 +413,7 @@ class Project:
         if step == "roughcut":
             if not os.path.isfile(path):
                 return ["there's no rough cut yet"]
-            if any(os.path.getmtime(path) < os.path.getmtime(full(f)) for f in self.files(step)[1:]) and self.approved(step, self.files(step)) is not True:
+            if self.old_cut():
                 return ["the script or a drawing is newer than the rough cut, so make it again"]
             bare = [n for n, _ in self.script_shots() if not self.shots.get(n, {}).get("layout")]
             if bare:
@@ -740,6 +748,22 @@ def approve(p, thing, words, even_so=False, seen=""):
     return 0
 
 
+def approve_json(a):
+    """Approves, and answers in one object. What a person would read goes to the error output."""
+    why = None
+    with contextlib.redirect_stdout(sys.stderr):
+        try:
+            approve(Project(a.name), a.thing, a.words, a.even_so, a.sha)
+        except SystemExit as e:
+            why = str(e)
+        except Exception as e:                                    # its files can be edited by hand, so anything can be wrong with them
+            why = "its files can't be read: %s: %s" % (type(e).__name__, e)
+    if why:
+        print(why, file=sys.stderr)
+    print(json.dumps({"format": FORMAT, "ok": not why, **({"error": re.sub(r"^Stopped: ", "", why)} if why else {"name": a.name, "thing": a.thing})}, ensure_ascii=False))
+    return int(bool(why))
+
+
 def take(p, a):
     if a.shot not in [n for n, _ in p.script_shots()]:
         stop("the script has no Shot %s" % a.shot)
@@ -882,6 +906,7 @@ def main(argv=None):
             s.add_argument("--words", required=True)
             s.add_argument("--even-so", action="store_true")
             s.add_argument("--sha", default="")
+            s.add_argument("--json", action="store_true")
         if k == "take":
             s.add_argument("shot")
             s.add_argument("file")
@@ -908,6 +933,8 @@ def main(argv=None):
         return doctor()
     if a.what == "new":
         return new(a)
+    if a.what == "approve" and a.json:
+        return approve_json(a)
     p = Project(a.name)
     if a.what == "cut":
         if NAMES.index(p.step()[0] or "release") < NAMES.index("edit"):

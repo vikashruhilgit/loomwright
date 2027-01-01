@@ -74,11 +74,18 @@ def job_row(name):
     j = job.Job(name).open()
     who, do = j.where()
     stage = j.stage() or j.stages()[-1]
-    stills = [k for k in j.versions("still") if k not in j.state["rejected"] and os.path.isfile(j.path(k))]
-    a = j.state["approved"].get("still")
-    face = a["version"] if a and a["version"] in stills else j.best("still") or (stills[-1] if stills else None)
+    def face(stage):
+        """The version to show for a step: the approved one, or the best, or the newest."""
+        have = [k for k in j.versions(stage) if k not in j.state["rejected"] and os.path.isfile(j.path(k))]
+        a = j.state["approved"].get(stage)
+        v = a["version"] if a and a["version"] in have else None
+        if have and not v:                                        # best() reads every file, so it's asked only when it's needed
+            best = j.best(stage)
+            v = best if best in have else have[-1]
+        return (j.path(v), j.state["versions"][v]["sha"]) if v else (None, None)
+    (still, still_sha), (clip, clip_sha) = face("still"), face("move")
     done, out = j.state.get("done"), j.result()
-    return j, {"type": j.ask["kind"], "who": WHO[who], "step": stage, "do": do, "picture": j.path(face) if face else None, "picture_sha": j.state["versions"][face]["sha"] if face else None,
+    return j, {"type": j.ask["kind"], "who": WHO[who], "step": stage, "do": do, "picture": still, "picture_sha": still_sha, "clip": clip, "clip_sha": clip_sha,
                "finished": {"file": out, "sha": done["sha"], "current": do == "done"} if done and os.path.isfile(out) else None, "not_checked": []}
 
 
@@ -115,8 +122,12 @@ def film_row(name, quick=True):
     shots = [(n, p.shots.get(n, {})) for n, _ in p.script_shots()]
     faces = [x["picture"] for _, x in shots if x.get("picture")] + re.findall(r"`([^`\s]+\.(?:png|jpe?g|webp))`", s.text_of(p.at("look.md")))
     face = next((f for f in faces if os.path.isfile(s.full(f))), None)
-    row = {"type": "film", "who": WHO[who], "step": step, "do": do, "picture": face, "picture_sha": mark(s, face),
-           "finished": {"file": p.film, "sha": mark(s, p.film), "current": not step} if mark(s, p.film) else None, "not_checked": sorted(set(p.late))}
+    whole = mark(s, p.film)
+    clip = file if file and s.kind_of(file) == "clip" and os.path.isfile(s.full(file)) else None
+    if shot and clip != p.shots.get(shot, {}).get("clip"):        # a rejected one keeps its file, under the name the next one will get
+        clip = None
+    row = {"type": "film", "who": WHO[who], "step": step, "do": do, "picture": face, "picture_sha": mark(s, face), "clip": clip, "clip_sha": whole if clip == p.film else mark(s, clip),
+           "finished": {"file": p.film, "sha": whole, "current": not step} if whole else None, "not_checked": sorted(set(p.late))}
     return (s, p, shots, shot, file, faults, notes), row
 
 
@@ -135,6 +146,8 @@ def film(name, quick):
     d["film"] = {k: p.d.get(k) for k in ("title", "kind", "style", "seconds", "format", "quality")}
     d["steps"] = [{"name": n, "number": i + 1, "goal": goal, "state": "done" if i < now else "open" if i == now else "later"} for i, (n, _, goal) in enumerate(s.STEPS)]
     d.update(missing=faults, notes=[re.sub(r"^Note: ", "", x) for x in notes], asks={"shot": shot, "file": file, "sha": mark(s, file)} if file or shot else None)
+    cut = p.files("roughcut")[0]
+    d["rough_cut"] = {"file": cut, "sha": mark(s, cut), "current": not p.old_cut()} if mark(s, cut) else None
     d["shots"] = [{"shot": n, "route": x.get("route"), "picture": made(x, "picture"), "clip": made(x, "clip"),
                    "tries": [{k: t.get(k) for k in ("kind", "file", "tool", "result", "why", "date")} for t in x.get("takes", [])]} for n, x in shots]
     d["approvals"] = [{"thing": k, "words": a["words"], "date": a.get("date"), "files": a["files"], "accepted": a.get("even_so", []),

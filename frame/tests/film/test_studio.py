@@ -150,6 +150,9 @@ with tempfile.TemporaryDirectory() as d:
     say(not end, "the film is made", text)
     say("faint.wav, is 40 dB under" in text and "hum.wav, is" not in text, "a sound nobody would hear needs a look", text)
     say(now()["step"] == "edit" and now()["needs_the_person"], "then the person watches it", now())
+    import tell
+    w = tell.show("kite")
+    say(w["clip"] == w["asks"]["file"] == "out/kite/film.mp4" and w["clip_sha"] == w["asks"]["sha"] == w["finished"]["sha"], "another program is given the film to play", w)
     yes("edit")
     with open(d + "/hum.wav", "ab") as f:
         f.write(b"xx")

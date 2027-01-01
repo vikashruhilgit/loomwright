@@ -4,6 +4,8 @@ Run these from the folder that holds `frame-work/` and `stories/`, or name it in
 
 `status` and `show` change nothing in a project. Each prints one object with a `format` number, now 1, which goes up when a change could break a reader. New fields can appear without that. Paths are relative to the folder.
 
+If something unexpected goes wrong, `status`, `show`, `brief`, `approve`, `finish` and `film approve` with `--json` still print one object, with `ok` false and the reason as `error`, and exit code 1.
+
 ## `frame status --json`
 Every picture, clip, GIF and film. It's quick, so it can be asked often. Exit code 0 even if a project is broken.
 
@@ -13,6 +15,7 @@ Every picture, clip, GIF and film. It's quick, so it can be asked often. Exit co
 | `who` | Who acts next: `working` (the AI), `waiting` (the person), `done`, or `broken` |
 | `step`, `do` | Where it is, and a fixed word for what happens next, listed below |
 | `picture`, `picture_sha` | A picture to show for it, full size, and its `sha`, or `null`. If the file doesn't match the `sha`, it was swapped or edited: don't show it. A film's `sha` is of the file as it is now |
+| `clip`, `clip_sha` | The moving one to show for it, in the same way: for a GIF or clip the approved version, or the closest, or the newest. For a film, the clip, rough cut or film its open step is about. `null` if there is none |
 | `finished` | The finished file, as `file`, `sha` and `current`, or `null`. `current` is false if something has changed since it was made |
 | `changed` | When its own files last changed, in UTC |
 | `not_checked` | Slow checks that weren't run, because something changed since the last time. Until they are, `who` is `working` |
@@ -40,6 +43,7 @@ The same fields for one project, and everything else about it. Add `--type reque
 | `film` | Title, kind, style, seconds, format, and the `quality` its clips are made in, or `null` |
 | `steps`, `missing`, `notes` | The ten steps, what the open one still needs, and what is worth a look |
 | `asks` | The shot and file the open step is about, with its `sha` |
+| `rough_cut` | The rough cut as it is now, as `file`, `sha` and `current`, or `null`. `current` is false if the script or a drawing is newer, and nobody approved it with these very files |
 | `shots` | Each picture and clip: `approved`, `why_not`, what the checks `found`, what they were `unsure` of, and every try |
 | `approvals` | Each yes with its files |
 
@@ -59,5 +63,10 @@ Save its JSON answer to a file, and keep it with `frame judge NAME ANSWER.json`.
 
 ## Approving what was seen
 Add `--sha` to `frame approve` or `frame film approve`, with the `sha` of the file the person was shown. If the file is another one by now, nothing is approved. For a film's step, it's the `sha` under `asks`.
+
+Add `--json` too, and a refusal prints `ok` false and the reason as `error`, with exit code 1. `frame film approve --json` also prints an object when it worked, with `ok`, `name` and `thing`. `frame approve --json` then prints a line of text, with exit code 0. A command with a part left out, such as `--words`, prints how to use it and no object, with exit code 2.
+
+## `frame finish NAME --json`
+Exit code 0 and `ok` true if the file was saved, with `name`, `file`, `sha` and `warnings`. A warning, such as a join that may show, is for a person to look at: the file is there. If nothing was saved, `ok` is false, with `error` and exit code 1. Without `--json`, the exit code is also 1 for a GIF that is saved but may jump.
 
 Asking an AI for pictures: `sending.md`.

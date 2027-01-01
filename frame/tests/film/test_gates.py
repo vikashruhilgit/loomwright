@@ -195,6 +195,13 @@ with tempfile.TemporaryDirectory() as d:
     plan("2", "--route", "clip")
     say("filmed footage" in str(studio.Project("kite").approved(V)), "but calling it filmed doesn't last once the shot isn't")
     sheets.passing(d, "kite", V, start=B)
+    import tell
+    kept, row = read(S + "shots.json"), lambda: {r["name"]: r for r in tell.status()["projects"]}["kite"]
+    take("2", V)
+    say(row()["do"] == "approve" and (row()["clip"], row()["clip_sha"]) == (V, studio.sha(os.path.join(d, V))), "another program is given the clip that waits for the person", row())
+    take("2", V, "rejected")
+    say(row()["do"] == "make" and os.path.isfile(os.path.join(d, V)) and row()["clip"] is None, "but not one that was rejected, though its file is still there", row())
+    put("stories/kite/shots.json", kept)
     say(take("2", V)[1] == 0 and not yes(V)[1] and now()["step"] == "edit", "with a passing sheet the clip is kept and approved", now())
 
     # one quality for all its clips
@@ -223,11 +230,31 @@ with tempfile.TemporaryDirectory() as d:
     say([a["current"] for a in d2["approvals"] if a["thing"] == "brief"] == [True] and [a["accepted"] for a in d2["approvals"] if a["thing"] == A] == [[]], "and the approvals, in the person's words", d2["approvals"])
     paint(B, 9)
     gone = tell.show("kite")["shots"][1]["picture"]
+    say(tell.show("kite", quick=True)["clip"] is None, "a step about a picture names no clip")
     say(not gone["approved"] and gone["why_not"], "a changed picture isn't shown as approved", gone)
     say("isn't the file the person saw" in str(yes(B, "--sha", shot["picture"]["sha"])[1]), "a yes to what it was before is refused")
     say("isn't the file the person saw" in str(go("approve", "kite", "brief", "--words", "Yes.", "--sha", "0" * 64)[1]), "for a step too")
     paint(B, 3)
     say(not yes(B, "--sha", shot["picture"]["sha"].upper())[1], "the same file passes")
+    c, end = go("approve", "kite", B, "--words", "Yes, that one.", "--sha", "0" * 64, "--json")
+    c = json.loads(c)
+    say(end == 1 and c["format"] == 1 and not c["ok"] and "isn't the file the person saw" in c["error"] and "Stopped" not in c["error"], "with --json, a refusal says why in one object", c)
+    c, end = go("approve", "nobody", "brief", "--words", "Yes.", "--json")
+    say(end == 1 and "no project called nobody" in json.loads(c)["error"], "so does a project that isn't there", c)
+    c, end = go("approve", "kite", B, "--words", "Yes, that one.", "--json")
+    say(not end and json.loads(c) == {"format": 1, "ok": True, "name": "kite", "thing": B} and studio.Project("kite").approved(B) is True, "and a yes says that it worked", c)
+    cut, script = S + "rough_cut.mp4", S + "script.md"
+    was, when = open(script).read(), os.path.getmtime(script)
+    r = lambda: tell.show("kite", quick=True)["rough_cut"]
+    say(r() == {"file": "stories/kite/rough_cut.mp4", "sha": studio.sha(cut), "current": True}, "the rough cut is named with its fingerprint at any step", r())
+    put("stories/kite/script.md", was + "\nOne more line.\n")
+    os.utime(script, (os.path.getmtime(cut) + 9,) * 2)
+    say(r()["current"] is False and r()["sha"] == studio.sha(cut), "and after a new script it still is, as out of date", r())
+    put("stories/kite/script.md", was)
+    os.utime(script, (when, when))
+    os.rename(cut, cut + ".away")
+    say(r() is None, "without one there is nothing to name", r())
+    os.rename(cut + ".away", cut)
     put("stories/broken/project.json", "{")
     shutil.copytree(S, os.path.join(d, "stories", "odd"))
     put("stories/odd/shots.json", "[1]")

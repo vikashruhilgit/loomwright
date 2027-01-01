@@ -17,7 +17,7 @@
   frame approve NAME v3 --words "their yes" [--even-so] [--sha THE_FILE_THEY_SAW]
   frame reject NAME v1 --why "..."
   frame reopen NAME still|move --why "..."
-  frame finish NAME                           save the finished file
+  frame finish NAME [--json]                  save the finished file
   frame status [--json]                       every request and film, and where it stands
   frame show NAME --json [--type request|film] [--quick]      everything about one, for another program
 
@@ -35,6 +35,7 @@ Everything is kept in the folder you run it from, or in FRAME_PROJECT if that is
 LOOK means a person should look. UNSURE means it couldn't be checked. Neither is a pass.
 """
 import argparse
+import contextlib
 import json
 import os
 import shutil
@@ -214,12 +215,24 @@ def main(argv=None):
             j.reopen(a.rest[1], a.why)
             say("ok", "%s is open again" % a.rest[1])
         elif a.do == "finish":
-            return int(not j.finish())
+            if not a.json:
+                return int(not j.finish())
+            looks = []
+            with contextlib.redirect_stdout(sys.stderr):
+                j.finish(looks)
+            print(json.dumps({"format": FORMAT, "ok": True, "name": j.name, "file": j.result(), "sha": j.state["done"]["sha"], "warnings": looks}, ensure_ascii=False))
         return 0
     except Stop as e:
         if a.json:
             print(json.dumps({"format": FORMAT, "ok": False, "error": str(e)}, ensure_ascii=False))
         print("Stopped: %s" % e, file=sys.stderr)
+        return 1
+    except Exception as e:                                        # a program still gets its one object
+        if not a.json:
+            raise
+        why = "%s: %s" % (type(e).__name__, e)
+        print(json.dumps({"format": FORMAT, "ok": False, "error": why}, ensure_ascii=False))
+        print("Stopped: " + why, file=sys.stderr)
         return 1
 
 

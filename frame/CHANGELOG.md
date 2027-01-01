@@ -2,6 +2,14 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.8.0 — 2027-01-01
+
+For other programs. Nothing they read before has changed.
+- `frame film approve --json` gives the reason when it refuses, and says so when it worked.
+- `frame status --json` and `show` name the clip to show, in `clip` and `clip_sha`, before the finished file exists.
+- `frame finish --json` says that the file was saved, with what is worth a look under `warnings`. A GIF whose join may show no longer looks like a failure there.
+- `frame show` always names a film's rough cut, with its `sha` and whether it's out of date.
+
 ## 0.7.1 — 2027-01-01
 
 - The room check no longer gives a size for a small thing, or for one painted far from its plan. It could take the lines of whatever stood beside it, or a pattern on it, and give a wrong size. What counts as a MISS hasn't changed, and it now says to look by eye.
