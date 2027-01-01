@@ -243,6 +243,13 @@ with tempfile.TemporaryDirectory() as d:
     say(end == 1 and "no project called nobody" in json.loads(c)["error"], "so does a project that isn't there", c)
     c, end = go("approve", "kite", B, "--words", "Yes, that one.", "--json")
     say(not end and json.loads(c) == {"format": 1, "ok": True, "name": "kite", "thing": B} and studio.Project("kite").approved(B) is True, "and a yes says that it worked", c)
+    c, end = go("approve", "kite", "./assets/../" + B, "--words", "Yes, that one.", "--json")
+    say(not end and json.loads(c)["thing"] == B, "it names the file as the approval does, however it was typed", c)
+    fine = read(S + "shots.json")
+    put("stories/kite/shots.json", "[1]")
+    c, end = go("approve", "kite", B, "--words", "Yes, that one.", "--json")
+    say(end == 1 and not json.loads(c)["ok"] and "its files can't be read" in json.loads(c)["error"], "files that can't be read are an error a program can read", c)
+    put("stories/kite/shots.json", fine)
     cut, script = S + "rough_cut.mp4", S + "script.md"
     was, when = open(script).read(), os.path.getmtime(script)
     r = lambda: tell.show("kite", quick=True)["rough_cut"]
