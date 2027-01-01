@@ -4,7 +4,7 @@ Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`
 
 ## 0.7.1 — 2027-01-01
 
-- The room check no longer gives a wrong size for a small thing that was painted far from its plan. It had taken the lines of whatever stood beside it. It's still a MISS, and now says to look by eye.
+- The room check no longer gives a size for a small thing, or for one painted far from its plan. It could take the lines of whatever stood beside it, or a pattern on it, and give a wrong size. What counts as a MISS hasn't changed, and it now says to look by eye.
 
 ## 0.7.0 — 2027-01-01
 

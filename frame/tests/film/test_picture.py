@@ -102,6 +102,11 @@ def room_tests(d):
     cv2.imwrite(p, paint(cv2.imread(files(wrong, "posts")[1])))
     text = row(run("room", p, "--room", plan1)[1], "tin")
     say(text.startswith("MISS") and "can't tell its size" in text and " cm " not in text, "lines that belong to something else never become a small thing's size: " + text)
+    wrong = json.loads(json.dumps(ROOM))                          # the same small thing painted twice as large, with a pattern on it where its own sides should be
+    wrong["fixed"].update(tin={"x": [-68, -36], "y": [150, 198], "z": [0, 2], "shade": 210}, label={"x": [-58, -46], "y": [152, 172], "z": [2, 3], "shade": 60})
+    cv2.imwrite(p, paint(cv2.imread(files(wrong, "label")[1])))
+    text = row(run("room", p, "--room", plan1)[1], "tin")
+    say("tin" in text and " cm " not in text.split("off:")[0], "nor does a pattern painted on it: " + text)
     vented = json.loads(json.dumps(ROOM))
     vented["fixed"]["vent"] = {"x": [-90, -50], "y": [130, 200], "z": [0, 1], "shade": 50}
     plan2, grey2 = files(vented, "vented")

@@ -430,12 +430,13 @@ def against_layout(room, grey, img, out, scene=None):
         for lo, hi, axis, word in (("front left side", "front right side", "x", "wide"), ("front top", "front bottom", "y", "high")):
             real = b[axis][1] - b[axis][0]
             if lo in mine and hi in mine and real >= 5:                         # a thinner thing can't be measured from a painting
-                if max(abs(mine[lo]), abs(mine[hi])) > real * k / 2:            # that far off, the line may belong to something beside it
+                # lines are looked for REACH px either side, so a thing smaller than that can be given its neighbour's, or its own pattern's
+                if real * k < REACH or max(abs(mine[lo]), abs(mine[hi])) > real * k / 2:
                     lost = True
                     continue
                 text.append("%.0f cm %s, plan %.0f" % (real + (mine[hi] - mine[lo]) / k, word, real))
         if lost:
-            text = ["can't tell its size, because the nearest lines are too far off to be sure they're its own. Look by eye"]
+            text = ["can't tell its size, because it's small or far off, and the lines may belong to something else. Look by eye"]
         if off:
             text.append("off: " + ", ".join("%s %d px %s" % (e, abs(s), way[(name, e)][s > 0]) for e, s in off.items()))
         if not off and hoped[name] < 2:
