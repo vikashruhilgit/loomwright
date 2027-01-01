@@ -128,7 +128,7 @@ def film(name, quick):
         ready = p.not_ready(f) if mark(f) and ok is not True else None
         return {"file": f, "sha": mark(f), "approved": ok is True, "why_not": None if ok is True else ready[1] if ready else ok,
                 "found": p.found(f, ("MISS", "can't")), "unsure": p.found(f, ("UNSURE",))}
-    d["film"] = {k: p.d[k] for k in ("title", "kind", "style", "seconds", "format")}
+    d["film"] = {k: p.d.get(k) for k in ("title", "kind", "style", "seconds", "format", "quality")}
     d["steps"] = [{"name": n, "number": i + 1, "goal": goal, "state": "done" if i < now else "open" if i == now else "later"} for i, (n, _, goal) in enumerate(s.STEPS)]
     d.update(missing=faults, notes=[re.sub(r"^Note: ", "", x) for x in notes], asks={"shot": shot, "file": file, "sha": mark(file)} if file or shot else None)
     d["shots"] = [{"shot": n, "route": x.get("route"), "picture": made(x, "picture"), "clip": made(x, "clip"),

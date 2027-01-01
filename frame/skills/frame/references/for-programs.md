@@ -36,7 +36,7 @@ The same fields for one project, and everything else about it. Add `--type reque
 
 | A film | |
 |---|---|
-| `film` | Title, kind, style, seconds and format |
+| `film` | Title, kind, style, seconds, format, and the `quality` its clips are made in, or `null` |
 | `steps`, `missing`, `notes` | The ten steps, what the open one still needs, and what is worth a look |
 | `asks` | The shot and file the open step is about, with its `sha` |
 | `shots` | Each picture and clip: `approved`, `why_not`, what the checks `found`, what they were `unsure` of, and every try |

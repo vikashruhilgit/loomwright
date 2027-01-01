@@ -7,8 +7,9 @@ import shutil
 from common import need
 
 LABEL = "Grok"
-CAN = {"picture": {"shapes": ["1:1", "16:9", "9:16", "3:2", "2:3"]},
-       "change": {"shapes": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "2:1", "1:2"]},                 # with one picture, it keeps that picture's shape
+# an empty quality means there is nothing to choose: its picture tools take words, pictures and a shape, and no size (looked up 2027-01-01, version 1.0.122)
+CAN = {"picture": {"shapes": ["1:1", "16:9", "9:16", "3:2", "2:3"], "quality": []},
+       "change": {"shapes": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "2:1", "1:2"], "quality": []},                 # with one picture, it keeps that picture's shape
        "clip": {"shapes": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"], "last_frame": True, "references": 14, "seconds": [1, 15], "quality": ["480p", "720p"]}}
 TRIED = ["picture"]   # which of those have worked through Frame on the real service: six new pictures, 2027-01-01
 EMPTY = ("projectInstructions", "skills", "plugins", "hooks", "mcpServers", "lspServers", "marketplaces", "experiments")       # what inspect has to find none of

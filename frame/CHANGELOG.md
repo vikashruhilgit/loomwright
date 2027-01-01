@@ -2,6 +2,11 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.6.0 — 2027-01-01
+
+- A film keeps one quality for all its clips: `frame film quality NAME 720p`, then `frame send … --film NAME`. One clip can still have its own.
+- `frame makers --json` says what quality there is for each job. Grok has none to choose for pictures, and asking for one is refused instead of ignored.
+
 ## 0.5.0 — 2027-01-01
 
 Other programs can read what Frame knows.

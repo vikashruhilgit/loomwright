@@ -12,6 +12,8 @@ frame send PROMPT.txt OUT.png --maker grok --with ROOM.png FACE.png --words "the
 frame send PROMPT.txt OUT.mp4 --maker grok --start APPROVED.png --seconds 6 --words "their exact yes"
 ```
 
+Add `--end PICTURE` for a clip that has to end on a picture, and `--quality` if the AI offers a choice. For a film's clip, add `--film NAME`, and it takes the quality that film keeps: `frame film quality NAME 720p`. A `--quality` of its own wins.
+
 `frame make` is for a request. It uses the request's own prompt and step, and adds each result as a version that remembers who made it. `frame send` is for one loose file, such as a film's. After it, carry on with the reality sheet and `frame film check`.
 
 A yes covers only what they were shown, and for `frame send`, one send. If something fails after it was sent, it may still have used their plan, so ask before trying again.
@@ -38,7 +40,7 @@ Add `--json`. It prints one object, and the exit code is 0 only if `ok` is true.
 | `tries`, `took`, `did` | How often it called its tool, how many seconds it took, and what kind of job it was |
 | `by_hand` | From `--maker hand`: the words, the pictures to attach, and what to run afterwards |
 
-`frame makers --json` lists `id`, `label`, `ready`, `why`, `by_hand`, and under `can` what each does: `picture`, `change` and `clip`, with shapes, lengths and whether a last picture works. `tried` is what has worked through Frame on the real service.
+`frame makers --json` lists `id`, `label`, `ready`, `why`, `by_hand`, and under `can` what each does: `picture`, `change` and `clip`, with shapes, lengths, whether a last picture works, and `quality`. An empty `quality` means there is nothing to choose, and `null` means you choose it in that AI yourself. `tried` is what has worked through Frame on the real service.
 
 ## Adding a maker
 One file in `lib/makers`, with the same parts as `grok.py`: `LABEL`, `CAN`, `TRIED`, `ready`, `settings`, `private` and `make`. `private` has to prove that the tool sees nothing of the person's. If a tool can't show that, it stays by hand. Try it on a stand-in first, as `tests/test_send.py` does.
