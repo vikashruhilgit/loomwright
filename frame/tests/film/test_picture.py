@@ -93,6 +93,15 @@ def room_tests(d):
         if name == "hatch":
             cm = float(row(text, name).split("; ")[1].split(" cm")[0]) if " cm wide" in text else 0
             say(abs(cm - 140) <= 2, "  its painted width, 140 cm, reads as %.0f" % cm)
+    small = json.loads(json.dumps(ROOM))                          # a small thing left out, and two posts painted either side of its place
+    small["fixed"]["tin"] = {"x": [-60, -44], "y": [150, 174], "z": [0, 2], "shade": 210}
+    plan1, grey1 = files(small, "small")
+    cv2.imwrite(os.path.join(d, ROOM["plate"]), cv2.imread(grey1))
+    wrong = json.loads(json.dumps(ROOM))
+    wrong["fixed"].update(post={"x": [-84, -80], "y": [140, 184], "z": [0, 2], "shade": 210}, post2={"x": [-24, -20], "y": [140, 184], "z": [0, 2], "shade": 210})
+    cv2.imwrite(p, paint(cv2.imread(files(wrong, "posts")[1])))
+    text = row(run("room", p, "--room", plan1)[1], "tin")
+    say(text.startswith("MISS") and "can't tell its size" in text and " cm " not in text, "lines that belong to something else never become a small thing's size: " + text)
     vented = json.loads(json.dumps(ROOM))
     vented["fixed"]["vent"] = {"x": [-90, -50], "y": [130, 200], "z": [0, 1], "shade": 50}
     plan2, grey2 = files(vented, "vented")

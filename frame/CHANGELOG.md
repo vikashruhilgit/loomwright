@@ -2,6 +2,10 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.7.1 — 2027-01-01
+
+- The room check no longer gives a wrong size for a small thing that was painted far from its plan. It had taken the lines of whatever stood beside it. It's still a MISS, and now says to look by eye.
+
 ## 0.7.0 — 2027-01-01
 
 - A picture too large for an AI to open no longer gets stuck. The fresh viewer gets a smaller copy, and is told so. The approved file stays the original.
