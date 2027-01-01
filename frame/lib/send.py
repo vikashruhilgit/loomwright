@@ -10,6 +10,7 @@
        [--shape 16:9]            such as 1:1, 16:9, 9:16, 3:2, 2:3
   frame send PROMPT.txt OUT.mp4 --maker grok --start PICTURE --words "their yes"    one clip that starts from a picture
        [--end PICTURE] [--seconds 6] [--quality 480p|720p]
+       [--film NAME]             use the quality that film keeps, unless --quality says another
 
 Each maker is one file in lib/makers. What keeps private things in is here, so every maker gets it: an empty home folder that is thrown away
 afterwards, none of the person's settings or keys, and plain copies of the pictures without the place and date a photo can carry. A maker has to
@@ -22,6 +23,7 @@ import importlib
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -35,12 +37,12 @@ import numpy as np
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from answer import FORMAT
-from common import Stop, clip_facts, need, picture, write_png
+from common import Stop, clip_facts, load, need, picture, write_png
 from job import Job, yes
 
 PICTURES, LONGEST_WAIT, MOST = (".png", ".jpg", ".jpeg", ".webp"), 600, 6
 MAKES = (".png", ".jpg", ".jpeg")
-HAND = {"id": "hand", "label": "By hand", "by_hand": True, "ready": True, "private": [], "can": {"picture": {}, "change": {}, "clip": {}}, "tried": ["picture", "change", "clip"]}
+HAND = {"id": "hand", "label": "By hand", "by_hand": True, "ready": True, "private": [], "can": {k: {"quality": None} for k in ("picture", "change", "clip")}, "tried": ["picture", "change", "clip"]}
 
 
 def known():
@@ -100,12 +102,13 @@ def check(m, want, out):
     can = m.CAN.get(job)
     need(can, "%s can't do this: %s" % (m.LABEL, job))
     need(want["shape"] in can["shapes"], "%s can't make %s here. It can make: %s" % (m.LABEL, want["shape"], ", ".join(can["shapes"])))
+    need(want["quality"] is None or can["quality"], "%s has no quality to choose for %s. It decides the size itself" % (m.LABEL, {"picture": "a picture", "change": "a change to a picture"}.get(job, "a clip")))
+    need(want["quality"] is None or want["quality"] in can["quality"], "%s can't make %s here. It can make: %s" % (m.LABEL, want["quality"], ", ".join(can["quality"])))
     if clip:
         low, high = can["seconds"]
         want["seconds"] = min(6, high) if want["seconds"] is None else want["seconds"]      # 0 is a wrong length, not a missing one
-        want["quality"] = can["quality"][-1] if want["quality"] is None else want["quality"]
+        want["quality"] = (can["quality"] or [None])[-1] if want["quality"] is None else want["quality"]
         need(low <= want["seconds"] <= high, "%s makes clips of %g to %g seconds" % (m.LABEL, low, high))
-        need(want["quality"] in can["quality"], "%s makes clips in: %s" % (m.LABEL, ", ".join(can["quality"])))
         need(not want["end"] or can["last_frame"], "%s can't end a clip on a picture" % m.LABEL)
         need(len(want["pictures"]) <= can["references"], "%s takes %d pictures at most" % (m.LABEL, can["references"]))
     for p in want["pictures"] + [x for x in (want["start"], want["end"]) if x]:
@@ -196,6 +199,10 @@ def send(a):
     need(len(a.rest) == 2, "name the prompt's file and the file to make. See: frame send --help")
     need(a.maker != "hand", "by hand there is nothing to send. Take the prompt and the pictures to the other AI")
     m = maker(a.maker)
+    if a.film and a.rest[1].lower().endswith(".mp4"):             # a clip's own --quality wins. Pictures have none of a film's
+        need(re.match(r"[a-z0-9][a-z0-9-]*$", a.film), "a film's name is small letters, numbers and dashes")
+        kept = load(os.path.join("stories", a.film, "project.json"), "film called %s" % a.film).get("quality")
+        a.quality = kept if a.quality is None else a.quality
     need(os.path.isfile(a.rest[0]), "there is no prompt at %s" % a.rest[0])
     with open(a.rest[0], encoding="utf-8") as f:
         want = {"prompt": f.read().strip(), "shape": "16:9" if a.shape is None else a.shape, "pictures": a.pictures, "start": a.start, "end": a.end, "seconds": a.seconds, "quality": a.quality}
@@ -213,7 +220,7 @@ def near(shape, shapes):
 def make(a):
     """The open step of a request, from its own prompt. The request is read again for every one, because the person can change it meanwhile."""
     need(len(a.rest) == 1, "name one request. See: frame make --help")
-    need(not (a.pictures or a.start or a.end or a.seconds is not None or a.shape is not None), "the request already says what to make. Those are for frame send")
+    need(not (a.pictures or a.start or a.end or a.seconds is not None or a.shape is not None or a.film), "the request already says what to make. Those are for frame send")
     need(1 <= a.count <= MOST, "--count is 1 to %d" % MOST)
     j = Job(a.rest[0]).open()
     stage = j.stage()
@@ -227,11 +234,11 @@ def make(a):
     base = {"format": FORMAT, "request": j.name, "step": stage, "maker": a.maker}
     if a.maker == "hand":
         return dict(base, ok=True, sent=False, by_hand={"prompt": prompt, "prompt_file": j.prompt_path(stage), "attach": [start] if start else [], "shape": j.ask["shape"],
-                                                         **({"seconds": j.ask["seconds"]} if start else {}), "then": "frame add %s FILE --maker NAME" % j.name})
+                                                         **({"seconds": j.ask["seconds"]} if start else {}), **({"quality": a.quality} if a.quality else {}), "then": "frame add %s FILE --maker NAME" % j.name})
     m = maker(a.maker)
     can = m.CAN.get("clip" if start else "picture")
     need(can, "%s can't do this step" % m.LABEL)
-    want = {"prompt": prompt, "shape": near(j.ask["shape"], can["shapes"]), "pictures": [], "start": start, "end": None, "seconds": None, "quality": a.quality if start else None}
+    want = {"prompt": prompt, "shape": near(j.ask["shape"], can["shapes"]), "pictures": [], "start": start, "end": None, "seconds": None, "quality": a.quality}
     notes = ["%s can't make %s, so these are %s" % (m.LABEL, j.ask["shape"], want["shape"])] if want["shape"] != j.ask["shape"] else []
     if start:
         want["seconds"] = min(max(math.ceil(j.ask["seconds"]), can["seconds"][0]), can["seconds"][1])
@@ -275,7 +282,7 @@ def tell(do, d):
         return
     if d.get("by_hand"):
         h = d["by_hand"]
-        print("Take this to the other AI, in %s%s:\n\n%s\n\nAttach: %s\nThen: %s" % (h["shape"], ", %g seconds" % h["seconds"] if "seconds" in h else "", h["prompt"], ", ".join(h["attach"]) or "nothing", h["then"]))
+        print("Take this to the other AI, in %s%s%s:\n\n%s\n\nAttach: %s\nThen: %s" % (h["shape"], ", %g seconds" % h["seconds"] if "seconds" in h else "", ", " + h["quality"] if "quality" in h else "", h["prompt"], ", ".join(h["attach"]) or "nothing", h["then"]))
         return
     if d.get("versions"):
         print("ok      added %s" % ", ".join(d["versions"]))
@@ -303,6 +310,7 @@ def main(do, argv):
     p.add_argument("--end")
     p.add_argument("--seconds", type=int)
     p.add_argument("--quality")
+    p.add_argument("--film")
     a = p.parse_args(argv)
     try:
         with contextlib.redirect_stdout(sys.stderr if a.json else sys.stdout):      # with --json, only the object goes out

@@ -17,6 +17,11 @@ def same(studio, n, name="kite"):
     finally:
         studio.tool = real
     asked.append(r["do"])
+    for f, mark in ((r["picture"], r["picture_sha"]), ((r["finished"] or {}).get("file"), (r["finished"] or {}).get("sha"))) if r["who"] != "broken" else ():
+        if (f and tell.sha(os.path.join(studio.ROOT, f))) != mark:
+            wrong.append(("the sha of %s" % f, r))
+    if n["finished"] and not (r["finished"] and r["finished"]["current"]):
+        wrong.append(("a finished film isn't named", r))
     late.extend(r.get("not_checked", ["broken"]))
     want = (n.get("step"), "done" if n["finished"] else "waiting" if n["needs_the_person"] else "working")
     got = (r["step"], "working" if r["do"] == "make" else r["who"])        # for 'make' the person is asked first, which next says in its guide

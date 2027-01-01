@@ -152,6 +152,26 @@ with tempfile.TemporaryDirectory() as d:
     w = s[0]["want"] if s else {}
     say(c == 0 and o["did"] == "clip" and (w["duration"], w["resolution_name"]) == (4, "720p") and w["first_frame"].endswith("start.png") and w["last_frame"].endswith("end.png") and o["seconds"] > 0.5, "a clip starts and ends on the pictures given", (o, w, e))
 
+    # ---- quality
+    c, o, s, e = go(do="makers")
+    g = {m["id"]: m["can"] for m in o["makers"]}
+    say(g["grok"]["picture"]["quality"] == [] == g["grok"]["change"]["quality"] and g["grok"]["clip"]["quality"] == ["480p", "720p"] and g["hand"]["clip"]["quality"] is None, "each job says what quality there is, or that there is none", g)
+    c, o, s, e = go("p.txt", "no.png", "--quality", "720p", *yes)
+    say(c == 1 and not s and "no quality to choose for a picture" in o["why"], "a quality Grok doesn't have for pictures is refused, not ignored", o)
+    c, o, s, e = go("p.txt", "no.png", "--with", "made.jpg", "--quality", "720p", *yes)
+    say(c == 1 and not s and "for a change to a picture" in o["why"], "nor for changing one", o)
+    c, o, s, e = go("p.txt", "no.mp4", "--start", "made.jpg", "--quality", "4k", *yes)
+    say(c == 1 and not s and "480p, 720p" in o["why"], "nor one it doesn't have for clips", o)
+    os.makedirs("stories/kite")
+    for had, more, want in (("480p", [], "480p"), ("480p", ["--quality", "720p"], "720p"), (None, [], "720p")):
+        json.dump({"quality": had}, open("stories/kite/project.json", "w"))
+        c, o, s, e = go("p.txt", "q%s%d.mp4" % (had, len(more)), "--start", "made.jpg", "--film", "kite", *more, *yes)
+        say(c == 0 and s[0]["want"]["resolution_name"] == want, "a film with %s, and %s: %s" % (had, more or "nothing else", want), (o, e))
+    c, o, s, e = go("p.txt", "q.png", "--film", "kite", *yes)
+    say(c == 0, "a film's picture isn't stopped by its clips' quality", o)
+    c, o, s, e = go("p.txt", "no.mp4", "--start", "made.jpg", "--film", "nobody", *yes)
+    say(c == 1 and not s and "nobody" in o["why"], "a film that isn't there stops it", o)
+
     # ---- things Grok does wrong, after the send
     c, o, s, e = go("p.txt", "x.png", *yes, changed={"prompt": "A nicer mug"})
     say(c == 0 and o["word_for_word"] is False, "a prompt Grok rewrote is reported", o)
@@ -187,6 +207,8 @@ with tempfile.TemporaryDirectory() as d:
     say(c == 0 and not o["sent"] and "red mug" in o["by_hand"]["prompt"] and not s, "by hand gives the words, and sends nothing", (o, e))
     c, o, s, e = go("mug", "--maker", "grok", "--count", "3", do="make")
     say(c == 1 and not o["sent"] and not s, "a request needs a yes too", o)
+    c, o, s, e = go("mug", "--maker", "grok", "--quality", "720p", *yes, do="make")
+    say(c == 1 and not s and "no quality to choose" in o["why"], "a request's picture can't be given a quality Grok doesn't have either", o)
     c, o, s, e = go("mug", "--maker", "grok", "--count", "3", *yes, do="make", many=many)
     v = json.load(open(st))["versions"]
     say(c == 0 and o["versions"] == ["v1", "v2", "v3"] and len(s) == 3 and all(x["maker"] == "grok" for x in v.values()), "three are made with one yes, and each remembers its maker", (o, e))

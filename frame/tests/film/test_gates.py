@@ -197,6 +197,21 @@ with tempfile.TemporaryDirectory() as d:
     sheets.passing(d, "kite", V, start=B)
     say(take("2", V)[1] == 0 and not yes(V)[1] and now()["step"] == "edit", "with a passing sheet the clip is kept and approved", now())
 
+    # one quality for all its clips
+    go("quality", "kite", "480p")
+    say(read(S + "project.json")["quality"] == "480p" and "480p" in go("quality", "kite")[0], "a film keeps one quality")
+    say("one word" in str(go("quality", "kite", "very good")[1]) and read(S + "project.json")["quality"] == "480p", "nonsense isn't kept")
+    say("one word" in str(go("new", "bad", "--style", "anime", "--quality", "very good")[1]) and not os.path.exists(os.path.join(d, "stories", "bad")), "a film isn't started with one either, and leaves nothing behind")
+    go("new", "plain", "--style", "anime", "--quality", "none")
+    say(read(os.path.join(d, "stories", "plain", "project.json"))["quality"] is None, "none means none from the start too")
+    shutil.rmtree(os.path.join(d, "stories", "plain"))
+    good_clip = read(S + "shots.json")
+    put("stories/kite/shots.json", dict(good_clip, **{"2": {k: v for k, v in good_clip["2"].items() if k not in ("clip", "takes")}}))
+    say("made in 480p" in now()["do"], "and next says it when a clip is made", now())
+    put("stories/kite/shots.json", good_clip)
+    go("quality", "kite", "none")
+    say(read(S + "project.json")["quality"] is None, "and it can be taken off")
+
     # for other programs
     import tell
     before = agree.files(d)
@@ -230,7 +245,7 @@ with tempfile.TemporaryDirectory() as d:
     say("so it can be checked" in str(yes("assets/x.gif")[1]), "a picture in a format nothing can check isn't approved")
     good = read(S + "project.json")
     for name, change, want in (("seconds with one number", {"seconds": "60"}, 'like "60:80"'), ("seconds as a number", {"seconds": 60}, 'like "60:80"'), ("seconds the wrong way round", {"seconds": "80:60"}, 'like "60:80"'),
-                               ("no seconds", {"seconds": None}, 'like "60:80"'), ("a pace in words", {"pace": "slow"}, "pace"), ("no title", {"title": None}, "title")):
+                               ("no seconds", {"seconds": None}, 'like "60:80"'), ("a pace in words", {"pace": "slow"}, "pace"), ("no title", {"title": None}, "title"), ("a quality that is a number", {"quality": 720}, "quality")):
         put("stories/kite/project.json", dict(good, **change))
         said = [str(go(c, "kite")[1]) for c in ("next", "check", "status")]
         say(all(s.startswith("Stopped: stories/kite/project.json") and want in s for s in said), "%s is named, not a crash" % name, said)

@@ -77,7 +77,9 @@ def job_row(name):
     stills = [k for k in j.versions("still") if k not in j.state["rejected"] and os.path.isfile(j.path(k))]
     a = j.state["approved"].get("still")
     face = a["version"] if a and a["version"] in stills else j.best("still") or (stills[-1] if stills else None)
-    return j, {"type": j.ask["kind"], "who": WHO[who], "step": stage, "do": do, "picture": j.path(face) if face else None, "not_checked": []}
+    done, out = j.state.get("done"), j.result()
+    return j, {"type": j.ask["kind"], "who": WHO[who], "step": stage, "do": do, "picture": j.path(face) if face else None, "picture_sha": j.state["versions"][face]["sha"] if face else None,
+               "finished": {"file": out, "sha": done["sha"], "current": do == "done"} if done and os.path.isfile(out) else None, "not_checked": []}
 
 
 def request(name):
@@ -95,12 +97,14 @@ def request(name):
                      for k, v in st["versions"].items()]
     d["best"] = j.best(now or j.stages()[-1])
     d["approvals"] = [{"stage": s, "version": x["version"], "sha": st["versions"][x["version"]]["sha"], "words": x["words"], "accepted": x["accepted"], "current": j.whole(x["version"])} for s, x in st["approved"].items()]
-    done, out = st.get("done"), j.result()
-    d["finished"] = {"file": out, "sha": done["sha"], "current": d["do"] == "done"} if done and os.path.isfile(out) else None
     return d
 
 
 # ---------------------------------------------------------------- a film
+
+def mark(s, f):
+    return sha(s.full(f)) if f and os.path.isfile(s.full(f)) else None
+
 
 def film_row(name, quick=True):
     s = studio()
@@ -111,30 +115,29 @@ def film_row(name, quick=True):
     shots = [(n, p.shots.get(n, {})) for n, _ in p.script_shots()]
     faces = [x["picture"] for _, x in shots if x.get("picture")] + re.findall(r"`([^`\s]+\.(?:png|jpe?g|webp))`", s.text_of(p.at("look.md")))
     face = next((f for f in faces if os.path.isfile(s.full(f))), None)
-    row = {"type": "film", "who": WHO[who], "step": step, "do": do, "picture": face, "not_checked": sorted(set(p.late))}
+    row = {"type": "film", "who": WHO[who], "step": step, "do": do, "picture": face, "picture_sha": mark(s, face),
+           "finished": {"file": p.film, "sha": mark(s, p.film), "current": not step} if mark(s, p.film) else None, "not_checked": sorted(set(p.late))}
     return (s, p, shots, shot, file, faults, notes), row
 
 
 def film(name, quick):
     (s, p, shots, shot, file, faults, notes), d = film_row(name, quick)
     now = s.NAMES.index(d["step"]) if d["step"] else len(s.STEPS)
-    mark = lambda f: sha(s.full(f)) if f and os.path.isfile(s.full(f)) else None
 
     def made(x, k):
         f = x.get(k)
         if not f:
             return None
-        ok = p.approved(f) if mark(f) else "%s is gone" % f
-        ready = p.not_ready(f) if mark(f) and ok is not True else None
-        return {"file": f, "sha": mark(f), "approved": ok is True, "why_not": None if ok is True else ready[1] if ready else ok,
+        ok = p.approved(f) if mark(s, f) else "%s is gone" % f
+        ready = p.not_ready(f) if mark(s, f) and ok is not True else None
+        return {"file": f, "sha": mark(s, f), "approved": ok is True, "why_not": None if ok is True else ready[1] if ready else ok,
                 "found": p.found(f, ("MISS", "can't")), "unsure": p.found(f, ("UNSURE",))}
-    d["film"] = {k: p.d[k] for k in ("title", "kind", "style", "seconds", "format")}
+    d["film"] = {k: p.d.get(k) for k in ("title", "kind", "style", "seconds", "format", "quality")}
     d["steps"] = [{"name": n, "number": i + 1, "goal": goal, "state": "done" if i < now else "open" if i == now else "later"} for i, (n, _, goal) in enumerate(s.STEPS)]
-    d.update(missing=faults, notes=[re.sub(r"^Note: ", "", x) for x in notes], asks={"shot": shot, "file": file, "sha": mark(file)} if file or shot else None)
+    d.update(missing=faults, notes=[re.sub(r"^Note: ", "", x) for x in notes], asks={"shot": shot, "file": file, "sha": mark(s, file)} if file or shot else None)
     d["shots"] = [{"shot": n, "route": x.get("route"), "picture": made(x, "picture"), "clip": made(x, "clip"),
                    "tries": [{k: t.get(k) for k in ("kind", "file", "tool", "result", "why", "date")} for t in x.get("takes", [])]} for n, x in shots]
     d["approvals"] = [{"thing": k, "words": a["words"], "date": a.get("date"), "files": a["files"], "accepted": a.get("even_so", []),
                        "current": p.approved(k, p.files(k) if k in s.NAMES else None) is True} for k, a in p.ok.items()]
-    d["finished"] = {"file": p.film, "sha": mark(p.film), "current": not d["step"]} if mark(p.film) else None
     d["not_checked"] = sorted(set(p.late))
     return d

@@ -11,6 +11,7 @@
   frame film plan NAME SHOT --route clip --scene previz/scenes/X.json --layout previz/layouts/X.png --why "..."
                                                     how a shot will be made. Also how to change the plan after two rejections
   frame film take NAME SHOT FILE --result kept|rejected --why "..."  record one generated picture or clip
+  frame film quality NAME [480p|720p|none]   the quality all its clips are made in. One clip can still have its own
   frame film cut NAME                        join, mix and export the film from its edit list
 
 Kinds: trailer, short, episode, advert, test. Styles: anime, painted, 3d, realistic. Formats: see formats.json, beside this file.
@@ -145,6 +146,8 @@ def settings(path):
         stop("%s, seconds: it's the shortest and longest the film may be, like \"60:80\", not %s" % (where, json.dumps(d.get("seconds"))))
     if isinstance(d.get("pace"), bool) or not isinstance(d.get("pace"), (int, float)):
         stop("%s, pace: it's how many words are said in a second, like 3, not %s" % (where, json.dumps(d.get("pace"))))
+    if d.get("quality") is not None and not (isinstance(d["quality"], str) and re.fullmatch(r"\w{1,12}", d["quality"])):
+        stop("%s, quality: it's one word, like \"720p\", not %s" % (where, json.dumps(d["quality"])))
     return d
 
 
@@ -602,7 +605,8 @@ def how(p, step, faults):
                 if what == "clip":
                     run = ["frame tool film clip %s --style %s" % (f, p.d["style"]), "frame tool lip_check %s   (only if somebody talks in it. It can't find some drawn faces)" % f] + run
             return "Shot %s: %s" % (n, do), run, "references/film/planning-files.md, part 4" if kind == "reality" else guide
-        return "Make Shot %s's %s, and save the one you keep as %s. Record every try, good or bad." % (n, what, p.target(n, what)), [
+        size = " This film's clips are made in %s." % p.d["quality"] if what == "clip" and p.d.get("quality") else ""
+        return "Make Shot %s's %s, and save the one you keep as %s. Record every try, good or bad.%s" % (n, what, p.target(n, what), size), [
             "%s take %s %s FILE --result kept --why \"...\"" % (me, p.name, n)], guide + ", then references/film/asking-for-%s" % ("pictures.md" if what == "picture" else "clips.md")
     if step == "edit":
         return "Write %s, then make the film. Fix what it says: %s" % (p.rel("edit.json"), first), ["frame tool film match %s" % p.rel("edit.json"), "%s cut %s" % (me, p.name)], guide
@@ -804,7 +808,15 @@ def plan(p, a):
     return 0
 
 
+def one_quality(word):
+    """The word to keep, or None for 'none'."""
+    if word is not None and not re.fullmatch(r"\w{1,12}", word):
+        stop("a quality is one word, like 720p. What an AI can make: frame makers --json")
+    return None if word == "none" else word
+
+
 def new(a):
+    a.quality = one_quality(a.quality)
     if not re.match(r"[a-z0-9][a-z0-9-]*$", a.name):
         stop("a project's name is small letters, numbers and dashes")
     d = full("stories", a.name)
@@ -823,10 +835,19 @@ def new(a):
             kept += [f] if os.path.exists(os.path.join(d, f)) else []
             if f not in kept:
                 shutil.copyfile(os.path.join(HERE, "template", f), os.path.join(d, f))
-    save(os.path.join(d, "project.json"), {"title": a.title or a.name.replace("-", " ").title(), "kind": a.kind, "style": a.style, "seconds": secs, "format": a.format, "pace": a.pace,
+    save(os.path.join(d, "project.json"), {"title": a.title or a.name.replace("-", " ").title(), "kind": a.kind, "style": a.style, "seconds": secs, "format": a.format, "pace": a.pace, "quality": a.quality,
                                            "voices": {}, "rough_cut": [], "release": {"realistic": None, "labelled": None, "rights": "", "credits": ""}})
     print("ok    stories/%s is ready%s" % (a.name, ". Kept what was already there: " + ", ".join(kept) if kept else ""))
     return next_(Project(a.name), False)
+
+
+def quality(p, word):
+    """Shows or sets the one quality all the film's clips are made in. What is already made stays as it is."""
+    if word is not None:
+        p.d["quality"] = one_quality(word)
+        save(p.at("project.json"), p.d)
+    print("ok    %s" % ("clips are made in %s" % p.d["quality"] if p.d.get("quality") else "no quality is chosen, so each clip is made in the best the AI offers"))
+    return 0
 
 
 def doctor():
@@ -847,11 +868,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="what", required=True)
     sub.add_parser("doctor")
-    for k in ("next", "status", "check", "cut", "approve", "take", "plan", "new"):
+    for k in ("next", "status", "check", "cut", "approve", "take", "plan", "new", "quality"):
         s = sub.add_parser(k)
         s.add_argument("name")
         if k == "next":
             s.add_argument("--json", action="store_true")
+        if k == "quality":
+            s.add_argument("word", nargs="?")
         if k == "check":
             s.add_argument("file", nargs="?")
         if k == "approve":
@@ -879,6 +902,7 @@ def main(argv=None):
             s.add_argument("--seconds")
             s.add_argument("--format", default="youtube")
             s.add_argument("--pace", type=float, default=3)
+            s.add_argument("--quality")
     a = ap.parse_args(argv)
     if a.what == "doctor":
         return doctor()
@@ -891,7 +915,7 @@ def main(argv=None):
         ok, said = tool("film.py", "cut", p.rel("edit.json"), p.film)
         print(said)
         return not ok
-    return {"next": lambda: next_(p, a.json), "status": lambda: status(p), "check": lambda: check_file(p, a.file) if a.file else check(p), "approve": lambda: approve(p, a.thing, a.words, a.even_so, a.sha), "take": lambda: take(p, a), "plan": lambda: plan(p, a)}[a.what]()
+    return {"next": lambda: next_(p, a.json), "status": lambda: status(p), "check": lambda: check_file(p, a.file) if a.file else check(p), "approve": lambda: approve(p, a.thing, a.words, a.even_so, a.sha), "take": lambda: take(p, a), "plan": lambda: plan(p, a), "quality": lambda: quality(p, a.word)}[a.what]()
 
 
 if __name__ == "__main__":

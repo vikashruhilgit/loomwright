@@ -2,6 +2,7 @@
 """Every rule Frame relies on, tried on pictures and clips drawn here. Nothing is sent or downloaded."""
 import contextlib
 import io
+import hashlib
 import json
 import os
 import subprocess
@@ -266,6 +267,14 @@ with tempfile.TemporaryDirectory() as d:
     c, t = go("status", "--json")
     rows = {r["name"]: r for r in json.loads(t)["projects"]}
     say(c == 0 and rows["wave"]["type"] == "gif" and rows["wave"]["who"] == "done" and os.path.isfile(rows["wave"]["picture"]) and rows["wave"]["changed"].endswith("Z"), "status as JSON has a picture and the last change", t)
+    w, hashed = rows["wave"], lambda f: hashlib.sha256(open(f, "rb").read()).hexdigest()
+    say(w["finished"] == {"file": "frame-work/wave/result.gif", "sha": hashed("frame-work/wave/result.gif"), "current": True} and w["picture_sha"] == hashed(w["picture"]), "and names the finished file, with the sha of both", w)
+    say(rows["mug"]["finished"] is None or rows["mug"]["finished"]["file"].startswith("frame-work/mug/"), "each project has its own finished file", rows["mug"])
+    kept = open(w["picture"], "rb").read()
+    open(w["picture"], "ab").write(b"x")
+    w = {r["name"]: r for r in json.loads(go("status", "--json")[1])["projects"]}["wave"]
+    say(w["picture_sha"] == hashlib.sha256(kept).hexdigest() != hashed(w["picture"]), "a picture swapped behind Frame's back doesn't match its sha", w)
+    open(w["picture"], "wb").write(kept)
     say(rows["torn"]["who"] == "broken" and rows["torn"]["error"], "a broken request is an entry with an error", t)
     c, t = go("show", "wave", "--json")
     s = json.loads(t)
