@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   # Three jobs (iq02 T08). Branch protection requires the context `ci`, so exactly ONE job is named
-  # `ci`: the aggregator at the end. `static` runs every gate step, `selvedge` the sibling plugin's; `suite` shards the self-test suite
+  # `ci`: the aggregator at the end. `static` runs every gate step, `selvedge` and `frame` those sibling plugins'; `suite` shards the self-test suite
   # over a matrix. A job skipped because a `needs:` failed reports `skipped`, which a required check
   # treats as passing — so `ci` runs with `if: always()` and fails unless every needed job succeeded.
   static:
@@ -343,6 +343,46 @@ jobs:
         if: steps.scope.outputs.run != 'false'
         run: bash selvedge/tests/run.sh
 
+  frame:
+    runs-on: ubuntu-latest
+    # Under a minute of tests plus the installs. 15 is a backstop for a hung test.
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2  # as in the selvedge job: the next step diffs the PR merge commit and main
+
+      # Runs only when something under frame/ changed, on a PR and on a push to main alike. A diff that
+      # can't be read or is empty, or a push of several commits (depth 2 can't show them all), runs them.
+      - name: Decide whether the frame tests are needed
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          run=true
+          if [ "$EVENT" = pull_request ] || [ "$(git rev-parse HEAD^1)" = "$BEFORE" ]; then
+            if files="$(git diff --no-renames --name-only HEAD^1 HEAD)" && [ -n "$files" ]; then
+              grep -q '^frame/' <<<"$files" || run=false
+            fi
+          fi
+          echo "frame tests needed: $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+      - name: Install what frame needs
+        if: steps.scope.outputs.run != 'false'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg
+          python3 -m venv "$RUNNER_TEMP/frame-venv"
+          "$RUNNER_TEMP/frame-venv/bin/pip" install -q numpy opencv-python-headless
+          echo "$RUNNER_TEMP/frame-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Check the frame plugin (its own release gate and tests)
+        if: steps.scope.outputs.run != 'false'
+        run: bash frame/tests/run.sh
+
   suite:
     runs-on: ubuntu-latest
     # Each of the six shards is ~1/6 of the suite's weight (the total is the sum of
@@ -392,7 +432,7 @@ jobs:
   # manifest, a test missing from or duplicated across the manifests (against the runner's own
   # `--list`), or any non-zero rc.
   ci:
-    needs: [static, selvedge, suite]
+    needs: [static, selvedge, frame, suite]
     if: always()
     runs-on: ubuntu-latest
     # Checkout + artifact download + a list compare: under a minute. 10 is the backstop.
@@ -408,10 +448,11 @@ jobs:
           pattern: self-test-manifest-*
           path: ${{ runner.temp }}/manifests
 
-      - name: Aggregate static, selvedge + every shard (fails closed)
+      - name: Aggregate static, selvedge, frame + every shard (fails closed)
         env:
           STATIC_RESULT: ${{ needs.static.result }}
           SELVEDGE_RESULT: ${{ needs.selvedge.result }}
+          FRAME_RESULT: ${{ needs.frame.result }}
           SUITE_RESULT: ${{ needs.suite.result }}
           MDIR: ${{ runner.temp }}/manifests
           SHARDS: "6"
@@ -420,6 +461,7 @@ jobs:
           bad=0
           [ "$STATIC_RESULT" = success ] || { echo "::error::job static: $STATIC_RESULT"; bad=1; }
           [ "$SELVEDGE_RESULT" = success ] || { echo "::error::job selvedge: $SELVEDGE_RESULT"; bad=1; }
+          [ "$FRAME_RESULT" = success ] || { echo "::error::job frame: $FRAME_RESULT"; bad=1; }
           [ "$SUITE_RESULT" = success ] || { echo "::error::job suite: $SUITE_RESULT"; bad=1; }
           : > "$RUNNER_TEMP/ran.tsv"
           for k in $(seq 1 "$SHARDS"); do

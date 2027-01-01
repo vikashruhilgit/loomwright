@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Frame: pictures, clips and GIFs that match what the person asked for.
+
+  frame doctor                                is everything installed?
+  frame new NAME photo|gif|clip --words "what the person asked for"
+  frame next [NAME]                           the one thing to do now
+  frame list NAME                             the request as a list, to show the person
+  frame agree NAME --words "their yes"
+  frame prompt NAME                           does the prompt ask for everything on the list?
+  frame add NAME FILE                         keep a version the tool made
+  frame brief NAME                            what to give a fresh viewer
+  frame judge NAME ANSWER.json                keep the viewer's answers
+  frame sheet NAME                            every version side by side
+  frame fix NAME v2 EDITED --for m3 --box l,t,w,h      take only the change, in pixels, and leave the rest alone
+  frame approve NAME v3 --words "their yes" [--even-so]
+  frame reject NAME v1 --why "..."
+  frame reopen NAME still|move --why "..."
+  frame finish NAME                           save the finished file
+  frame status                                every request and where it stands
+
+On any file, without a request:
+  frame same OLD NEW [--box l,t,w,h]          what changed between two pictures?
+  frame clip FILE [--still PICTURE] [--camera moves]
+  frame loop CLIP OUT.gif|OUT.mp4 [--least 1] [--most 6] [--way auto|cut|blend|bounce] [--width 640] [--mb 5]
+
+LOOK means a person should look. UNSURE means it couldn't be checked. Neither is a pass.
+"""
+import argparse
+import os
+import shutil
+import sys
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.realpath(__file__))), "lib"))
+
+
+def doctor():
+    bad = 0
+    for what, ok, how in (
+            ("Python 3.9 or newer", sys.version_info >= (3, 9), "install a newer Python"),
+            ("numpy", has("numpy"), "pip3 install numpy"),
+            ("opencv", has("cv2"), "pip3 install opencv-python"),
+            ("ffmpeg", bool(shutil.which("ffmpeg")), "install ffmpeg, such as: brew install ffmpeg"),
+            ("ffprobe", bool(shutil.which("ffprobe")), "it comes with ffmpeg")):
+        print("%-7s %s%s" % ("ok" if ok else "MISSING", what, "" if ok else ". To get it: " + how))
+        bad += not ok
+    face = sys.platform == "darwin" and shutil.which("xcrun")
+    print("%-7s %s" % ("ok" if face else "without", "face check in clips" + ("" if face else ": needs a Mac with Apple's developer tools. Everything else works")))
+    return int(bad > 0)
+
+
+def has(name):
+    try:
+        __import__(name)
+        return True
+    except ImportError:
+        return False
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog="frame", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("do", choices="doctor new next list agree prompt add brief judge sheet fix approve reject reopen finish status same clip loop".split())
+    p.add_argument("rest", nargs="*")
+    for f in ("words", "why", "note", "still"):
+        p.add_argument("--" + f, default="")
+    p.add_argument("--for", dest="aim", default="")
+    p.add_argument("--box", action="append", default=[])
+    p.add_argument("--camera", choices=["still", "moves"], default="still")
+    p.add_argument("--way", choices=["auto", "cut", "blend", "bounce"], default="auto")
+    p.add_argument("--least", type=float, default=1.0)
+    p.add_argument("--most", type=float, default=6.0)
+    p.add_argument("--width", type=int, default=640)
+    p.add_argument("--mb", type=float, default=5.0)
+    p.add_argument("--even-so", action="store_true")
+    a = p.parse_args(argv)
+    if a.do == "doctor":
+        return doctor()
+    if not (has("numpy") and has("cv2")):
+        print("Something is missing. Run: frame doctor", file=sys.stderr)
+        return 2
+    import clips
+    import job
+    import pics
+    from common import Stop, need, say
+    count = {"new": 2, "add": 2, "judge": 2, "fix": 3, "approve": 2, "reject": 2, "reopen": 2, "same": 2, "loop": 2, "status": 0}.get(a.do, 1)
+    try:
+        if a.do == "next" and not a.rest:
+            a.rest = job.all_jobs()
+            need(a.rest, "there is no request yet. Start one with: frame new")
+            need(len(a.rest) == 1, "which one? " + ", ".join(a.rest))
+        need(len(a.rest) == count, "'%s' takes %d name%s. See: frame --help" % (a.do, count, "" if count == 1 else "s"))
+        if a.do == "same":
+            return int(pics.compare(*a.rest, a.box) > 0)
+        if a.do == "clip":
+            return int(bool(clips.steady(a.rest[0], a.still or None, a.camera)))
+        if a.do == "loop":
+            return int(not clips.loop(*a.rest, a.least, a.most, a.way, a.width, a.mb))
+        if a.do == "status":
+            for n in job.all_jobs():
+                who, what = job.Job(n).open().next()
+                print("%-20s %-7s %s" % (n, {"you": "working", "person": "waiting", "done": "done"}[who], what.split("\n")[0]))
+            return 0
+        j = job.Job(a.rest[0])
+        if a.do == "new":
+            j.new(a.rest[1], a.words)
+            j.open()
+        else:
+            j.open()
+        if a.do in ("new", "next"):
+            who, what = j.next()
+            print({"you": "DO THIS", "person": "ASK THE PERSON", "done": "DONE"}[who] + "\n" + what)
+        elif a.do == "list":
+            need(not j.faults(), "the list has gaps: " + "; ".join(j.faults()))
+            j.listing()
+        elif a.do == "agree":
+            j.agree(a.words)
+            say("ok", "agreed")
+        elif a.do == "prompt":
+            bad, look = j.prompt_faults(j.stage() or j.stages()[-1])
+            for t in bad:
+                say("FIX", t)
+            for t in look:
+                say("LOOK", t)
+            if not bad:
+                say("ok", "it asks for everything on the list")
+            return int(bool(bad))
+        elif a.do == "add":
+            j.add(a.rest[1], a.note)
+        elif a.do == "brief":
+            j.brief()
+        elif a.do == "judge":
+            j.judge(a.rest[1])
+        elif a.do == "sheet":
+            print(j.sheet())
+        elif a.do == "fix":
+            j.fix(a.rest[1], a.rest[2], a.box, a.aim)
+        elif a.do == "approve":
+            j.approve(a.rest[1], a.words, a.even_so)
+            say("ok", "%s is approved" % a.rest[1])
+        elif a.do == "reject":
+            j.reject(a.rest[1], a.why)
+            say("ok", "%s is out" % a.rest[1])
+        elif a.do == "reopen":
+            j.reopen(a.rest[1], a.why)
+            say("ok", "%s is open again" % a.rest[1])
+        elif a.do == "finish":
+            return int(not j.finish())
+        return 0
+    except Stop as e:
+        print("Stopped: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

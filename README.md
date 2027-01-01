@@ -140,6 +140,16 @@ When you run `/automate --parallel`, the sibling **loomwright-lanes** plugin add
 
 It is optional and holds no state: it reads `lane-status --json` / `lane-feed` and answers only through `lane-answer`, so the lanes run identically without it (`lane-status --watch` is the plain view). Details: [`loomwright-lanes/README.md`](loomwright-lanes/README.md).
 
+### Optional: pictures, clips and GIFs
+
+The sibling **frame** plugin turns a plain request into the picture, short clip or GIF you asked for, using any image or video tool you already have. It writes the request down as a list, checks every version against it, and fixes one thing at a time.
+
+```
+/plugin install frame@atelier
+```
+
+Then `/frame:make a red mug on a wooden table in morning light`. It works without Loomwright. Details: [`frame/README.md`](frame/README.md).
+
 ---
 
 ### Ways to run

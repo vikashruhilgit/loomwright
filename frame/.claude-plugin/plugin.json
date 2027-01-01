@@ -1,0 +1,10 @@
+{
+  "name": "frame",
+  "version": "0.1.0",
+  "description": "Frame turns plain words into the picture, clip or GIF a person asked for. It writes the request down as a short list, prepares the prompt, has a fresh viewer compare every version with the list, and fixes one thing at a time while leaving every other pixel alone. Clips are checked for jumps, flicker, drifting faces and camera movement, and loops are joined smoothly. It works with any image or video tool and sends nothing on its own.",
+  "author": {
+    "name": "vikash ruhil"
+  },
+  "license": "LicenseRef-PolyForm-Shield-1.0.0",
+  "keywords": ["images", "video", "gif", "animation", "prompts", "review"]
+}

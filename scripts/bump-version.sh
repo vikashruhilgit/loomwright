@@ -136,7 +136,7 @@ CAP_BASELINE="loomwright/docs/CAPABILITY_BASELINE.json"   # read-only: the scan 
 FRAG_DIR="changelog.d"
 # Sibling plugin dirs that release on their own (own plugin.json version + own CHANGELOG.md, D19):
 # --check's SCOPE rule (header) keeps a branch touching only these out of loomwright's release.
-SELF_RELEASING_PLUGINS="selvedge"
+SELF_RELEASING_PLUGINS="selvedge frame"
 VALIDATORS="${BUMP_VERSION_VALIDATORS:-scripts/validate-version.sh:scripts/check-doc-currency.sh}"
 # The CHANGELOG entry shape: `**vX.Y.Z — <headline>:** <body>` (the dash is U+2014).
 ENTRY_RE='^\*\*v[0-9]+\.[0-9]+\.[0-9]+ — '
