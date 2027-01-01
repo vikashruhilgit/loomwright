@@ -20,7 +20,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Three jobs (iq02 T08). Branch protection requires the context `ci`, so exactly ONE job is named
+  # Decides, once, what a change needs. `frame`: something under frame/ changed, so its tests run.
+  # `only_frame`: nothing else changed (its own marketplace entry aside), so the suite runs just its
+  # `# run-self-tests: early` tests, the ones that read every file in the repo. A diff that can't be
+  # read or is empty, or a push of several commits (depth 2 can't show them all), runs everything.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      frame: ${{ steps.scope.outputs.frame }}
+      only_frame: ${{ steps.scope.outputs.only_frame }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2  # the PR merge commit (or the pushed commit) and its first parent
+      - name: Decide what this change needs
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          frame=true only_frame=false
+          others() { git show "$1:.claude-plugin/marketplace.json" | jq -eS '.plugins |= map(select(.name != "frame"))'; }
+          if [ "$EVENT" = pull_request ] || [ "$(git rev-parse HEAD^1)" = "$BEFORE" ]; then
+            if files="$(git diff --no-renames --name-only HEAD^1 HEAD)" && [ -n "$files" ]; then
+              if ! grep '^frame/' <<<"$files" >/dev/null; then
+                frame=false
+              elif ! grep -vE '^(frame/|\.claude-plugin/marketplace\.json$)' <<<"$files" >/dev/null \
+                  && was="$(others HEAD^1)" && now="$(others HEAD)" && [ "$was" = "$now" ]; then
+                only_frame=true
+              fi
+            fi
+          fi
+          echo "frame=$frame only_frame=$only_frame"
+          { echo "frame=$frame"; echo "only_frame=$only_frame"; } >> "$GITHUB_OUTPUT"
+
+  # Jobs (iq02 T08). Branch protection requires the context `ci`, so exactly ONE job is named
   # `ci`: the aggregator at the end. `static` runs every gate step, `selvedge` and `frame` those sibling plugins'; `suite` shards the self-test suite
   # over a matrix. A job skipped because a `needs:` failed reports `skipped`, which a required check
   # treats as passing — so `ci` runs with `if: always()` and fails unless every needed job succeeded.
@@ -314,6 +350,7 @@ jobs:
   # `bash scripts/<x>.sh` line, so scripts/ci-local.sh derives no local gate from it; run it by hand
   # before a selvedge push. No `|| true`: fail-CLOSED gate, required through the `ci` job below.
   selvedge:
+    needs: scope  # a frame-only change skips these tests too
     runs-on: ubuntu-latest
     # ~6 min (run 52710133548). 20 is a backstop for a hung test.
     timeout-minutes: 20
@@ -340,38 +377,21 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
       - name: Check the selvedge plugin (its own release gate and tests)
-        if: steps.scope.outputs.run != 'false'
+        if: steps.scope.outputs.run != 'false' && needs.scope.outputs.only_frame != 'true'
         run: bash selvedge/tests/run.sh
 
+  # The steps are skipped, never the job: `ci` counts a skipped job as a failure.
   frame:
+    needs: scope
     runs-on: ubuntu-latest
     # Under a minute of tests plus the installs. 15 is a backstop for a hung test.
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2  # as in the selvedge job: the next step diffs the PR merge commit and main
-
-      # Runs only when something under frame/ changed, on a PR and on a push to main alike. A diff that
-      # can't be read or is empty, or a push of several commits (depth 2 can't show them all), runs them.
-      - name: Decide whether the frame tests are needed
-        id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          run=true
-          if [ "$EVENT" = pull_request ] || [ "$(git rev-parse HEAD^1)" = "$BEFORE" ]; then
-            if files="$(git diff --no-renames --name-only HEAD^1 HEAD)" && [ -n "$files" ]; then
-              grep -q '^frame/' <<<"$files" || run=false
-            fi
-          fi
-          echo "frame tests needed: $run"
-          echo "run=$run" >> "$GITHUB_OUTPUT"
 
       - name: Install what frame needs
-        if: steps.scope.outputs.run != 'false'
+        if: needs.scope.outputs.frame != 'false'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq ffmpeg
@@ -380,10 +400,11 @@ jobs:
           echo "$RUNNER_TEMP/frame-venv/bin" >> "$GITHUB_PATH"
 
       - name: Check the frame plugin (its own release gate and tests)
-        if: steps.scope.outputs.run != 'false'
+        if: needs.scope.outputs.frame != 'false'
         run: bash frame/tests/run.sh
 
   suite:
+    needs: scope
     runs-on: ubuntu-latest
     # Each of the six shards is ~1/6 of the suite's weight (the total is the sum of
     # loomwright/scripts/fixtures/self-test-weights.tsv; read it there, never restate it here) with
@@ -416,7 +437,22 @@ jobs:
         env:
           SELF_TEST_MANIFEST: ${{ runner.temp }}/self-test-manifest.tsv
           SELF_TEST_TIMEOUT_STRETCH: 1
+        if: needs.scope.outputs.only_frame != 'true'
         run: bash loomwright/scripts/run-self-tests.sh --shard ${{ matrix.shard }}/6
+
+      - name: Run only the tests that read every file (a frame-only change)
+        if: needs.scope.outputs.only_frame == 'true'
+        env:
+          SELF_TEST_MANIFEST: ${{ runner.temp }}/self-test-manifest.tsv
+          SELF_TEST_TIMEOUT_STRETCH: 1
+        run: |
+          set -euo pipefail
+          : > "$SELF_TEST_MANIFEST"
+          [ "${{ matrix.shard }}" = 1 ] || exit 0
+          mapfile -t all < <(bash loomwright/scripts/run-self-tests.sh --list)
+          mapfile -t early < <(bash loomwright/scripts/run-self-tests.sh --select-marked early "${all[@]}")
+          [ "${#early[@]}" -gt 0 ] || { echo "::error::no early tests found"; exit 1; }
+          bash loomwright/scripts/run-self-tests.sh "${early[@]}"
 
       - name: Upload this shard's result manifest
         if: always()
@@ -432,7 +468,7 @@ jobs:
   # manifest, a test missing from or duplicated across the manifests (against the runner's own
   # `--list`), or any non-zero rc.
   ci:
-    needs: [static, selvedge, frame, suite]
+    needs: [scope, static, selvedge, frame, suite]
     if: always()
     runs-on: ubuntu-latest
     # Checkout + artifact download + a list compare: under a minute. 10 is the backstop.
@@ -450,6 +486,8 @@ jobs:
 
       - name: Aggregate static, selvedge, frame + every shard (fails closed)
         env:
+          SCOPE_RESULT: ${{ needs.scope.result }}
+          ONLY_FRAME: ${{ needs.scope.outputs.only_frame }}
           STATIC_RESULT: ${{ needs.static.result }}
           SELVEDGE_RESULT: ${{ needs.selvedge.result }}
           FRAME_RESULT: ${{ needs.frame.result }}
@@ -459,6 +497,7 @@ jobs:
         run: |
           set -euo pipefail
           bad=0
+          [ "$SCOPE_RESULT" = success ] || { echo "::error::job scope: $SCOPE_RESULT"; bad=1; }
           [ "$STATIC_RESULT" = success ] || { echo "::error::job static: $STATIC_RESULT"; bad=1; }
           [ "$SELVEDGE_RESULT" = success ] || { echo "::error::job selvedge: $SELVEDGE_RESULT"; bad=1; }
           [ "$FRAME_RESULT" = success ] || { echo "::error::job frame: $FRAME_RESULT"; bad=1; }
@@ -470,6 +509,10 @@ jobs:
             else echo "::error::shard $k left no result manifest"; bad=1; fi
           done
           bash loomwright/scripts/run-self-tests.sh --list | env LC_ALL=C sort > "$RUNNER_TEMP/want.lst"
+          if [ "$ONLY_FRAME" = true ]; then
+            mapfile -t all < "$RUNNER_TEMP/want.lst"
+            bash loomwright/scripts/run-self-tests.sh --select-marked early "${all[@]}" | env LC_ALL=C sort > "$RUNNER_TEMP/want.lst"
+          fi
           [ -s "$RUNNER_TEMP/want.lst" ] || { echo "::error::run-self-tests.sh --list printed nothing"; bad=1; }
           cut -f3 "$RUNNER_TEMP/ran.tsv" | env LC_ALL=C sort > "$RUNNER_TEMP/ran.lst"
           dup="$(uniq -d "$RUNNER_TEMP/ran.lst")"
