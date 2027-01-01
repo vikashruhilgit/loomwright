@@ -7,6 +7,7 @@ import numpy as np
 from common import Stop, clip_facts, frames, is_clip, need, picture, say, write_png
 
 FONT = cv2.FONT_HERSHEY_SIMPLEX
+OPENS, LONGEST, HEAVIEST = (".png", ".jpg", ".jpeg", ".webp"), 2000, 3_500_000       # what an AI can be counted on to open: kinds, pixels along the longest side, bytes
 MOVED = 14          # a place counts as changed when it differs by more than this, of 255, after blurring. Saving as JPEG stays under it
 TINT = 6.0          # a colour difference this big along the inside of a repair shows as a patch
 SEAM = 7.0          # a colour step this big along the edge of a repair shows
@@ -32,6 +33,31 @@ def strip(path, n=12):
         cv2.putText(c, "%.2f s" % (i / f["fps"]), (6, 22), FONT, .62, (255, 255, 255), 1, cv2.LINE_AA)
         cells.append(c)
     return np.vstack([np.hstack(cells[i:i + 4]) for i in range(0, n, 4)])
+
+
+def for_viewer(path, out):
+    """A file an AI can open: this one if it can, or else a copy. Nothing is made larger."""
+    img = picture(path)
+    h, w = img.shape[:2]
+    d = {"width": w, "height": h}
+    if path.lower().endswith(OPENS) and max(w, h) <= LONGEST and os.path.getsize(path) <= HEAVIEST:
+        return dict(d, view=path, view_width=w, view_height=h, scale=1)
+    start = min(1, LONGEST / max(w, h))
+    for k in (start, start * .8, start * .6, start * .4, start * .2):        # each smaller than the last
+        small = img if k == 1 else cv2.resize(img, (max(1, round(w * k)), max(1, round(h * k))), interpolation=cv2.INTER_AREA)
+        for end, how in ((".png", []), (".jpg", [cv2.IMWRITE_JPEG_QUALITY, 95]), (".jpg", [cv2.IMWRITE_JPEG_QUALITY, 88])):
+            ok, data = cv2.imencode(end, small, how)
+            if ok and len(data) <= HEAVIEST:
+                data.tofile(out + end)
+                return dict(d, view=out + end, view_width=small.shape[1], view_height=small.shape[0], scale=round(k, 4))
+    raise Stop("%s can't be made small enough for a viewer" % path)
+
+
+def smaller(b, k):
+    """The same box on a copy k times the size, a little wider rather than narrower."""
+    x, y, w, h = [float(n) for n in b.split(",")]
+    left, top = int(x * k), int(y * k)
+    return "%d,%d,%d,%d" % (left, top, int(np.ceil((x + w) * k)) - left, int(np.ceil((y + h) * k)) - top)
 
 
 def sheet(rows, out):

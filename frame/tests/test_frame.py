@@ -106,6 +106,29 @@ with tempfile.TemporaryDirectory() as d:
     say(go("approve", "mug", "v1", "--words", "yes")[0] == 1, "nobody can approve what nobody has looked at")
     c, t = go("brief", "mug")
     say("a.png" not in t and "v1: " in t and "v2: " in t and "v3: " not in t and "NOT there: Writing" in t, "the viewer's sheet has every live version and no favourite", t)
+    c, t = go("brief", "mug", "--json")
+    b = json.loads(t)
+    say(c == 0 and [x["id"] for x in b["versions"]] == ["v1", "v2"] and all(x["view"] == x["file"] and x["scale"] == 1 and len(x["sha"]) == 64 for x in b["versions"]), "a program gets the same brief, and a picture that fits goes as it is", t)
+    say("v1: picture 1 of 2" in b["text"] and os.getcwd() not in t and "NOT there: Writing" in b["text"], "its words name no file, because the pictures go along with them", b["text"])
+    rng = np.random.default_rng(1)
+    busy = rng.integers(0, 255, (2304, 4096, 3), np.uint8)
+    cv2.imwrite("huge.png", busy), cv2.imwrite("heavy.png", busy[:1080, :1920]), cv2.imwrite("plain.bmp", a), cv2.imwrite("thin.png", busy[:1, :3000])
+    for f, size, k in (("huge.png", (1125, 2000), .4883), ("heavy.png", (1080, 1920), 1), ("plain.bmp", a.shape[:2], 1), ("thin.png", (1, 2000), .6667)):
+        r = pics.for_viewer(f, f[:-4] + "-view")
+        say(r["view"] != f and r["view"].endswith((".png", ".jpg")) and os.path.getsize(r["view"]) <= pics.HEAVIEST and cv2.imread(r["view"]).shape[:2] == size == (r["view_height"], r["view_width"]) and r["scale"] == k,
+            "a viewer can open a copy of %s" % f, (r, os.path.getsize(r["view"])))
+    whole = pics.HEAVIEST
+    pics.HEAVIEST = 300_000
+    r = pics.for_viewer("heavy.png", "lighter-view")
+    say(os.path.getsize(r["view"]) <= 300_000 and r["view_width"] < 1920 and r["scale"] < 1, "a copy that is still too heavy is made smaller again", r)
+    pics.HEAVIEST = 10
+    try:
+        r = pics.for_viewer("heavy.png", "never-view")
+    except job.Stop as e:
+        r = str(e)
+    pics.HEAVIEST = whole
+    say("small enough" in str(r) and not [f for f in os.listdir(".") if f.startswith("never-view")], "if none is small enough it says so, and leaves no copy", r)
+    say(pics.smaller("401,201,100,51", .5) == "200,100,51,26", "a replaced part is pointed at in the copy's own pixels", pics.smaller("401,201,100,51", .5))
     y = ["yes", "seen"]
     good = {"m1": ["yes", "it is red"], "m2": y, "m3": y, "n1": y, "extra": []}
     poor = dict(good, m3=["no", "no spoon"], extra=["a doubled handle"])
@@ -156,6 +179,14 @@ with tempfile.TemporaryDirectory() as d:
         last = list(job.Job("mug").open().state["versions"])[-1] if i > 1 else "v4"
         go("fix", "mug", last, "f%d.png" % i, "--for", "m3", "--box", "520,340,240,120")
         new = list(job.Job("mug").open().state["versions"])[-1]
+        if i == 1:
+            whole, pics.LONGEST = pics.LONGEST, 640
+            j = job.Job("mug").open()
+            stage, looks = j.brief()
+            t = j.brief_text(stage, looks)
+            pics.LONGEST = whole
+            say(looks[0]["boxes"] == ["260,170,120,60"] and "260,170,120,60" in t and "smaller copy, 640 by 360. The original is 1280 by 720" in t and new + "-view" in t, "a repair on a large picture is found in the copy, and the viewer is told it's smaller", t)
+            say(list(j.open().state["versions"])[-1] == new and "-view" not in go("status", "--json")[1], "a copy isn't a version, and isn't listed")
         answer({new: dict(poor, extra=[])})
     j = job.Job("mug").open()
     say("Stop fixing it this way" in go("next", "mug")[1], "after two failed fixes it says to change the plan", go("next", "mug")[1])
@@ -258,6 +289,8 @@ with tempfile.TemporaryDirectory() as d:
     say("as the first frame" in go("next", "wave")[1] and go("add", "wave", "a.png")[0] == 1, "it wants a clip that starts from the still")
     go("add", "wave", "sway.mp4")
     say("moments" in go("brief", "wave")[1] and os.path.exists("frame-work/wave/versions/v2-moments.png"), "a viewer gets the clip as moments in order")
+    b = json.loads(go("brief", "wave", "--json")[1])["versions"][0]
+    say(b["moments"] and b["view"].endswith("v2-moments.png") and b["file"].endswith("v2.mp4") and b["sha"] == json.load(open("frame-work/wave/state.json"))["versions"]["v2"]["sha"], "and a program gets the moments, with the clip's own sha", b)
     json.dump({"v2": {"m1": y, "m2": ["yes", "one"], "a1": y, "extra": []}}, open("ans.json", "w"))
     go("judge", "wave", "ans.json")
     c, t = go("approve", "wave", "v2", "--words", "yes please")
