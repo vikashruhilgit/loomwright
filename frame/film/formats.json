@@ -1,0 +1,15 @@
+{
+  "note": "Delivery numbers, looked up on 2026-12-30. 'official' was read on the owner's own page and can fail an export. 'unconfirmed' only warns. Look again before a release: platforms change these.",
+  "sources": {
+    "youtube": "https://support.google.com/youtube/answer/1722171",
+    "ebu": "https://tech.ebu.ch/docs/r/r128.pdf",
+    "subtitles": "https://partnerhelp.netflixstudios.com/hc/en-us/articles/217350977-English-USA-Timed-Text-Style-Guide"
+  },
+  "formats": {
+    "youtube": {"size": [1920, 1080], "video": "h264", "audio": "aac", "rate": 48000, "mbps": 8, "loudness": -14, "peak": -1, "official": ["video", "audio", "rate", "shape", "faststart"], "why": "YouTube's upload page. It gives no loudness, so -14 is the widely quoted figure, unconfirmed"},
+    "youtube_4k": {"size": [3840, 2160], "video": "h264", "audio": "aac", "rate": 48000, "mbps": 40, "loudness": -14, "peak": -1, "official": ["video", "audio", "rate", "shape", "faststart"], "why": "As youtube"},
+    "vertical": {"size": [1080, 1920], "video": "h264", "audio": "aac", "rate": 48000, "mbps": 8, "loudness": -14, "peak": -1, "official": [], "why": "For Shorts, Reels and TikTok. Instagram's and TikTok's own pages couldn't be opened, so every number is unconfirmed"},
+    "broadcast_eu": {"size": [1920, 1080], "video": "h264", "audio": "aac", "rate": 48000, "mbps": 20, "loudness": -23, "peak": -1, "official": ["loudness", "peak"], "why": "EBU R 128 sets the sound. Each broadcaster sets its own picture file, so ask them"}
+  },
+  "subtitles": {"line": 42, "lines": 2, "per_second": 20, "shortest": 0.83, "longest": 7}
+}

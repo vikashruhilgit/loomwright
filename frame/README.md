@@ -1,6 +1,16 @@
 # Frame
 
-Say what you want in normal words, and Frame helps you get there: a photo, a short clip or a looping GIF.
+Say what you want in normal words, and Frame helps you get there: a photo, a short clip, a looping GIF or a whole film.
+
+## Install
+Inside Claude Code:
+
+```text
+/plugin marketplace add vikashruhilgit/loomwright
+/plugin install frame@atelier
+```
+
+It works on its own, without Loomwright. Then try:
 
 ```text
 /frame:make a red mug on a wooden table in morning light
@@ -25,10 +35,13 @@ Say what you want in normal words, and Frame helps you get there: a photo, a sho
 
 After two failed fixes of the same thing, it changes the plan instead of trying the same words again.
 
+## Whole films
+Ask `/frame:make` for a trailer, short, episode or advert. Frame takes you through ten steps, from the idea to the finished film. You approve each one, and nothing is generated until the story works as a timed rough cut in grey drawings. Places are planned in real sizes, so rooms and people stay the same from shot to shot.
+
 ## What it needs
-Python 3.9 or newer, `numpy`, `opencv-python` and `ffmpeg`. Comparing faces within a clip also needs a Mac with Apple's developer tools. You also need a picture or video tool of your own, because Frame doesn't make the pictures.
+Python 3.9 or newer, `numpy`, `opencv-python` and `ffmpeg`. Films also need `Pillow`, and a Mac for the rough cut's voices, the lip check and the people check. Comparing faces within a clip also needs a Mac with Apple's developer tools. You also need a picture or video tool of your own, because Frame doesn't make the pictures.
 
 Any other AI can use it too: start with `skills/frame/SKILL.md` and run `bin/frame`.
 
 ## What it can't do
-It can't promise a perfect first try, tell whether a picture is good, or be sure about fingers and natural movement. You make the last check. Full films aren't in it yet.
+It can't promise a perfect first try, tell whether a picture is good, or be sure about fingers and natural movement. You make the last check.

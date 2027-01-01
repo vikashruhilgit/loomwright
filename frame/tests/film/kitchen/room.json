@@ -1,0 +1,213 @@
+{
+ "plate": "assets/kitchen.png",
+ "size": [
+  1792,
+  1008
+ ],
+ "axes": "x along the counter from the stove's right end, y up from the floor, z out from the counter's front toward the camera, all cm",
+ "camera": {
+  "x": 72,
+  "y": 187,
+  "z": 405,
+  "f": 2430,
+  "cx": 896,
+  "horizon": 179
+ },
+ "views": {
+  "full": [
+   0,
+   0,
+   1792,
+   1008
+  ],
+  "close": [
+   290,
+   200,
+   1485,
+   872
+  ]
+ },
+ "floor": {
+  "x": [
+   -53,
+   189
+  ],
+  "z": [
+   0,
+   200
+  ]
+ },
+ "fixed": {
+  "stove": {
+   "x": [
+    -53,
+    0
+   ],
+   "y": [
+    0,
+    90
+   ],
+   "z": [
+    -60,
+    0
+   ]
+  },
+  "counter": {
+   "x": [
+    0,
+    90
+   ],
+   "y": [
+    0,
+    90
+   ],
+   "z": [
+    -60,
+    0
+   ]
+  },
+  "sink": {
+   "x": [
+    90,
+    155
+   ],
+   "y": [
+    68,
+    90
+   ],
+   "z": [
+    -60,
+    0
+   ]
+  },
+  "sink_rim": {
+   "x": [
+    90,
+    155
+   ],
+   "y": [
+    68,
+    90
+   ],
+   "z": [
+    -8,
+    0
+   ]
+  },
+  "counter_right": {
+   "x": [
+    155,
+    189
+   ],
+   "y": [
+    0,
+    90
+   ],
+   "z": [
+    -60,
+    0
+   ]
+  },
+  "tap": {
+   "x": [
+    121,
+    127
+   ],
+   "y": [
+    102,
+    119
+   ],
+   "z": [
+    -60,
+    -50
+   ]
+  }
+ },
+ "landmarks": [
+  [
+   "counter front, left end",
+   [
+    0,
+    90,
+    0
+   ],
+   [
+    455,
+    758
+   ]
+  ],
+  [
+   "sink front, left end",
+   [
+    90,
+    90,
+    0
+   ],
+   [
+    1003,
+    758
+   ]
+  ],
+  [
+   "sink front, right end",
+   [
+    155,
+    90,
+    0
+   ],
+   [
+    1393,
+    758
+   ]
+  ],
+  [
+   "counter front, right end",
+   [
+    189,
+    90,
+    0
+   ],
+   [
+    1603,
+    758
+   ]
+  ],
+  [
+   "counter meets wall, over the sink",
+   [
+    124,
+    90,
+    -60
+   ],
+   [
+    1168,
+    682
+   ]
+  ],
+  [
+   "top of the tiled band, over the sink",
+   [
+    124,
+    153,
+    -60
+   ],
+   [
+    1168,
+    355
+   ]
+  ],
+  [
+   "tap outlet",
+   [
+    124,
+    102,
+    -60
+   ],
+   [
+    1168,
+    622
+   ]
+  ]
+ ],
+ "note": "An invented kitchen. The numbers come from a real painting, so they are as untidy as real ones"
+}

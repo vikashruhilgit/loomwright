@@ -1,0 +1,4 @@
+# What the frame job in .github/workflows/ci.yml installs. Add packages here, so a change to them runs only Frame's tests.
+numpy
+opencv-python-headless
+Pillow

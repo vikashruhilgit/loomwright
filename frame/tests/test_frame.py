@@ -262,6 +262,6 @@ with tempfile.TemporaryDirectory() as d:
     say("v2" in job.Job("wave").open().state["rejected"], "a new still throws out the clips made from the old one")
     say("mug" in go("status")[1] and "wave" in go("status")[1], "status lists everything")
     os.chdir(HERE)
-say(not subprocess.run(["grep", "-rliE", "mending|rohan|tavi|kabir|asha|train.seat|/Users/", HERE, "--include=*.md", "--include=*.json", "--include=frame"], capture_output=True, text=True).stdout, "no story names or private paths are inside")
+say(not subprocess.run(["grep", "-rliE", "mending|rohan|tavi|kabir|asha|train.seat|/Users/", HERE, "--include=*.md", "--include=*.json", "--include=*.swift", "--include=*.txt", "--include=frame", "--include=*.py", "--exclude=test_frame.py"], capture_output=True, text=True).stdout, "no story names or private paths are inside")
 print("%d failed" % fails)
 sys.exit(1 if fails else 0)

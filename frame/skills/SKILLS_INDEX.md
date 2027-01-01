@@ -9,7 +9,7 @@ written by `bash scripts/check-skills-index-sync.sh --write`; never edit them by
 
 | Skill Name | Directory | Agent Consumers | Token Est. | Version | Last Updated |
 |------------|-----------|-----------------|------------|---------|--------------|
-| Frame | `frame/` | every `/frame:` command; any agent host (reference) | ~1,400 | 0.1.0 | 2027-01-01 |
+| Frame | `frame/` | every `/frame:` command; any agent host (reference) | ~1,400 | 0.2.0 | 2027-01-01 |
 
 ---
 

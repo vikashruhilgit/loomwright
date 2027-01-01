@@ -1,0 +1,143 @@
+{
+ "room": "kitchen",
+ "view": "close",
+ "people": [
+  {
+   "name": "father",
+   "h": 175,
+   "w": 50,
+   "d": 26,
+   "head": [
+    17,
+    23
+   ],
+   "at": [
+    16,
+    25
+   ],
+   "faces": 100,
+   "show": "profile",
+   "shade": 130,
+   "hands": [
+    {
+     "at": [
+      81,
+      116,
+      0
+     ],
+     "elbow": [
+      45,
+      126,
+      5
+     ],
+     "on": "teapot"
+    }
+   ]
+  },
+  {
+   "name": "boy",
+   "h": 110,
+   "w": 24,
+   "d": 18,
+   "head": [
+    18,
+    20
+   ],
+   "at": [
+    58,
+    22
+   ],
+   "on": "step_stool",
+   "faces": 125,
+   "show": "lost profile",
+   "shade": 175,
+   "hands": [
+    {
+     "at": [
+      81,
+      116,
+      0
+     ],
+     "on": "teapot"
+    },
+    {
+     "at": [
+      81,
+      116,
+      0
+     ],
+     "on": "teapot"
+    }
+   ]
+  }
+ ],
+ "props": [
+  {
+   "name": "step_stool",
+   "w": 30,
+   "h": 30,
+   "d": 30,
+   "at": [
+    58,
+    0,
+    22
+   ],
+   "on": "floor"
+  },
+  {
+   "name": "teapot",
+   "w": 18,
+   "h": 20,
+   "body_h": 12,
+   "d": 18,
+   "at": [
+    81,
+    96,
+    -1
+   ],
+   "held": true,
+   "axis": 90,
+   "show": "side",
+   "spout": [
+    96,
+    105,
+    -3
+   ],
+   "round": "pot",
+   "shade": 70
+  },
+  {
+   "name": "cup",
+   "w": 8,
+   "h": 6,
+   "d": 8,
+   "at": [
+    97,
+    90,
+    -4
+   ],
+   "on": "sink_rim",
+   "round": "cup",
+   "shade": 240
+  }
+ ],
+ "contacts": [],
+ "pours": [
+  {
+   "from": "teapot",
+   "into": "cup"
+  }
+ ],
+ "picture": [
+  [
+   "tap",
+   "right of",
+   "cup"
+  ],
+  [
+   "father",
+   "left of",
+   "boy"
+  ]
+ ]
+}
