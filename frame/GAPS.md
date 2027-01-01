@@ -7,7 +7,7 @@ Close a gap only after the fix has worked on a real picture or clip.
 | The film steps haven't made a whole film from real generated shots | The steps are tested, the result isn't | One full scene, start to finish |
 | Only Grok has been used, and it's the only AI Frame can ask by itself | Other tools may fail differently | The fair test in `generators.md`, with one rival, then a maker file for it |
 | `frame make` and `frame send` take the AI's word that the person said yes | A careless AI could send without asking | Nothing in Frame. The AI's own permission prompt |
-| Sending has only been tried on a stand-in, not the real service | It may fail, or share something we didn't foresee | One picture and then one clip, with the person's yes |
+| Asking an AI for a clip, or for a change to a picture, has only been tried on a stand-in | It may fail, or come back different, on the real service | One of each, with the person's yes |
 | A single picture, clip or GIF, made without the film steps, has no reality sheet | Only films are held to it | A short version of the sheet in `frame new` |
 | A shot marked as filmed needs no reality sheet | Frame takes the AI's word that it was filmed | Nothing yet. The plan shows which shots say so |
 | The checks measure sizes, places, writing and hands, not whether the picture is right | They can pass a picture with a wrong object in it | A fresh look at every object, and the person |
