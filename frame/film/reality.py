@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Asks one question before anything is made: could this really happen in this place? Works for any story.
 
-  frame tool reality new   NAME SHOT       start a sheet at episodes/NAME/reality/shotSHOT.md
+  frame tool reality new   NAME FILE       start the sheet for one picture or clip, such as assets/my_story_shot1.png. It goes in episodes/NAME/reality/
   frame tool reality brief SHEET.md        print the whole brief for a fresh reviewer
   frame tool reality check SHEET.md        does the sheet hold together, and did someone fresh agree?
 
 Code checks what code can decide: every part is there, nothing fixed moves, and every reach is long enough.
 Whether it can really happen is judged by someone who hasn't seen this work. Give them the brief word for word.
 A picture of a planned place also has to pass before_send, which 'check' runs.
-Nothing here can tell who wrote a review, and nothing stops a tool being used without a sheet. That is up to whoever is working.
+In a film, 'frame film' won't keep or approve a picture or clip until the sheet that makes it passes. Nothing here can tell who wrote a review.
 """
 import hashlib
 import os
@@ -249,15 +249,22 @@ def brief(path):
                MIN_WORDS, out, fingerprint(path)))
 
 
-def new(name, shot):
-    if not re.match(r"[a-z0-9][a-z0-9-]*$", name) or not re.match(r"\w+$", shot):
-        sys.exit("Stopped: give the story's name and the shot, such as: red-umbrella 1")
-    path = os.path.join(ROOT, "episodes", name, "reality", "shot%s.md" % shot)
+def new(name, makes):
+    """One sheet for one file. A shot's number alone means that shot's picture."""
+    if re.match(r"\w+$", makes):
+        makes = "assets/%s_shot%s.png" % (name.replace("-", "_"), makes)
+    clip = re.search(r"\.(mp4|mov|webm|m4v)$", makes, re.I)
+    if not re.match(r"[a-z0-9][a-z0-9-]*$", name) or ".." in makes or not (clip or re.match(r"assets/\S+\.(png|jpe?g|webp)$", makes, re.I)) or not makes.startswith("assets/") or " " in makes:
+        sys.exit("Stopped: give the story's name and the file it will make, such as: red-umbrella assets/red_umbrella_shot1.png")
+    base = os.path.splitext(makes)[0]
+    path = os.path.join(ROOT, "episodes", name, "reality", re.sub(r"[^\w-]", "_", base[len("assets/"):]) + ("_clip" if clip else "") + ".md")
     if os.path.exists(path):
         sys.exit("Stopped: %s is already there" % os.path.relpath(path, ROOT))
     os.makedirs(os.path.dirname(path), exist_ok=True)
+    start = "Frame: " + (base + ".png" if os.path.isfile(os.path.join(ROOT, base + ".png")) else "[[the approved picture it starts from]]") if clip else "Frame: none yet"
+    text = read(os.path.join(HERE, "reality-sheet.md")).replace("NAME", name).replace("FILE", makes).replace("Frame: none yet", start)
     with open(path, "w", encoding="utf-8") as f:
-        f.write(read(os.path.join(HERE, "reality-sheet.md")).replace("NAME", name).replace("SHOT", shot))
+        f.write(text)
     print("ok    fill in every [[...]] in %s" % os.path.relpath(path, ROOT))
     return 0
 

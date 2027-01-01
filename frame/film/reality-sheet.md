@@ -1,9 +1,9 @@
-Asset: NAME shot SHOT
+Asset: FILE
 Facts: stories/NAME/story.md
 Facts: stories/NAME/script.md
 Room: [[previz/rooms/VIEW.json, or: none, and why no planned place shows]]
 Frame: none yet
-Makes: assets/NAME_shotSHOT.png
+Makes: FILE
 Magic: none
 Starts from: [[opening, or the shot before this one]]
 Fixed things moved: none

@@ -9,12 +9,33 @@ Settle what can be measured before spending a generation. A failed step stops th
 | 3. Layout | Grey figures in the real room. Look at it with the person | `stage draw` | It doesn't tell the story |
 | 4. Prompt | Fill in one pattern from `prompts.md` | | It needs two actions |
 | 5. Is it clear? | Is every detail we've already shown in the prompt? Is today's layout attached? Could someone fresh misread it? | `before_send`, `picture_check refs` | Any MISS, or a doubt nobody has answered |
-| 6. Reality sheet | Write it, and get it reviewed by someone fresh | `reality` | Not POSSIBLE |
+| 6. Reality sheet | Write one for each picture and each clip, and get it reviewed by someone fresh. Without a pass nothing can be kept | `reality` | Not POSSIBLE |
 | 7. Make | Two tries at most, then change the staging, not the words | The person's generator | Two failures with the same fault |
-| 8. Measure | The place, the sizes, the colours, then faces and hands enlarged. For talking, the lips | `picture_check`, `same_place`, `stage measure`, `measure_style`, `lip_check` | Another place, a wrong size, or a line over a still mouth |
-| 9. Approve | Show the person the picture and the numbers, weak points first | `frame film approve` | |
+| 8. Measure | Run every forced check on the exact file, then the sizes, the colours, and faces and hands enlarged. For talking, the lips | `frame film check`, `stage measure`, `measure_style`, `lip_check` | Another place, a wrong size, or a line over a still mouth |
+| 9. Approve | Show the person the picture and the numbers, weak points first | `frame film approve` | The file changed after its checks |
 
 Every tool runs as `frame tool NAME`. Add `-h`, or run it with nothing after it, to see how.
+
+## What can't be skipped
+`frame film` holds every picture and clip to this, and `next` says which part is missing:
+
+1. **To keep it:** exactly one reality sheet names the file on its `Makes:` line, and that sheet passes. So save the version you keep under that name.
+2. **To ask the person about a picture:** this has run on that exact file.
+
+```bash
+frame film check NAME assets/PICTURE.png
+```
+
+It runs `picture_check` for writing and hands, for the people if the shot's scene has any, and for the room, then `same_place`. Change the picture or its plan and it has to run again.
+
+| What it says | What happens |
+|---|---|
+| UNSURE | Tell the person what couldn't be measured |
+| MISS, or a check this computer can't run | Make it again, or tell the person. Only if they still say yes, add `--even-so` to `approve` |
+| Nobody has compared the place | Get the `same_place` review first. Nothing replaces it |
+| NOT THE SAME PLACE | Make it again. Nothing overrides this |
+
+A rejected version needs neither: record it with `take` and say what was wrong.
 
 ## The timed rough cut
 Before the first clip, play the whole script with grey drawings. It costs no generations. A line that runs past its shot is a MISS. People talk at about 3 words a second. At 2.2, which suits a slow narrator, talk sounds like slow motion. `frame film next` gives the whole command.
@@ -58,7 +79,7 @@ frame tool before_send check SHEET.md --room previz/rooms/NAME.json --attach A.p
 It says which brief to run next, `list` or `brief`. Give each one, word for word, to a new agent, and never write its answer yourself. Do this before the reality review, because changing the sheet voids that review. `frame tool reality check` runs it again. A pass means we asked clearly, not that the generator will obey.
 
 ## Is it the same place?
-Before the person sees a new picture of a place, give this brief to a new agent, then run it again with `check`. NOT THE SAME PLACE is a MISS. SAME PLACE, WITH DIFFERENCES: show the person the list and let them decide.
+Before the person sees a new picture of a place, give this brief to a new agent, then run `frame film check` again. NOT THE SAME PLACE is a MISS. SAME PLACE, WITH DIFFERENCES: show the person the list and let them decide.
 
 ```bash
 frame tool same_place brief PICTURE.png --room previz/rooms/NAME.json

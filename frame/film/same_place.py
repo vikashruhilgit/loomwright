@@ -72,7 +72,7 @@ def earlier(picture, place):
                 p = where.get(u) or place_of(room_of_layout(u) or "")
                 if p:
                     where.update({m: p for m in made})
-    got = [m for m, p in where.items() if p == place and m != rel(picture) and re.search(r"\.(png|jpe?g)$", m) and os.path.isfile(os.path.join(ROOT, m)) and record.state(ROOT, m) != "rejected"]
+    got = [m for m, p in where.items() if p == place and m != rel(picture) and re.search(r"\.(png|jpe?g|webp)$", m, re.I) and os.path.isfile(os.path.join(ROOT, m)) and record.state(ROOT, m) != "rejected"]
     return sorted(sorted(got, key=lambda m: os.path.getmtime(os.path.join(ROOT, m)), reverse=True)[:MOST])      # by name, so copying the project doesn't change the order
 
 

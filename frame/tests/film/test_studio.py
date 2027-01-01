@@ -15,6 +15,7 @@ import tempfile
 sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(HERE, "film"))
+import sheets
 import studio
 
 fails = 0
@@ -48,12 +49,20 @@ with tempfile.TemporaryDirectory() as d:
     d = os.path.realpath(d)
     studio.ROOT = d
     S = d + "/stories/kite/"
+    os.makedirs(d + "/assets")
 
     def put(name, text):
         with open(S + name, "w") as f:
             f.write(text if isinstance(text, str) else json.dumps(text))
 
-    yes = lambda thing: go("approve", "kite", thing, "--words", "Yes, that one.")
+    sheet = lambda f, **k: sheets.passing(d, "kite", f, **k)
+
+    def looked(f):
+        """Runs the real checks. They find test patterns odd, so what they said isn't judged here."""
+        text = go("check", "kite", f)[0]
+        seen = json.load(open(S + "checks.json"))["pictures"][f]["results"]
+        say({r["check"] for r in seen} >= {"writing", "hands"} and "not done" not in [r["end"] for r in seen], "the checks really run on %s" % f, text)
+    yes = lambda thing: go("approve", "kite", thing, "--words", "Yes, that one.", *(["--even-so"] if thing.startswith("assets/") else []))
     say("no project called kite" in str(go("next", "kite")[1]), "a project that isn't there says how to start")
     go("new", "kite", "--style", "painted", "--kind", "test", "--seconds", "5:9")
     say(now()["step"] == "brief" and not now()["needs_the_person"], "a new story starts at the brief")
@@ -75,46 +84,58 @@ with tempfile.TemporaryDirectory() as d:
     say("tool rough_cut" in now()["run"][0], "then it asks for a rough cut", now())
     ff("-f", "lavfi", "-i", "color=s=320x180:d=6", S + "rough_cut.mp4")
     yes("roughcut")
-    ff("-f", "lavfi", "-i", "testsrc2=s=1920x1080", "-frames:v", 1, d + "/look.png")
-    put("look.md", "Thick paint.\n- `look.png`\n- `later.png`\n")
-    say("later.png isn't there" in " ".join(now()["faults"]), "a look picture that isn't there is named", now())
-    put("look.md", "Thick paint.\n- `look.png`\n")
-    say(now()["needs_the_person"] and "look.png" in now()["do"], "each look picture needs its own yes", now())
-    yes("look.png"), yes("look")
-    put("cast.md", "| Ana | 2 | `look.png` |")
+    ff("-f", "lavfi", "-i", "testsrc2=s=1920x1080", "-frames:v", 1, d + "/assets/look.png")
+    put("look.md", "Thick paint.\n- `assets/look.png`\n- `assets/later.png`\n")
+    say("assets/later.png isn't there" in " ".join(now()["faults"]), "a look picture that isn't there is named", now())
+    put("look.md", "Thick paint.\n- `assets/look.png`\n")
+    say("assets/look.png" in now()["do"] and now()["step"] == "look", "each look picture needs its own yes", now())
+    say("sheet" in now()["do"] and "reality new kite assets/look.png" in now()["run"][0] and not now()["needs_the_person"], "and a reality sheet before anybody is asked", now())
+    say("can't be approved yet: no reality sheet" in str(yes("assets/look.png")[1]), "without one it can't be approved")
+    sheet("assets/look.png")
+    say("check kite assets/look.png" in now()["run"][0] and not now()["needs_the_person"], "then the checks on that exact file", now())
+    say("checks haven't been run" in str(yes("assets/look.png")[1]), "without them it can't be approved")
+    looked("assets/look.png")
+    say(now()["needs_the_person"] and "approve kite assets/look.png" in now()["run"][0], "and only then the person is asked", now())
+    yes("assets/look.png"), yes("look")
+    put("cast.md", "| Ana | 2 | `assets/look.png` |")
     yes("cast")
     say(now()["step"] == "pictures" and "Choose how Shot 1" in now()["do"], "then a route for each shot", now())
     go("plan", "kite", "1", "--route", "still"), go("plan", "kite", "2", "--route", "clip")
-    say("Make Shot 1's picture" in now()["do"], "then its picture", now())
-    ff("-f", "lavfi", "-i", "testsrc2=s=1920x1080", "-frames:v", 1, d + "/one.png")
-    say("name the fault" in str(go("take", "kite", "1", "one.png", "--result", "rejected")[1]), "a rejection has to say why")
+    say("reality new kite assets/kite_shot1.png" in now()["run"][0], "then the sheet for its picture, before it's made", now())
+    plan1 = sheet("assets/one.png")
+    go("plan", "kite", "1", "--sheet", plan1)
+    say("Make Shot 1's picture" in now()["do"] and "assets/one.png" in now()["do"], "then its picture, by the name on the sheet", now())
+    ff("-f", "lavfi", "-i", "testsrc2=s=1920x1080", "-frames:v", 1, d + "/assets/one.png")
+    say("name the fault" in str(go("take", "kite", "1", "assets/one.png", "--result", "rejected")[1]), "a rejection has to say why")
     for _ in "ab":
-        go("take", "kite", "1", "one.png", "--result", "rejected", "--why", "two kites, not one")
+        go("take", "kite", "1", "assets/one.png", "--result", "rejected", "--why", "two kites, not one")
     say("Change the plan" in now()["do"], "two rejections change the plan, not the words", now())
-    say("change the plan before" in str(go("take", "kite", "1", "one.png", "--result", "kept")[1]), "a third try can't slip past that")
+    say("change the plan before" in str(go("take", "kite", "1", "assets/one.png", "--result", "kept")[1]), "a third try can't slip past that")
     say("what is different" in str(go("plan", "kite", "1", "--why", "try harder")[1]), "a new plan has to say what changed")
     go("plan", "kite", "1", "--why", "One kite, seen from below, against plain sky")
     say("Make Shot 1's picture" in now()["do"], "a new plan allows new tries", now())
-    go("take", "kite", "1", "one.png", "--result", "kept"), yes("one.png")
-    go("take", "kite", "2", "look.png", "--result", "kept")
+    go("take", "kite", "1", "assets/one.png", "--result", "kept"), looked("assets/one.png"), yes("assets/one.png")
+    go("take", "kite", "2", "assets/look.png", "--result", "kept")
     say(now()["step"] == "clips" and "Shot 2" in now()["do"], "clips come only after every picture, and a still needs none", now())
-    ff("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=24:d=4", "-f", "lavfi", "-i", "sine=d=4", "-shortest", d + "/two.mp4")
-    go("take", "kite", "2", "two.mp4", "--result", "kept")
-    say("tool film clip two.mp4" in now()["run"][0], "a clip is measured before it's shown", now())
-    yes("two.mp4")
-    go("take", "kite", "2", "two.mp4", "--result", "rejected", "--why", "her hand has six fingers")
-    say(now()["step"] == "clips" and "two.mp4" not in json.load(open(S + "approvals.json")), "rejecting an approved clip takes its approval away", now())
-    go("take", "kite", "2", "two.mp4", "--result", "kept"), yes("two.mp4")
-    edit = {"format": "youtube", "pictures": [{"shot": "1", "file": "one.png", "out": 3}], "sound": []}
+    ff("-f", "lavfi", "-i", "testsrc2=s=1920x1080:r=24:d=4", "-f", "lavfi", "-i", "sine=d=4", "-shortest", d + "/assets/two.mp4")
+    say("no reality sheet" in str(go("take", "kite", "2", "assets/two.mp4", "--result", "kept")[1]), "a clip with no sheet can't be kept")
+    sheet("assets/two.mp4", start="assets/look.png")
+    go("take", "kite", "2", "assets/two.mp4", "--result", "kept")
+    say("tool film clip assets/two.mp4" in now()["run"][0], "a clip is measured before it's shown", now())
+    yes("assets/two.mp4")
+    go("take", "kite", "2", "assets/two.mp4", "--result", "rejected", "--why", "her hand has six fingers")
+    say(now()["step"] == "clips" and "assets/two.mp4" not in json.load(open(S + "approvals.json")), "rejecting an approved clip takes its approval away", now())
+    go("take", "kite", "2", "assets/two.mp4", "--result", "kept"), yes("assets/two.mp4")
+    edit = {"format": "youtube", "pictures": [{"shot": "1", "file": "assets/one.png", "out": 3}], "sound": []}
     put("edit.json", edit)
     say("missing 2" in now()["faults"][0], "an edit with a missing shot is stopped", now())
-    edit["pictures"].append({"shot": "2", "file": "look.png", "out": 3})
+    edit["pictures"].append({"shot": "2", "file": "assets/look.png", "out": 3})
     put("edit.json", edit)
-    say("the approved one is two.mp4" in " ".join(now()["faults"]), "an unapproved file in the edit is stopped", now())
-    edit["pictures"][1] = {"shot": "2", "file": "two.mp4", "out": 3, "sound": 0}
+    say("the approved one is assets/two.mp4" in " ".join(now()["faults"]), "an unapproved file in the edit is stopped", now())
+    edit["pictures"][1] = {"shot": "2", "file": "assets/two.mp4", "out": 3, "sound": 0}
     put("edit.json", dict(edit, format="vertical"))
     say("for vertical, and the project is for youtube" in " ".join(now()["faults"]), "an edit for another format is stopped", now())
-    put("edit.json", dict(edit, pictures=[edit["pictures"][0], {"shot": "2", "file": "two.mp4", "out": 3}]))
+    put("edit.json", dict(edit, pictures=[edit["pictures"][0], {"shot": "2", "file": "assets/two.mp4", "out": 3}]))
     say("no voice in it" in " ".join(now()["faults"]), "an edit that forgot the spoken line is stopped", now())
     ff("-f", "lavfi", "-i", "sine=f=90:d=6", d + "/hum.wav"), ff("-f", "lavfi", "-i", "sine=f=90:d=6", "-af", "volume=0.01", d + "/faint.wav")
     edit["sound"] = [{"file": "hum.wav", "role": "ambience", "gain": -6}, {"file": "faint.wav", "role": "ambience", "gain": -6}]
@@ -143,9 +164,9 @@ with tempfile.TemporaryDirectory() as d:
     p["release"]["realistic"] = False
     put("project.json", p)
     say(now()["step"] == "release", "changed release facts need a new yes", now())
-    with open(d + "/one.png", "ab") as f:
+    with open(d + "/assets/one.png", "ab") as f:
         f.write(b"x")
-    say(now()["step"] == "pictures" and "changed since" in now()["do"], "a picture changed after approval goes back to it", now())
+    say(now()["step"] == "pictures" and "changed after its checks" in now()["do"], "a picture changed after approval has to be checked and approved again", now())
     say("tries recorded" in go("status", "kite")[0], "status shows the tries")
 
 # the worked example in the guide has to work as written

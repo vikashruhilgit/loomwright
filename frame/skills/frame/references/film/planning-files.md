@@ -6,7 +6,7 @@ A girl at a bus stop gives her umbrella to a cat. All sizes are in cm. `x` runs 
 
 | What | Where | Saved online with the project? |
 |---|---|---|
-| Story, script, look, approvals, tries | `stories/NAME/` | Yes |
+| Story, script, look, approvals, tries, what the checks said | `stories/NAME/` | Yes |
 | One plan for each place | `previz/places/PLACE.json` | Yes |
 | One camera in that place | `previz/rooms/VIEW.json` | Yes |
 | One shot's people and objects | `previz/scenes/NAME_01.json` | Yes |
@@ -83,17 +83,17 @@ frame film plan red-umbrella 1 --route clip --scene previz/scenes/red_umbrella_0
 
 **What it can't draw:** open umbrellas, cloth, anyone kneeling, lying or leaning far over, and animals with real shapes. Everything is a box. Use the nearest box for size and place, and describe the real thing in the reality sheet. If a correct staging still fails for that reason, tell the person, then run the plan command with `--scene none`.
 
-## 4. The reality sheet: `episodes/red-umbrella/reality/shot1.md`
-One page that works out whether the shot could really happen, before anything is made.
+## 4. The reality sheet: `episodes/red-umbrella/reality/red_umbrella_shot1.md`
+One page that works out whether the shot could really happen, before anything is made. Each picture and each clip has its own, named after the file it makes. For a clip, its `Frame:` line is the approved picture it starts from.
 ```bash
-frame tool reality new red-umbrella 1
+frame tool reality new red-umbrella assets/red_umbrella_shot1.png
 ```
 Fill in every `[[...]]`. Then print the brief and give it, word for word, to someone who hasn't seen the work, such as a new AI. An AI that can't start one stops here and asks the person.
 ```bash
-frame tool reality brief episodes/red-umbrella/reality/shot1.md
+frame tool reality brief episodes/red-umbrella/reality/red_umbrella_shot1.md
 ```
 ```bash
-frame tool reality check episodes/red-umbrella/reality/shot1.md
+frame tool reality check episodes/red-umbrella/reality/red_umbrella_shot1.md
 ```
 Changing the sheet, its pictures or the story's facts means a new review. If the reviewer says NOT POSSIBLE, change the staging or take it to the person. Don't ask again. Never write the review yourself.
 

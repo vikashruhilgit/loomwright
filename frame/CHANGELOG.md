@@ -2,6 +2,22 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.3.0 — 2027-01-01
+
+In a film, two checks can't be skipped any more.
+
+- A picture or clip can't be kept or approved until its reality sheet passes. Each file has its own sheet: `frame tool reality new NAME FILE`.
+- Nobody is asked to approve a picture until `frame film check NAME FILE` has run on that exact file. Changing the file or its plan voids the result.
+- A fault the checks found needs a yes from someone who was told about it (`--even-so`). A picture of another place can't be approved at all.
+
+Fixed:
+- `picture_check` could print MISS for a hip height and still pass.
+- Stopping halfway through recording a rejection left the old approval standing.
+- A mistake in `project.json` is named instead of crashing.
+- `--kind` has to fit the file's name.
+- `frame tool` says when a tool doesn't exist.
+- The rough cut no longer leaves ffmpeg waiting when a frame fails, and accepts an episode's length.
+
 ## 0.2.0 — 2027-01-01
 
 Whole films: `frame film` takes a story through ten approved steps, from the idea to the finished film, and `frame tool` holds the tools it uses: planning a place in real sizes, grey layouts, a reality check, a timed rough cut with voices, checks on pictures, clips, lips and places, and the final edit.

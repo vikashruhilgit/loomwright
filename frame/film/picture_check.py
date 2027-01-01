@@ -29,6 +29,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,6 +60,7 @@ misses = 0
 def line(text, ok=None):
     """ok: True, False, None for information, or 'unsure'."""
     global misses
+    ok = bool(ok) if isinstance(ok, np.bool_) else ok         # numpy's own False isn't False, and a MISS went uncounted
     misses += ok is False or ok == "unsure"
     print("%-7s %s" % ({None: "", True: "ok", False: "MISS", "unsure": "UNSURE"}[ok], text))
 
@@ -79,6 +81,8 @@ def finder():
         tag = hashlib.sha256(f.read()).hexdigest()[:12]
     exe = os.path.join(tempfile.gettempdir(), "mac_finder_" + tag)
     if not os.path.exists(exe):
+        if not shutil.which("xcrun"):
+            sys.exit("Can't build the finder: it needs a Mac with Apple's developer tools")
         part = "%s.%d" % (exe, os.getpid())
         r = subprocess.run(["xcrun", "swiftc", "-O", src, "-o", part], capture_output=True, text=True)
         if r.returncode:
