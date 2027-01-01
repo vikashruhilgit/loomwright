@@ -11,7 +11,7 @@ New: Frame can ask an AI for the pictures and clips itself. Every time needs the
 - A maker runs with an empty home folder, so the person's own instructions, skills, plugins and settings can't go along. Nothing is sent unless the maker shows that it sees none.
 - Attached pictures go under plain names, without the place and date a photo can carry.
 - `--json` gives other programs a clear answer, including whether anything left the computer.
-- Clips, and changing a picture, have only been tried on a stand-in, not on the real service.
+- New pictures have worked on the real Grok, six out of six. Clips, and changing a picture, have only been tried on a stand-in.
 
 ## 0.3.1 — 2027-01-01
 

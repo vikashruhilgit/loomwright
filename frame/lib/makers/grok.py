@@ -10,7 +10,7 @@ LABEL = "Grok"
 CAN = {"picture": {"shapes": ["1:1", "16:9", "9:16", "3:2", "2:3"]},
        "change": {"shapes": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3", "2:1", "1:2"]},                 # with one picture, it keeps that picture's shape
        "clip": {"shapes": ["1:1", "16:9", "9:16", "4:3", "3:4", "3:2", "2:3"], "last_frame": True, "references": 14, "seconds": [1, 15], "quality": ["480p", "720p"]}}
-TRIED = []          # which of those have worked through Frame on the real service
+TRIED = ["picture"]   # which of those have worked through Frame on the real service: six new pictures, 2027-01-01
 EMPTY = ("projectInstructions", "skills", "plugins", "hooks", "mcpServers", "lspServers", "marketplaces", "experiments")       # what inspect has to find none of
 PLAIN = {"projectInstructions": "instructions", "mcpServers": "connected servers", "lspServers": "language servers"}
 OFF = {"GROK_%s_%s_ENABLED" % (who, what): "false" for who in ("CLAUDE", "CURSOR", "CODEX") for what in ("AGENTS", "RULES", "HOOKS", "MCPS", "SKILLS", "SESSIONS")}
