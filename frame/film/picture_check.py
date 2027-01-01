@@ -435,7 +435,7 @@ def against_layout(room, grey, img, out, scene=None):
                     lost = True
                     continue
                 text.append("%.0f cm %s, plan %.0f" % (real + (mine[hi] - mine[lo]) / k, word, real))
-        if lost:
+        if lost:                                                 # one way in doubt puts the whole thing in doubt, so the other size goes too
             text = ["can't tell its size, because it's small or far off, and the lines may belong to something else. Look by eye"]
         if off:
             text.append("off: " + ", ".join("%s %d px %s" % (e, abs(s), way[(name, e)][s > 0]) for e, s in off.items()))

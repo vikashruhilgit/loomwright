@@ -279,7 +279,12 @@ if ONLY:
     with tempfile.TemporaryDirectory() as tmp:
         parts[ONLY](os.path.realpath(tmp))
     sys.exit(1 if fails else 0)
-pc.finder()                                                       # built once, before the parts run side by side
+if sys.platform != "darwin":                                      # these need the Mac's own people, hand and text finders
+    for n in ("prop", "people", "hand", "writing"):
+        del parts[n]
+        print("skip  the %s part: Mac only" % n)
+else:
+    pc.finder()                                                   # built once, before the parts run side by side
 jobs = [subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), FIGURE, "--part", n], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for n in parts]
 for n, job in zip(parts, jobs):
     text = job.communicate()[0]
