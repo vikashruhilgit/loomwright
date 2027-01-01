@@ -41,7 +41,7 @@ Ask `/frame:make` for a trailer, short, episode or advert. Frame takes you throu
 ## What it needs
 Python 3.9 or newer, `numpy`, `opencv-python` and `ffmpeg`. Films also need `Pillow`, and a Mac for the rough cut's voices, the lip check and the people check. Comparing faces within a clip also needs a Mac with Apple's developer tools. You also need a picture or video tool of your own, because Frame doesn't make the pictures.
 
-If you have Grok's command-line tool and are signed in, Frame can send to it for you, after asking each time. It makes sure Grok shares only the prompt and the pictures you agreed to, and not your own instructions, skills or settings. How: `skills/frame/references/grok.md`.
+Frame works with any picture or video AI. For most, it gives you the words and the pictures to attach, and you bring the files back. If you have Grok's command-line tool and are signed in, Frame can ask it for you, with your yes each time. It makes sure only the prompt and the pictures you agreed to are shared, and not your own instructions, skills or settings. How, and how to add another AI: `skills/frame/references/sending.md`.
 
 Any other AI can use it too: start with `skills/frame/SKILL.md` and run `bin/frame`.
 

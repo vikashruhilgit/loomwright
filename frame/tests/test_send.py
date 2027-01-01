@@ -41,7 +41,10 @@ got = dict(want, **how.get("changed", {}))
 with open(os.path.join(s, "chat_history.jsonl"), "w") as f:
     f.write(json.dumps({"type": "user", "content": text + how.get("leak", "")}) + "\\n")
     f.write(json.dumps({"type": "assistant", "tool_calls": [{"name": a[a.index("--tools") + 1], "arguments": json.dumps(got)}]}) + "\\n")
+n = len([1 for l in open(log) if '"send"' in l]) - 1
 for i in range(how.get("makes", 1)):
+    if how.get("many"):
+        how["picture"] = os.path.join(how["many"], "%%d.jpg" %% n)
     shutil.copy(how["clip"] if clip else how["picture"], os.path.join(s, "videos/%%d.mp4" %% i if clip else "images/%%d.jpg" %% i))
 print(json.dumps({"text": how.get("says", "images/1.jpg")}))
 '''
@@ -70,13 +73,13 @@ with tempfile.TemporaryDirectory() as d:
     open(fake, "w").write(FAKE % (sys.executable, how, log))
     os.chmod(fake, 0o755)
 
-    def go(*a, env=None, **h):
+    def go(*a, env=None, do="send", **h):
         """What came back, and what the stand-in was asked to do."""
         json.dump(dict({"picture": os.path.join(d, "made.jpg"), "clip": os.path.join(d, "made.mp4")}, **h), open(how, "w"))
         open(log, "w").close()
         e = {k: v for k, v in os.environ.items() if not k.startswith(("GROK_", "XAI_"))}
         e.update(dict(HOME=person, FRAME_GROK=fake, XAI_API_KEY="a-key", GROK_SKILLS="mine", PYTHONPATH=LIBS), **(env or {}))
-        r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "bin", "frame"), "send", *a, "--json"], capture_output=True, text=True, env=e)
+        r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "bin", "frame"), do, *a, *(["--maker", "grok"] if do == "send" else []), "--json"], capture_output=True, text=True, env=e)
         did = [json.loads(l) for l in open(log)]
         try:
             out = json.loads(r.stdout)
@@ -86,8 +89,11 @@ with tempfile.TemporaryDirectory() as d:
 
     before = set(glob.glob("/tmp/frame-*"))
     yes = ("--words", "yes, send it")
-    c, o, s, e = go("--check")
-    say(c == 0 and o == {"ok": True, "sent": False, "private": []} and not s, "checking sends nothing", (o, e))
+    c, o, s, e = go(do="makers")
+    g = {m["id"]: m for m in o.get("makers", [])}
+    say(c == 0 and o["format"] == 1 and g["grok"]["ready"] and g["hand"]["by_hand"] and g["grok"]["can"]["clip"]["last_frame"] and not s, "the makers are listed, by hand too, and nothing is sent", (o, e))
+    c, o, s, e = go(do="makers", inspect={"skills": [1]})
+    say(c == 0 and not o["makers"][0]["ready"] and "skills" in o["makers"][0]["why"], "a maker that would share something isn't ready", o)
 
     # ---- nothing goes out
     for name, h in (("instructions", {"inspect": {"projectInstructions": [{"path": "x"}]}}), ("skills", {"inspect": {"skills": [1]}}), ("plugins", {"inspect": {"plugins": [1]}}),
@@ -103,7 +109,7 @@ with tempfile.TemporaryDirectory() as d:
     for name, a in (("no yes", ("p.txt", "no.png")), ("a question", ("p.txt", "no.png", "--words", "is it private?")), ("a yes with a condition", ("p.txt", "no.png", "--words", "yes but make it blue")),
                     ("a file that's already there", ("p.txt", "full/a.png") + yes), ("an empty prompt", ("empty.txt", "no.png") + yes), ("no prompt", ("none.txt", "no.png") + yes),
                     ("a broken picture", ("p.txt", "no.png", "--with", "full/a.png") + yes), ("a secret that isn't a picture", ("p.txt", "no.png", "--with", "person-name/.grok/auth.json") + yes),
-                    ("a clip with no first picture", ("p.txt", "no.mp4") + yes), ("a picture with a length", ("p.txt", "no.png", "--seconds", "5") + yes), ("a kind Grok doesn't make", ("p.txt", "no.gif") + yes)):
+                    ("a clip with no first picture", ("p.txt", "no.mp4") + yes), ("a picture with a length", ("p.txt", "no.png", "--seconds", "5") + yes), ("a kind nobody makes", ("p.txt", "no.gif") + yes), ("a shape it can't make", ("p.txt", "no.png", "--shape", "4:5") + yes)):
         c, o, s, e = go(*a)
         say(c == 1 and o.get("sent") is False and o.get("why") and not s, "nothing is sent with %s" % name, (o, s, e))
     c, o, s, e = go("p.txt", "no.png", *yes, env={"HOME": d})
@@ -124,7 +130,7 @@ with tempfile.TemporaryDirectory() as d:
 
     # ---- with pictures to work from
     c, o, s, e = go("p.txt", "two.jpg", "--with", "private-name.png", "made.jpg", *yes)
-    say(c == 0 and o["tool"] == "image_edit" and s[0]["files"] == ["image_1.png", "image_2.png"] and "private-name" not in json.dumps(s), "attached pictures go in order, under plain names", (o, s, e))
+    say(c == 0 and o["did"] == "change" and s[0]["files"] == ["image_1.png", "image_2.png"] and "private-name" not in json.dumps(s), "attached pictures go in order, under plain names", (o, s, e))
 
     b = open("made.jpg", "rb").read()
     note = b"Exif\0\0GPS-51.5"
@@ -138,7 +144,7 @@ with tempfile.TemporaryDirectory() as d:
     # ---- a clip
     c, o, s, e = go("p.txt", "c.mp4", "--start", "made.jpg", "--end", "private-name.png", "--seconds", "4", *yes)
     w = s[0]["want"] if s else {}
-    say(c == 0 and o["tool"] == "reference_to_video" and (w["duration"], w["resolution_name"]) == (4, "720p") and w["first_frame"].endswith("start.png") and w["last_frame"].endswith("end.png") and o["seconds"] > 0.5, "a clip starts and ends on the pictures given", (o, w, e))
+    say(c == 0 and o["did"] == "clip" and (w["duration"], w["resolution_name"]) == (4, "720p") and w["first_frame"].endswith("start.png") and w["last_frame"].endswith("end.png") and o["seconds"] > 0.5, "a clip starts and ends on the pictures given", (o, w, e))
 
     # ---- things Grok does wrong, after the send
     c, o, s, e = go("p.txt", "x.png", *yes, changed={"prompt": "A nicer mug"})
@@ -152,13 +158,55 @@ with tempfile.TemporaryDirectory() as d:
     c, o, s, e = go("p.txt", "l.png", *yes, leak="\nworkspace: %s/work" % person)
     say(o["private"] and "Don't send again" in e, "if its record shows something private went out, it says so", (o, e))
 
+    # ---- a whole request
+    def frame(*x):
+        return subprocess.run([sys.executable, "-B", os.path.join(HERE, "bin", "frame"), *x], capture_output=True, text=True)
+
+    def ask(name, kind="photo", **more):
+        frame("new", name, kind, "--words", "a red mug")
+        f = os.path.join("frame-work", name, "request.json")
+        q = json.load(open(f))
+        q.update(shape="16:9", use="a card", style="photo", must=["The mug is red", "The table is wooden"], assumed=["Morning light"], **more)
+        json.dump(q, open(f, "w"))
+        frame("agree", name, "--words", "yes")
+        open("frame-work/%s/prompt-still.txt" % name, "w").write("A red mug stands on a wooden table in soft morning light, seen from the front, photo.")
+        return os.path.join("frame-work", name, "state.json")
+
+    many = os.path.join(d, "many")
+    os.makedirs(many)
+    for i in range(3):
+        cv2.imwrite(os.path.join(many, "%d.jpg" % i), np.roll(img, 20 * i, 1))
+    st = ask("mug")
+    c, o, s, e = go("mug", "--maker", "hand", do="make")
+    say(c == 0 and not o["sent"] and "red mug" in o["by_hand"]["prompt"] and not s, "by hand gives the words, and sends nothing", (o, e))
+    c, o, s, e = go("mug", "--maker", "grok", "--count", "3", do="make")
+    say(c == 1 and not o["sent"] and not s, "a request needs a yes too", o)
+    c, o, s, e = go("mug", "--maker", "grok", "--count", "3", *yes, do="make", many=many)
+    v = json.load(open(st))["versions"]
+    say(c == 0 and o["versions"] == ["v1", "v2", "v3"] and len(s) == 3 and all(x["maker"] == "grok" for x in v.values()), "three are made with one yes, and each remembers its maker", (o, e))
+    say(len(s) == 3 and s[0]["want"]["prompt"].startswith("A red mug stands") and not glob.glob("frame-work/mug/making-*"), "they come from the request's own prompt, and nothing is left behind", s)
+    c, o, s, e = go("mug", "--maker", "grok", "--count", "3", *yes, do="make", makes=0, says="limit reached")
+    say(c == 1 and o["sent"] and len(s) == 1 and "limit reached" in o["why"] and o["versions"] == [], "if one fails, the rest aren't sent", o)
+    c, o, s, e = go("mug", "--maker", "grok", *yes, do="make")
+    say(c == 1 and o["sent"] and o["stage"] == "added" and glob.glob("frame-work/mug/loose/*"), "a result that can't be added is kept, not lost", o)
+    c, o, s, e = go("mug", "--maker", "grok", *yes, do="make", picture=os.path.join(d, "p.txt"))
+    say(c == 1 and o["sent"] and "damaged" in o["why"] and len(glob.glob("frame-work/mug/loose/*")) == 2, "a damaged result is kept too", o)
+    ask("card")
+    q = json.load(open("frame-work/card/request.json"))
+    json.dump(dict(q, shape="4:5"), open("frame-work/card/request.json", "w"))
+    c, o, s, e = go("card", "--maker", "grok", *yes, do="make")
+    say(c == 1 and not s and "agreed" in o["why"], "a list changed since their yes isn't sent", o)
+    frame("agree", "card", "--words", "yes")
+    c, o, s, e = go("card", "--maker", "grok", *yes, do="make")
+    say(c == 0 and s[0]["want"]["aspect_ratio"] == "2:3" and "4:5" in o["notes"][0], "a shape it can't make becomes the nearest one, and says so", (o, e))
+
     # ---- it takes too long
     sys.path.insert(0, os.path.join(HERE, "lib"))
     sys.dont_write_bytecode = True
     import send
     os.environ.update(HOME=person, FRAME_GROK=fake)
     json.dump({"sleep": 60}, open(how, "w"))
-    with send.Room() as r:
+    with send.Room(send.maker("grok")) as r:
         t = time.time()
         code, _, why = r.run(["-p", "x {\"prompt\": 1}"], 2)
         say(code is None and "longer than 2" in why and time.time() - t < 20, "a send that hangs is stopped", (code, why))

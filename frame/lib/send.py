@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
-"""Asks the Grok tool on this computer for one picture or clip, and shares nothing else with it.
+"""Asks an AI on this computer for pictures or clips, and shares nothing else with it.
 
-  frame send --check [--json]                                          is it ready, and would it share anything private? Sends nothing
-  frame send PROMPT.txt OUT.png --words "their yes" [--json]           one picture. One yes is for one send
+  frame makers [--json]                                  every AI Frame knows, what it can do, and is it ready? Sends nothing
+  frame make NAME --maker grok --count 3 --words "their yes" [--json]
+                                                         makes the open step of a request, from its own prompt. Each one is added as a version
+  frame make NAME --maker hand [--json]                  the words and pictures to take to any other AI by hand. Sends nothing
+  frame send PROMPT.txt OUT.png --maker grok --words "their yes" [--json]           one loose picture. One yes is for one send
        [--with PICTURE ...]      pictures to work from, in order. They are uploaded
        [--shape 16:9]            such as 1:1, 16:9, 9:16, 3:2, 2:3
-  frame send PROMPT.txt OUT.mp4 --start PICTURE --words "their yes"    one clip that starts from a picture. Not tried for real yet
+  frame send PROMPT.txt OUT.mp4 --maker grok --start PICTURE --words "their yes"    one clip that starts from a picture
        [--end PICTURE] [--seconds 6] [--quality 480p|720p]
 
-Left alone, Grok reads the person's own instructions, skills, plugins and settings, and sends parts of them to xAI. So it's run with an empty
-home folder that is thrown away afterwards, and with nothing of ours in its settings. Before every send its own 'inspect' has to agree that it
-found nothing. Attached pictures are copied under plain names first, without the
-place and date a photo can carry. It uses the login that's already there, which Frame never opens, and no
-API key, so nothing can be charged to one. With --json it prints one object: ok, sent (did anything leave this computer?), and file or why.
+Each maker is one file in lib/makers. What keeps private things in is here, so every maker gets it: an empty home folder that is thrown away
+afterwards, none of the person's settings or keys, and plain copies of the pictures without the place and date a photo can carry. A maker has to
+show that it sees nothing private, or nothing is sent. With --json it prints one object: ok, sent (did anything leave this computer?), and why not.
 """
 import argparse
+import contextlib
 import glob
+import importlib
 import json
+import math
 import os
 import shutil
 import signal
@@ -31,45 +35,37 @@ import numpy as np
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import Stop, clip_facts, need, picture, write_png
-from job import yes
+from job import Job, yes
 
-EMPTY = ("projectInstructions", "skills", "plugins", "hooks", "mcpServers", "lspServers", "marketplaces", "experiments")       # what inspect has to find none of
-PLAIN = {"projectInstructions": "instructions", "mcpServers": "connected servers", "lspServers": "language servers"}
-OFF = {"GROK_%s_%s_ENABLED" % (who, what): "false" for who in ("CLAUDE", "CURSOR", "CODEX") for what in ("AGENTS", "RULES", "HOOKS", "MCPS", "SKILLS", "SESSIONS")}
-OFF.update(GROK_MEMORY="0", GROK_TELEMETRY_ENABLED="false", GROK_TELEMETRY_TRACE_UPLOAD="false", GROK_FEEDBACK_ENABLED="false", DISABLE_TELEMETRY="1",
-           DISABLE_ERROR_REPORTING="1", GROK_DISABLE_EXPERIMENTS="1", GROK_DISABLE_AUTOUPDATER="1")
-PICTURES, LONGEST_WAIT = (".png", ".jpg", ".jpeg", ".webp"), 600
+FORMAT = 1           # goes up when the JSON changes in a way that could break its reader
+PICTURES, LONGEST_WAIT, MOST = (".png", ".jpg", ".jpeg", ".webp"), 600, 6
 MAKES = (".png", ".jpg", ".jpeg")
+HAND = {"id": "hand", "label": "By hand", "by_hand": True, "ready": True, "private": [], "can": {"picture": {}, "change": {}, "clip": {}}, "tried": ["picture", "change", "clip"]}
 
 
-def home():
-    return os.path.expanduser("~")
+def known():
+    return sorted(os.path.basename(f)[:-3] for f in glob.glob(os.path.join(os.path.dirname(os.path.abspath(__file__)), "makers", "[a-z]*.py")))
 
 
-def program():
-    path = os.environ.get("FRAME_GROK") or os.path.join(home(), ".grok", "bin", "grok")
-    path = path if os.path.isfile(path) else shutil.which("grok")
-    need(path, "the Grok tool isn't on this computer. Use the prompt in any other tool, and bring the file back")
-    return path
-
-
-def login():
-    """Where the login is kept. Only its place is used. Frame never opens it."""
-    path = os.environ.get("GROK_AUTH_PATH") or os.path.join(os.environ.get("GROK_HOME") or os.path.join(home(), ".grok"), "auth.json")
-    need(os.path.isfile(path), "nobody is signed in to Grok here. The person signs in themselves, with: grok login")
-    return os.path.realpath(path)
+def maker(name):
+    need(name, "say which AI, with --maker. See: frame makers")
+    need(name in known(), "there is no maker called %s. There is: %s" % (name, ", ".join(known() + ["hand"])))
+    return importlib.import_module("makers." + name)
 
 
 class Room:
-    """An empty home for Grok, gone when we're done. Its path has nobody's name in it."""
+    """An empty home for a maker, gone when we're done. Its path has nobody's name in it."""
+
+    def __init__(self, m):
+        self.m = m
 
     def __enter__(self):
-        where, self.grok = login(), program()                     # these can stop, so before there is a folder to leave behind
+        self.program, login = self.m.ready()                      # this can stop, so it comes before there is a folder to leave behind
         self.dir = os.path.realpath(tempfile.mkdtemp(prefix="frame-", dir="/tmp" if os.path.isdir("/tmp") else None))
-        for n in ("home", "grok", "work"):
-            os.mkdir(os.path.join(self.dir, n))
-        self.work = os.path.join(self.dir, "work")
-        self.env = dict(OFF, PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=os.path.join(self.dir, "home"), GROK_HOME=os.path.join(self.dir, "grok"), TMPDIR=self.dir, LANG="en_US.UTF-8", GROK_AUTH_PATH=where)
+        home, self.own, self.work = (os.path.join(self.dir, n) for n in ("home", "own", "work"))
+        for n in (home, self.own, self.work):
+            os.mkdir(n)
+        self.env = dict(self.m.settings(self.own, login), PATH="/usr/bin:/bin:/usr/sbin:/sbin", HOME=home, TMPDIR=self.dir, LANG="en_US.UTF-8")
         return self
 
     def __exit__(self, *_):
@@ -77,7 +73,7 @@ class Room:
 
     def run(self, args, wait):
         """In a group of its own, so that nothing it started is left running."""
-        p = subprocess.Popen([self.grok] + args, cwd=self.work, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
+        p = subprocess.Popen([self.program] + args, cwd=self.work, env=self.env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
         try:
             out, err = p.communicate(timeout=wait)
             return p.returncode, out, err
@@ -90,100 +86,67 @@ class Room:
                 pass
             p.wait()
 
-    def private(self):
-        """Everything Grok found that it could pass on. An answer we can't read counts as something found."""
-        code, out, err = self.run(["inspect", "--json"], 60)
-        try:
-            d = json.loads(out) if code == 0 else None
-        except ValueError:
-            d = None
-        if not isinstance(d, dict):
-            return ["'grok inspect' gave no answer that Frame can read: %s" % (err or out).strip()[-200:]]
-        found = []
-        for k in EMPTY:
-            if not isinstance(d.get(k), list):
-                found.append("'grok inspect' no longer says anything about %s" % PLAIN.get(k, k))
-            elif d[k]:
-                found.append("%d %s" % (len(d[k]), PLAIN.get(k, k)))
-        agents = d.get("agents")
-        if not isinstance(agents, list) or any((a.get("source") or {}).get("type") != "builtin" for a in agents):
-            found.append("agents that aren't Grok's own")
-        rules = d.get("permissions") or {}
-        if rules.get("sources") != [] or rules.get("managedSettingsExists") is not False:
-            found.append("permission settings")
-        if (d.get("configSources") or {}).get("layers") != []:
-            found.append("settings files")
-        if d.get("projectRoot") or os.path.realpath(str(d.get("cwd"))) != self.work:
-            found.append("a project folder")
-        return found
 
+# ---------------------------------------------------------------- one send
 
-def asked(a):
-    """Which of Grok's tools to use, and exactly what to hand it. Pictures go in under plain names."""
-    clip = a.out.lower().endswith(".mp4")
-    need(clip or a.out.lower().endswith(MAKES), "the file to make ends in .png, .jpg or .mp4")
-    need(not os.path.exists(a.out), "%s is already there, and a send never writes over anything" % a.out)
-    need(os.path.isfile(a.prompt), "there is no prompt at %s" % a.prompt)
-    with open(a.prompt, encoding="utf-8") as f:
-        words = f.read().strip()
-    need(words, "the prompt is empty")
-    need(clip or not (a.start or a.end or a.seconds), "--start, --end and --seconds are for a clip, and %s is a picture" % a.out)
-    need(not clip or a.start, "a clip starts from an approved picture. Name it with --start")
-    need(a.seconds is None or 1 <= a.seconds <= 15, "--seconds is 1 to 15")
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    for p in a.pictures + [x for x in (a.start, a.end) if x]:
+def check(m, want, out):
+    """Everything that can be wrong before a send. Returns what kind of job it is."""
+    clip = out.lower().endswith(".mp4")
+    need(clip or out.lower().endswith(MAKES), "the file to make ends in .png, .jpg or .mp4")
+    need(want["prompt"].strip(), "the prompt is empty")
+    need(clip or not (want["start"] or want["end"] or want["seconds"]), "a first picture, a last picture and seconds are for a clip, and %s is a picture" % out)
+    need(not clip or want["start"], "a clip starts from an approved picture. Name it with --start")
+    job = "clip" if clip else "change" if want["pictures"] else "picture"
+    can = m.CAN.get(job)
+    need(can, "%s can't do this: %s" % (m.LABEL, job))
+    need(want["shape"] in can["shapes"], "%s can't make %s here. It can make: %s" % (m.LABEL, want["shape"], ", ".join(can["shapes"])))
+    if clip:
+        low, high = can["seconds"]
+        want["seconds"] = want["seconds"] or min(6, high)
+        want["quality"] = want["quality"] or can["quality"][-1]
+        need(low <= want["seconds"] <= high, "%s makes clips of %g to %g seconds" % (m.LABEL, low, high))
+        need(want["quality"] in can["quality"], "%s makes clips in: %s" % (m.LABEL, ", ".join(can["quality"])))
+        need(not want["end"] or can["last_frame"], "%s can't end a clip on a picture" % m.LABEL)
+        need(len(want["pictures"]) <= can["references"], "%s takes %d pictures at most" % (m.LABEL, can["references"]))
+    for p in want["pictures"] + [x for x in (want["start"], want["end"]) if x]:
         need(p.lower().endswith(PICTURES), "%s isn't a picture" % p)
         picture(p)
-    return clip, words
+    return job
 
 
-def send(a):
-    clip, words = asked(a)
-    yes(a.words)
-    with Room() as r:
-        found = r.private()
+def once(m, want, out):
+    """One send, by someone who has the person's yes."""
+    need(not os.path.exists(out), "%s is already there, and a send never writes over anything" % out)
+    job = check(m, want, out)
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with Room(m) as r:
+        found = m.private(r)
         if found:
-            return {"ok": False, "sent": False, "stage": "private", "why": "Grok would share more than this request, so nothing was sent. It found: " + "; ".join(found), "private": found}
+            return {"ok": False, "sent": False, "stage": "private", "why": "%s would share more than this request, so nothing was sent. It found: %s" % (m.LABEL, "; ".join(found)), "private": found}
 
         def put(path, name):
             to = os.path.join(r.work, name + ".png")
             write_png(to, bare(path))
             return to
-        plain = [put(p, "image_%d" % (i + 1)) for i, p in enumerate(a.pictures)]
-        want = {"prompt": words, "aspect_ratio": a.shape}
-        if clip:
-            tool = "reference_to_video"
-            want.update(first_frame=put(a.start, "start"), duration=a.seconds or 6, resolution_name=a.quality)
-            want.update({"last_frame": put(a.end, "end")} if a.end else {}, **({"images": plain} if plain else {}))
-        else:
-            tool = "image_edit" if plain else "image_gen"
-            want.update({"image": plain} if plain else {})
-        text = ("Call the %s tool directly, exactly once, with exactly these arguments. Copy the prompt word for word and change nothing:\n\n%s\n\n"
-                "Don't make a second one, whatever it looks like. Then reply with only the saved file path, or the exact error." % (tool, json.dumps(want, ensure_ascii=False, indent=1)))
+        plain = dict(want, pictures=[put(p, "image_%d" % (i + 1)) for i, p in enumerate(want["pictures"])], start=want["start"] and put(want["start"], "start"), end=want["end"] and put(want["end"], "end"))
         t = time.time()
-        code, out, err = r.run(["-p", text, "--tools", tool, "--disallowed-tools", "use_tool,search_tool", "--allow", tool, "--no-memory", "--no-subagents", "--disable-web-search", "--output-format", "json"], LONGEST_WAIT)
-        d = {"ok": False, "sent": True, "tool": tool, "took": round(time.time() - t, 1)}
-        d.update(after(r, tool, want))
-        made = sorted(f for f in glob.glob(os.path.join(r.env["GROK_HOME"], "sessions", "*", "*", "videos" if clip else "images", "*")) if os.path.isfile(f))
+        made, record, passed, said = m.make(r, job, plain, LONGEST_WAIT)
+        d = dict({"ok": False, "sent": True, "did": job, "took": round(time.time() - t, 1), "private": leaks(record, want["prompt"])}, **passed)
         if not made:
-            try:
-                out = str(json.loads(out).get("text") or out)
-            except (ValueError, AttributeError):
-                pass
-            return dict(d, stage="made", why="Grok made nothing. It said: %s" % ((out.strip() or err.strip())[-400:] or "nothing"))
-        base, end = os.path.splitext(a.out)
-        names = [a.out] + ["%s_extra%d%s" % (base, i, end) for i in range(1, len(made))]
+            return dict(d, stage="made", why="%s made nothing. It said: %s" % (m.LABEL, said[-400:] or "nothing"))
+        base, end = os.path.splitext(out)
+        names = [out] + ["%s_extra%d%s" % (base, i, end) for i in range(1, len(made))]
         for f, to in zip(made, names):                            # every one is kept: it was paid for with a send
             keep(f, to)
-        d.update(file=a.out, **({"extra": names[1:]} if names[1:] else {}))
+        d.update(file=out, **({"extra": names[1:]} if names[1:] else {}))
         try:
-            if clip:
-                c = clip_facts(a.out)
+            if job == "clip":
+                c = clip_facts(out)
                 d.update(width=c["w"], height=c["h"], seconds=round(c["seconds"], 2))
             else:
-                d.update(height=picture(a.out).shape[0], width=picture(a.out).shape[1])
+                d.update(height=picture(out).shape[0], width=picture(out).shape[1])
         except Stop as e:
-            return dict(d, stage="made", why="Grok's file is damaged: %s" % e)
+            return dict(d, stage="made", why="the file it made is damaged: %s" % e)
         return dict(d, ok=True)
 
 
@@ -197,7 +160,7 @@ def bare(path):
 
 
 def keep(src, out):
-    """Grok saves JPEGs. A .png is the same pixels in a file that loses nothing more. Never stops: the send is already spent."""
+    """A .png is the same pixels in a file that loses nothing more. Never stops: the send is already spent."""
     if out.lower().endswith(".png") and not src.lower().endswith(".png"):
         try:
             return write_png(out, picture(src))
@@ -206,66 +169,148 @@ def keep(src, out):
     shutil.copyfile(src, out)
 
 
-def after(r, tool, want):
-    """Reads Grok's own record of what it sent: was the prompt passed on word for word, and did anything private go with it?"""
-    text, calls, d = "", [], {}
-    for f in glob.glob(os.path.join(r.env["GROK_HOME"], "sessions", "*", "*", "*")):
-        if os.path.basename(f) in ("system_prompt.txt", "chat_history.jsonl"):
-            with open(f, encoding="utf-8", errors="replace") as h:
-                lines = h.read()
-            text += lines
-            for l in lines.split("\n") if f.endswith(".jsonl") else []:
+def leaks(record, prompt):
+    """Reads the maker's own record of what it sent, for anything that says who the person is."""
+    home = os.path.expanduser("~")
+    rest = record.replace(json.dumps(prompt)[1:-1], "")
+    return [what for what, sign in (("the path of the person's home folder", home), ("the name on their account", os.path.basename(home))) if len(sign) > 3 and sign in rest]
+
+
+# ---------------------------------------------------------------- the commands
+
+def makers():
+    rows = []
+    for name in known():
+        m = maker(name)
+        try:
+            with Room(m) as r:
+                found = m.private(r)
+            why = "it would share: " + "; ".join(found) if found else None
+        except Stop as e:
+            found, why = [], str(e)
+        rows.append({"id": name, "label": m.LABEL, "by_hand": False, "ready": not why, **({"why": why} if why else {}), "private": found, "can": m.CAN, "tried": m.TRIED})
+    return {"format": FORMAT, "ok": True, "sent": False, "makers": rows + [HAND]}
+
+
+def send(a):
+    need(len(a.rest) == 2, "name the prompt's file and the file to make. See: frame send --help")
+    need(a.maker != "hand", "by hand there is nothing to send. Take the prompt and the pictures to the other AI")
+    m = maker(a.maker)
+    need(os.path.isfile(a.rest[0]), "there is no prompt at %s" % a.rest[0])
+    with open(a.rest[0], encoding="utf-8") as f:
+        want = {"prompt": f.read().strip(), "shape": a.shape or "16:9", "pictures": a.pictures, "start": a.start, "end": a.end, "seconds": a.seconds, "quality": a.quality}
+    check(m, dict(want), a.rest[1])
+    yes(a.words)
+    return once(m, want, a.rest[1])
+
+
+def near(shape, shapes):
+    """The closest shape a maker can do."""
+    size = lambda s: math.log(float(s.split(":")[0]) / float(s.split(":")[1]))
+    return min(shapes, key=lambda s: abs(size(s) - size(shape)))
+
+
+def make(a):
+    """The open step of a request, from its own prompt. The request is read again for every one, because the person can change it meanwhile."""
+    need(len(a.rest) == 1, "name one request. See: frame make --help")
+    need(not (a.pictures or a.start or a.end or a.seconds or a.shape), "the request already says what to make. Those are for frame send")
+    need(1 <= a.count <= MOST, "--count is 1 to %d" % MOST)
+    j = Job(a.rest[0]).open()
+    stage = j.stage()
+    need(stage, "every step is already approved")
+    j.settled()
+    bad, _ = j.prompt_faults(stage)
+    need(not bad, "the prompt isn't ready: " + "; ".join(bad))
+    with open(j.prompt_path(stage), encoding="utf-8") as f:
+        prompt = f.read().strip()
+    start = j.path(j.state["approved"]["still"]["version"]) if stage == "move" else None
+    base = {"format": FORMAT, "request": j.name, "step": stage, "maker": a.maker}
+    if a.maker == "hand":
+        return dict(base, ok=True, sent=False, by_hand={"prompt": prompt, "prompt_file": j.prompt_path(stage), "attach": [start] if start else [], "shape": j.ask["shape"],
+                                                         **({"seconds": j.ask["seconds"]} if start else {}), "then": "frame add %s FILE --maker NAME" % j.name})
+    m = maker(a.maker)
+    can = m.CAN.get("clip" if start else "picture")
+    need(can, "%s can't do this step" % m.LABEL)
+    want = {"prompt": prompt, "shape": near(j.ask["shape"], can["shapes"]), "pictures": [], "start": start, "end": None, "seconds": None, "quality": a.quality if start else None}
+    notes = ["%s can't make %s, so these are %s" % (m.LABEL, j.ask["shape"], want["shape"])] if want["shape"] != j.ask["shape"] else []
+    if start:
+        want["seconds"] = min(max(math.ceil(j.ask["seconds"]), can["seconds"][0]), can["seconds"][1])
+        notes += ["%s makes at most %g seconds" % (m.LABEL, want["seconds"])] if want["seconds"] < j.ask["seconds"] else []
+    check(m, dict(want), "x.mp4" if start else "x.png")
+    yes(a.words)
+    mark, sends, added = j.mark(), [], []
+    with tempfile.TemporaryDirectory(dir=j.dir, prefix="making-") as d:
+        for i in range(a.count):
+            r = once(m, dict(want), os.path.join(d, "%d%s" % (i + 1, ".mp4" if start else ".png")))
+            files = [f for f in [r.pop("file", None)] + r.pop("extra", []) if f]
+            for f in files:
                 try:
-                    calls += [json.loads(c["arguments"]) for c in json.loads(l).get("tool_calls") or [] if c.get("name") == tool]
-                except (ValueError, KeyError, TypeError, AttributeError):
-                    continue
-    d["word_for_word"] = len(calls) == 1 and all(calls[0].get(k) == v for k, v in want.items()) if calls else None
-    d["tries"] = len(calls)
-    rest = text.replace(json.dumps(want["prompt"])[1:-1], "")
-    d["private"] = [what for what, sign in (("the path of the person's home folder", home()), ("the name on their account", os.path.basename(home()))) if len(sign) > 3 and sign in rest]
-    return d
+                    need(r["ok"], r.get("why", ""))
+                    now = Job(j.name).open()
+                    need(now.stage() == stage and now.mark() == mark, "the request changed while this was being made")
+                    added.append(now.add(f, maker=a.maker))
+                except Stop as e:
+                    os.makedirs(os.path.join(j.dir, "loose"), exist_ok=True)
+                    to = os.path.join(j.dir, "loose", "%d-%s" % (time.time(), os.path.basename(f)))
+                    shutil.copyfile(f, to)
+                    r.update(ok=False, stage=r.get("stage", "added"), why="%s. The file is kept in %s" % (e, to))
+            sends.append(r)
+            if not r["ok"] or r["private"]:                       # the next would most likely fail or leak the same way
+                break
+    good = len(sends) == a.count and all(r["ok"] for r in sends)
+    last = sends[-1]
+    why = last.get("why") or (None if good else "stopped after %d, because something private was in the record" % len(sends))
+    return dict(base, ok=good, sent=any(r["sent"] for r in sends), asked=a.count, versions=added, notes=notes, private=sorted({x for r in sends for x in r["private"]}), sends=sends,
+                **({} if good else {"stage": last.get("stage", "private"), "why": why}))
 
 
-def main(argv=None):
-    p = argparse.ArgumentParser(prog="frame send", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("prompt", nargs="?")
-    p.add_argument("out", nargs="?")
-    p.add_argument("--check", action="store_true")
+def tell(do, d):
+    """The same in words."""
+    if do == "makers":
+        for m in d["makers"]:
+            print("%-8s %-10s %s" % ("ready" if m["ready"] else "not yet", m["id"], ", ".join(m["can"]) if m["ready"] else m["why"]))
+        return
+    if d.get("by_hand"):
+        h = d["by_hand"]
+        print("Take this to the other AI, in %s%s:\n\n%s\n\nAttach: %s\nThen: %s" % (h["shape"], ", %g seconds" % h["seconds"] if "seconds" in h else "", h["prompt"], ", ".join(h["attach"]) or "nothing", h["then"]))
+        return
+    if d.get("versions"):
+        print("ok      added %s" % ", ".join(d["versions"]))
+    if d["ok"] and "file" in d:
+        print("ok      %s, %dx%d, in %g s" % (d["file"], d["width"], d["height"], d["took"]))
+    for r in d.get("sends", [d] if d["ok"] else []):
+        if r["ok"] and not r["word_for_word"]:
+            print("LOOK    the prompt wasn't passed on word for word, so judge the result with that in mind")
+    for t in d.get("notes", []) + ["it made one more than asked: %s" % f for f in d.get("extra", [])]:
+        print("LOOK    " + t)
+    if not d["ok"]:
+        print("Stopped: %s%s" % (d["why"], "\nSomething was sent, so it may count against their plan." if d["sent"] else ""), file=sys.stderr)
+
+
+def main(do, argv):
+    p = argparse.ArgumentParser(prog="frame " + do, description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("rest", nargs="*")
     p.add_argument("--json", action="store_true")
+    p.add_argument("--maker", default="")
     p.add_argument("--words", default="")
-    p.add_argument("--with", dest="pictures", nargs="+", default=[])
-    p.add_argument("--shape", default="16:9", choices="1:1 16:9 9:16 4:3 3:4 3:2 2:3 2:1 1:2".split())
+    p.add_argument("--count", type=int, default=1)
+    p.add_argument("--with", dest="pictures", action="extend", nargs="+", default=[])
+    p.add_argument("--shape")
     p.add_argument("--start")
     p.add_argument("--end")
     p.add_argument("--seconds", type=int)
-    p.add_argument("--quality", default="720p", choices=["480p", "720p"])
+    p.add_argument("--quality")
     a = p.parse_args(argv)
     try:
-        if a.check:
-            with Room() as r:
-                found = r.private()
-            d = {"ok": not found, "sent": False, "private": found, **({"stage": "private", "why": "Grok would share: " + "; ".join(found)} if found else {})}
-        else:
-            need(a.prompt and a.out, "name the prompt's file and the file to make. See: frame send --help")
-            d = send(a)
+        with contextlib.redirect_stdout(sys.stderr if a.json else sys.stdout):      # with --json, only the object goes out
+            d = {"makers": lambda a: makers(), "make": make, "send": send}[do](a)
     except Stop as e:
-        d = {"ok": False, "sent": False, "stage": "setup", "why": str(e)}
+        d = {"ok": False, "sent": False, "stage": "setup", "why": str(e), "private": []}
+    d = {"format": FORMAT, **d}
     if a.json:
         print(json.dumps(d, ensure_ascii=False, indent=1))
-    elif not d["ok"]:
-        print("Stopped: %s%s" % (d["why"], "" if not d["sent"] else "\nThe request was sent, so it may count against the plan."), file=sys.stderr)
-    elif a.check:
-        print("ok      Grok is here with a login, and would share nothing but the request")
     else:
-        print("ok      %s, %dx%d, in %g s" % (d["file"], d["width"], d["height"], d["took"]))
-        if not d["word_for_word"]:
-            print("LOOK    Grok didn't pass the prompt on word for word, so judge the result with that in mind")
-        for f in d.get("extra", []):
-            print("LOOK    it made one more than asked: %s" % f)
-    if d["sent"] and d.get("private"):
-        print("LOOK    Grok's record shows it sent %s too. Don't send again until that's understood" % " and ".join(d["private"]), file=sys.stderr)
+        tell(do, d)
+    if d["sent"] and d["private"]:
+        print("LOOK    the maker's record shows it sent %s too. Don't send again until that's understood" % " and ".join(d["private"]), file=sys.stderr)
     return int(not d["ok"])
-
-
-if __name__ == "__main__":
-    sys.exit(main())

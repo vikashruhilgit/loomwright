@@ -4,12 +4,14 @@ Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`
 
 ## 0.4.0 — 2027-01-01
 
-New: `frame send` asks Grok's command-line tool for one picture or clip, if the person has it. It is optional, and every send needs their yes.
+New: Frame can ask an AI for the pictures and clips itself. Every time needs the person's yes. Grok's command-line tool is the first, and any other AI still works by hand.
 
-- Grok is run with an empty home folder, so the person's own instructions, skills, plugins and settings can't go along. Nothing is sent unless Grok's own `inspect` agrees that it sees none.
+- `frame makers` lists the AIs, what each can do, and whether it's ready.
+- `frame make NAME --maker grok --count 3` makes the open step of a request, and each version remembers who made it. `frame send` makes one loose file.
+- A maker runs with an empty home folder, so the person's own instructions, skills, plugins and settings can't go along. Nothing is sent unless the maker shows that it sees none.
 - Attached pictures go under plain names, without the place and date a photo can carry.
 - `--json` gives other programs a clear answer, including whether anything left the computer.
-- Clips are built in, but haven't been tried on the real service yet.
+- It hasn't been tried on the real service yet.
 
 ## 0.3.1 — 2027-01-01
 

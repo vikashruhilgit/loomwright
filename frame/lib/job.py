@@ -178,7 +178,7 @@ class Job:
     def settled(self):
         need(self.state["agreed"] and self.state["agreed"]["mark"] == self.mark(), "the person hasn't agreed to this list yet")
 
-    def add(self, src, note="", parent=None, stage=None):
+    def add(self, src, note="", parent=None, stage=None, maker=""):
         stage = stage or self.stage()
         need(stage, "this is already approved")
         self.settled()
@@ -195,7 +195,7 @@ class Job:
         v = "v%d" % (len(self.state["versions"]) + 1)
         name = "versions/%s%s" % (v, os.path.splitext(src)[1].lower())
         shutil.copyfile(src, os.path.join(self.dir, name))
-        self.state["versions"][v] = {"stage": stage, "file": name, "sha": h, "note": note, "parent": parent, "plain": plain, "seen": None}
+        self.state["versions"][v] = {"stage": stage, "file": name, "sha": h, "note": note, "parent": parent, "plain": plain, "seen": None, "maker": maker}
         self.keep()
         say("ok", "added as %s" % v)
         for t in plain:
@@ -285,7 +285,7 @@ class Job:
         pics.sheet(rows, out)
         return out
 
-    def fix(self, parent, edited, boxes, aim):
+    def fix(self, parent, edited, boxes, aim, maker=""):
         v = self.version(parent)
         need(parent not in self.state["rejected"], "%s was rejected. Start from the best version" % parent)
         need(aim.strip(), "say what this puts right, with --for m3 (its line in the list), or a few words")
@@ -298,7 +298,7 @@ class Job:
             say("ok", "the edit had also changed %d,%d,%d,%d. That's undone" % b)
         for t in r["notes"]:
             say("LOOK", t)
-        new = self.add(out, "fixed from %s at %s" % (parent, " and ".join(boxes)), parent)
+        new = self.add(out, "fixed from %s at %s" % (parent, " and ".join(boxes)), parent, maker=maker)
         os.remove(out)
         self.state["versions"][new]["plain"] += r["notes"]
         self.state["versions"][new].update(aim=aim.strip(), boxes=boxes)

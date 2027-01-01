@@ -7,7 +7,9 @@
   frame list NAME                             the request as a list, to show the person
   frame agree NAME --words "their yes"
   frame prompt NAME                           does the prompt ask for everything on the list?
-  frame add NAME FILE                         keep a version the tool made
+  frame makers                                which AIs can be asked from here?
+  frame make NAME --maker WHICH --count 3 --words "their yes"      ask one, and keep what it makes. See: frame make --help
+  frame add NAME FILE [--maker WHICH]         keep a version made somewhere else
   frame brief NAME                            what to give a fresh viewer
   frame judge NAME ANSWER.json                keep the viewer's answers
   frame sheet NAME                            every version side by side
@@ -21,7 +23,6 @@
 On any file, without a request:
   frame same OLD NEW [--box l,t,w,h]          what changed between two pictures?
   frame clip FILE [--still PICTURE] [--camera moves]
-  frame send PROMPT.txt OUT.png --words "their yes"     asks Grok for it, if they have Grok. See: frame send --help
   frame loop CLIP OUT.gif|OUT.mp4 [--least 1] [--most 6] [--way auto|cut|blend|bounce] [--width 640] [--mb 5]
 
 A whole film, from idea to finished:
@@ -86,18 +87,18 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] in ("film", "tool"):
         return film(argv)
-    if argv and argv[0] == "send":
+    if argv and argv[0] in ("send", "make", "makers"):
         if has("numpy") and has("cv2"):
             import send
-            return send.main(argv[1:])
+            return send.main(argv[0], argv[1:])
         if "--json" in argv:
-            print('{"ok": false, "sent": false, "stage": "setup", "why": "Something is missing. Run: frame doctor"}')
+            print('{"format": 1, "ok": false, "sent": false, "private": [], "stage": "setup", "why": "Something is missing. Run: frame doctor"}')
         print("Something is missing. Run: frame doctor", file=sys.stderr)
         return 2
     p = argparse.ArgumentParser(prog="frame", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("do", choices="doctor new next list agree prompt add brief judge sheet fix approve reject reopen finish status same clip loop send".split())
+    p.add_argument("do", choices="doctor new next list agree prompt add brief judge sheet fix approve reject reopen finish status same clip loop send make makers".split())
     p.add_argument("rest", nargs="*")
-    for f in ("words", "why", "note", "still"):
+    for f in ("words", "why", "note", "still", "maker"):
         p.add_argument("--" + f, default="")
     p.add_argument("--for", dest="aim", default="")
     p.add_argument("--box", action="append", default=[])
@@ -161,7 +162,7 @@ def main(argv=None):
                 say("ok", "it asks for everything on the list")
             return int(bool(bad))
         elif a.do == "add":
-            j.add(a.rest[1], a.note)
+            j.add(a.rest[1], a.note, maker=a.maker)
         elif a.do == "brief":
             j.brief()
         elif a.do == "judge":
@@ -169,7 +170,7 @@ def main(argv=None):
         elif a.do == "sheet":
             print(j.sheet())
         elif a.do == "fix":
-            j.fix(a.rest[1], a.rest[2], a.box, a.aim)
+            j.fix(a.rest[1], a.rest[2], a.box, a.aim, a.maker)
         elif a.do == "approve":
             j.approve(a.rest[1], a.words, a.even_so)
             say("ok", "%s is approved" % a.rest[1])

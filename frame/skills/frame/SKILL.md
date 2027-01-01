@@ -22,8 +22,8 @@ The first result is often wrong. Frame is the way from there to what the person 
 A story, voices or several shots: read `references/film/start.md` and follow it instead of the steps above. The rules below still hold.
 
 ## Rules
-1. **Ask before anything is sent, uploaded, bought or downloaded,** and say how many versions. Frame sends nothing itself, except `frame send`, and that needs their yes each time.
-2. **Use the tool they already have.** If it is Grok, `references/grok.md` shows how to send from here. If you can't reach it, give them the prompt and the pictures to attach, and ask for the files back.
+1. **Ask before anything is sent, uploaded, bought or downloaded,** and say how many versions. Frame sends nothing itself, except `frame make` and `frame send`, and those need their yes each time.
+2. **Use the tool they already have.** `references/sending.md` shows which AIs can be asked from here. If you can't reach it, give them the prompt and the pictures to attach, and ask for the files back.
 3. **Whoever made it doesn't judge it.** Give the text from `frame brief` to a new agent that hasn't seen this work, add nothing to it, and save the answer exactly as it comes back. Frame can't tell an invented answer from a real one. If you can't start one, ask the person to look.
 4. **"Unsure" and "LOOK" aren't passes.** Tell the person in plain words.
 5. **Always fix from the best version,** never from a fix of a fix that went wrong.
