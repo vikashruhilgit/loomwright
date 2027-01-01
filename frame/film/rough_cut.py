@@ -18,6 +18,7 @@ Each line is given its words at --pace, or the Mac voice's own length if that's 
 which can sound a little drawn out. It can't say whether the pacing is any good: watch it.
 """
 import argparse
+import contextlib
 import os
 import re
 import subprocess
@@ -237,20 +238,29 @@ def film(shots, total, pictures, out):
         p = subprocess.Popen(["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", "%dx%d" % (W, H + BAR),
                               "-r", str(FPS), "-i", "-", "-i", wavs, "-c:v", "libx264", "-crf", "28", "-pix_fmt", "yuv420p",
                               "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", made], stdin=subprocess.PIPE)
-        for s in shots:
-            still = base(s, pictures.get(s["id"]))
-            for f in range(round(s["start"] * FPS), round((s["start"] + s["secs"]) * FPS)):
-                now = f / FPS
-                im = still.copy()
-                dr = ImageDraw.Draw(im)
-                dr.text((20, H + 10), "Shot %s   %.1f / %g s   film %.1f / %.1f s" % (s["id"], now - s["start"], s["secs"], now, total), font=small, fill=(130, 130, 136))
-                # A line that runs on is heard over the next shot, so its words stay up there too.
-                heard = [(w, t) for q in shots for a, b, w, t, _ in q["speech"] if q["start"] + a <= now < q["start"] + b]
-                for i, (who, text) in enumerate(heard[:2]):
-                    dr.text((20, H + 40 + 40 * i), wrap(dr, "%s: %s" % (who, text), big, W - 40)[0], font=big, fill=(255, 255, 255))
-                p.stdin.write(im.tobytes())
-        p.stdin.close()
-        if p.wait():
+        try:
+            for s in shots:
+                still = base(s, pictures.get(s["id"]))
+                for f in range(round(s["start"] * FPS), round((s["start"] + s["secs"]) * FPS)):
+                    now = f / FPS
+                    im = still.copy()
+                    dr = ImageDraw.Draw(im)
+                    dr.text((20, H + 10), "Shot %s   %.1f / %g s   film %.1f / %.1f s" % (s["id"], now - s["start"], s["secs"], now, total), font=small, fill=(130, 130, 136))
+                    # A line that runs on is heard over the next shot, so its words stay up there too.
+                    heard = [(w, t) for q in shots for a, b, w, t, _ in q["speech"] if q["start"] + a <= now < q["start"] + b]
+                    for i, (who, text) in enumerate(heard[:2]):
+                        dr.text((20, H + 40 + 40 * i), wrap(dr, "%s: %s" % (who, text), big, W - 40)[0], font=big, fill=(255, 255, 255))
+                    p.stdin.write(im.tobytes())
+        except BrokenPipeError:                                   # ffmpeg gave up first. It has said why
+            pass
+        except BaseException:
+            p.kill()
+            raise
+        finally:                                                  # never leave ffmpeg waiting for a frame that won't come
+            with contextlib.suppress(BrokenPipeError):
+                p.stdin.close()
+            bad = p.wait()
+        if bad:
             sys.exit("Stopped: ffmpeg couldn't make the film")
         got = float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", made],
                                    capture_output=True, text=True).stdout or 0)
@@ -326,8 +336,8 @@ def main(argv=None):
     target = None
     if a.target:
         try:
-            target = [seconds(x) for x in a.target.split(":")]
-            assert len(target) == 2 and target[0] <= target[1]
+            target = [float(x) for x in a.target.split(":")]      # a whole episode can be longer than any one shot may be
+            assert len(target) == 2 and 0 <= target[0] <= target[1]
         except (ValueError, AssertionError):
             sys.exit("Stopped: --target needs two numbers, like 60:80")
     total = plan(shots, voice, at)

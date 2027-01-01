@@ -112,6 +112,23 @@ with tempfile.TemporaryDirectory() as d:
     text = run(path, "--check", "--pace", "4", "--beat", "1")[1]
     say("Shot 2, 2.5 to 3.0 s (film 5.5 to 6.0)  ADA: Three." in text, "--pace and --beat set each line's exact start and end")
     run(path, "--check")
+    say(run(path, "--check", "--target", "300:1500")[0] == 1, "an episode's usual length is a target like any other")
+
+    started, honest = [], subprocess.Popen                       # a picture that turns out to be broken, halfway through
+    bad_pic = os.path.join(d, "bad.png")
+    with open(bad_pic, "w") as f:
+        f.write("not a picture")
+    rough_cut.subprocess.Popen = lambda *a, **k: started.append(honest(*a, **k)) or started[-1]
+    try:
+        run(path, out, "--frame", "2=" + bad_pic)
+        stopped = False
+    except OSError:
+        stopped = True
+    finally:
+        rough_cut.subprocess.Popen = honest
+    ours = [p for p in started if p.args[0] == "ffmpeg"]
+    say(stopped and len(ours) == 1 and ours[0].stdin.closed and ours[0].returncode is not None, "a frame that fails doesn't leave ffmpeg waiting")
+    run(path, "--check")
     say(rough_cut.PACE == 2.2 and rough_cut.BEAT == 1.5, "  and the next run goes back to the defaults")
     say(run(path, "--check", "--pace", "0")[0] == "stop", "a pace of nothing is refused")
     rough_cut.speak = tone

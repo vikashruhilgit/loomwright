@@ -64,6 +64,8 @@ def film(argv):
     elif len(argv) > 1 and argv[1] in tools:
         name, rest = argv[1], argv[2:]
     else:
+        if len(argv) > 1:
+            print("Stopped: there's no tool called %s. These are the tools:" % argv[1], file=sys.stderr)
         for t in tools:
             with open(os.path.join(home, t + ".py"), encoding="utf-8") as f:
                 print("%-14s %s" % (t, f.read().split('"""')[1].split("\n")[0]))

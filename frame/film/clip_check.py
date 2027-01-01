@@ -216,6 +216,7 @@ def main(argv=None):
 
     def line(text, ok=None):
         nonlocal bad
+        ok = None if ok is None else bool(ok)                     # numpy's own False isn't False, and a MISS would go uncounted
         bad += ok is False
         print("%-6s %s" % ({None: "", True: "ok", False: "MISS"}[ok], text))
 

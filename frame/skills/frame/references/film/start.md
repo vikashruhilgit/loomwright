@@ -18,8 +18,8 @@ frame film next my-story
 4. **Whoever made it doesn't judge it.** Ask someone fresh. Enlarge hands, faces and points of contact, and let a person decide.
 5. **Reject the whole set if every version has a fault.** After two rejections, change the plan, not the words.
 6. **Record every try** with `frame film take`, bad ones too.
-7. **The real world holds,** unless the story says there is magic. Write a reality sheet before each picture or clip. Nothing forces this, so it is up to you.
-8. **Say what you couldn't check.** "ok" means no fault was found, not that the film is good.
+7. **The real world holds,** unless the story says there is magic. Every picture or clip has a reality sheet, and it can't be kept until the sheet passes. Only filmed footage needs none, so never call a shot filmed when it isn't.
+8. **Say what you couldn't check, and every fault the checks found.** `--even-so` is only for a fault the person was told about. "ok" means no fault was found, not that the film is good.
 
 | Need | Read |
 |---|---|

@@ -36,7 +36,7 @@ It works on its own, without Loomwright. Then try:
 After two failed fixes of the same thing, it changes the plan instead of trying the same words again.
 
 ## Whole films
-Ask `/frame:make` for a trailer, short, episode or advert. Frame takes you through ten steps, from the idea to the finished film. You approve each one, and nothing is generated until the story works as a timed rough cut in grey drawings. Places are planned in real sizes, so rooms and people stay the same from shot to shot.
+Ask `/frame:make` for a trailer, short, episode or advert. Frame takes you through ten steps, from the idea to the finished film. You approve each one, and nothing is generated until the story works as a timed rough cut in grey drawings. Nobody asks you to approve a picture before it has been checked, and nothing is kept until someone fresh agrees it could really happen. Places are planned in real sizes, so rooms and people stay the same from shot to shot.
 
 ## What it needs
 Python 3.9 or newer, `numpy`, `opencv-python` and `ffmpeg`. Films also need `Pillow`, and a Mac for the rough cut's voices, the lip check and the people check. Comparing faces within a clip also needs a Mac with Apple's developer tools. You also need a picture or video tool of your own, because Frame doesn't make the pictures.

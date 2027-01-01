@@ -13,54 +13,10 @@ import tempfile
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "film"))
 import reality as r
+import sheets
+from sheets import GOOD, THOUGHT
 
 fails = 0
-GOOD = """Asset: stop shot 1
-Facts: stories/stop/story.md
-Room: none, this shot is only her hand against the sky
-Frame: none yet
-Makes: assets/stop_shot1.png
-Magic: none
-Starts from: opening
-Fixed things moved: none
-Verdict: POSSIBLE
-Reason: She can reach the umbrella easily.
-
-## Real space
-The girl stands on the pavement. Her hand is 30 cm from the umbrella, which hangs on the pole at 90 cm.
-
-## Fixed or free
-Fixed: pole, pavement
-Free: hand, umbrella
-The pole is set in the ground.
-
-## Support
-The umbrella hangs by its handle on a hook until her hand holds it.
-
-## Cause
-Her arm moves her hand 30 cm and it stops when the fingers close.
-
-## Reach
-| Moving thing | Target | Real distance (cm) | Pushed by | Reach (cm) |
-|---|---|---|---|---|
-| hand | umbrella | 30 | arm | 60 |
-
-## Gravity and materials
-The umbrella is light and would drop straight down if she let it go.
-
-## Before and after
-Before, the umbrella hangs on the hook. After, it is in her hand.
-
-## What the viewer perceives
-The pole, the hook and her hand are in one view at one scale.
-
-## Prompt
-A girl's hand closes around the handle of a red umbrella hanging on a pole.
-"""
-THOUGHT = " ".join("The girl stands near the %s pole and the %s %s looks within reach of her arm." % (a, b, c) for a in ("tall", "old", "grey", "plain") for b, c in zip(
-    "red light wet closed small curved thin bright".split(), "umbrella handle hook canopy tip strap button fold".split()))
-
-
 def say(ok, text, more=""):
     global fails
     fails += not ok
@@ -80,20 +36,20 @@ def go(*a):
 with tempfile.TemporaryDirectory() as d:
     r.ROOT = d = os.path.realpath(d)
     os.makedirs(d + "/stories/stop")
-    SHEET = "episodes/stop/reality/shot1.md"
+    SHEET = "episodes/stop/reality/stop_shot1.md"
 
-    def put(name, text):
-        os.makedirs(os.path.dirname(os.path.join(d, name)), exist_ok=True)
-        with open(os.path.join(d, name), "w") as f:
-            f.write(text)
-
-    def review(verdict="POSSIBLE", found="hand to umbrella", words=THOUGHT):
-        put("episodes/stop/reality/reviews/shot1.md", "Sheet SHA-256: %s\nVerdict: %s\nContacts found: %s\n\n%s\n" % (r.fingerprint(os.path.join(d, SHEET)), verdict, found, words))
+    put = lambda name, text: sheets.put(d, name, text)
+    review = lambda *a, **k: sheets.review(d, SHEET, *a, **k)
     put("stories/stop/story.md", "On the last night of winter the umbrella floats by itself.")
     say(go("new", "stop", "1")[0] == 0 and go("check", SHEET)[0] == 1, "a new sheet is blank, and a blank sheet doesn't pass")
     say("already there" in str(go("new", "stop", "1")[0]), "it never overwrites a sheet")
     blank = open(os.path.join(d, SHEET)).read()
     say(all("## " + s in blank.lower() for s in r.SECTIONS + ["prompt"]), "the blank sheet has every part")
+    say("Makes: assets/stop_shot1.png" in blank and "Asset: assets/stop_shot1.png" in blank, "a shot's number alone means that shot's picture")
+    go("new", "stop", "assets/stop_shot1.mp4")
+    clip = open(d + "/episodes/stop/reality/stop_shot1_clip.md").read()
+    say("Makes: assets/stop_shot1.mp4" in clip and "Frame: [[" in clip, "a clip gets a sheet of its own, and it asks what picture it starts from", clip[:300])
+    say("Stopped" in str(go("new", "stop", "../x.png")[0]) and "Stopped" in str(go("new", "stop", "assets/a b.png")[0]), "a file outside assets/, or with a space in its name, is refused")
     put(SHEET, GOOD)
     code, t = go("check", SHEET)
     say(code == 1 and "nobody fresh" in t, "a good sheet still needs someone fresh", t)
