@@ -7,7 +7,7 @@
   frame film status NAME                     every step and every shot
   frame film check NAME                      run the checks for the step we're on
   frame film check NAME FILE                 run every check one finished picture or clip needs before the person is asked
-  frame film approve NAME THING --words "what the person said" [--even-so]      THING is a step's name, or a picture or clip
+  frame film approve NAME THING --words "what the person said" [--even-so] [--sha WHAT_THEY_SAW]      THING is a step's name, or a picture or clip
   frame film plan NAME SHOT --route clip --scene previz/scenes/X.json --layout previz/layouts/X.png --why "..."
                                                     how a shot will be made. Also how to change the plan after two rejections
   frame film take NAME SHOT FILE --result kept|rejected --why "..."  record one generated picture or clip
@@ -161,6 +161,22 @@ class Project:
         self.seen = load(self.at("checks.json"), {})               # what the checks said, each tied to the exact file
         self.asked = {}                                           # reality checks already run this time
         self.film = "out/%s/film.mp4" % name
+        self.quick, self.late, self.remember = False, [], True    # quick: don't run slow checks, but name them in late
+
+    def slow(self, name, files, *args):
+        """Runs a slow check, and keeps its answer with the files it was about. When quick: that answer if it still fits, or None."""
+        mark = hashlib.sha256(json.dumps([args, sha(os.path.join(HERE, args[0]))] + [[f, sha(full(f)) if os.path.isfile(full(f)) else None] for f in files]).encode()).hexdigest()
+        got = self.seen.get("slow", {}).get(name)
+        if self.quick:
+            if got and got["mark"] == mark:
+                return got["ok"], got["said"]
+            self.late.append(name)
+            return None
+        ok, said = tool(*args)
+        if self.remember:
+            self.seen.setdefault("slow", {})[name] = {"mark": mark, "ok": ok, "said": said}
+            save(self.at("checks.json"), self.seen)
+        return ok, said
 
     def at(self, f):
         return os.path.join(self.dir, f)
@@ -245,8 +261,16 @@ class Project:
             why = why if not found else "more than one reality sheet says it makes %s: %s" % (f, ", ".join(found))
         elif self.seen.get("reality", {}).get(f) == self.reality_mark(f, found[0]):
             why = None                                            # it passed for this file. Later pictures of the place can't undo that
+        elif self.quick and self.seen.get("planned", {}).get(f) != self.reality_mark(f, found[0]):
+            self.late.append("reality " + f)
+            why = "its reality sheet hasn't been checked since something changed: %s" % found[0]
+        elif self.quick:
+            why = None
         else:
             ok, said = tool("reality.py", "check", found[0])
+            if ok and self.remember:                              # only so that a quick look knows. It never counts as the file's own pass
+                self.seen.setdefault("planned", {})[f] = self.reality_mark(f, found[0])
+                save(self.at("checks.json"), self.seen)
             why = None if ok else "its reality sheet doesn't pass, %s:\n%s" % (found[0], said[:900])
         self.asked[f] = why
         return why
@@ -263,12 +287,19 @@ class Project:
         room = None if said.lower().startswith("none") else said
         if scene:                                                 # the shot's own plan wins over what the sheet says
             room = "previz/rooms/%s.json" % load(full(scene)).get("room")
-        plans, r = [scene, room], room
+        return scene, room, {p: sha(full(p)) for p in [scene] + self.views(room) if p and os.path.isfile(full(p))}
+
+    def plans(self, scene):
+        """The room a scene is in, and the files that room comes from."""
+        return [p for p in self.views("previz/rooms/%s.json" % load(full(scene), {}).get("room")) if p]
+
+    def views(self, room):
+        plans, r = [room], room
         for _ in range(3):                                        # a view, the view it copies, and its place
             d = load(full(r), {}) if r else {}
             r = "previz/rooms/%s.json" % d["same_as"] if "same_as" in d else "previz/places/%s.json" % d["place"] if "place" in d else None
             plans.append(r)
-        return scene, room, {p: sha(full(p)) for p in plans if p and os.path.isfile(full(p))}
+        return plans
 
     def measure(self, f):
         """Runs every check this picture needs, and keeps what they said with the exact file they said it about."""
@@ -361,7 +392,7 @@ class Project:
             if blanks:
                 return ["%s still has %d blank%s to fill, the first is %s" % (self.rel(name), len(blanks), "s" * (len(blanks) != 1), " ".join(blanks[0].split())[:80])]
         if step == "script" and self.approved(step, self.files(step)) is not True:      # slow, so only while it's still open
-            ok, said = tool("rough_cut.py", self.rel("script.md"), "--check", *self.rough_cut())
+            ok, said = self.slow("timing", [self.rel("script.md")], "rough_cut.py", self.rel("script.md"), "--check", *self.rough_cut()) or (True, "")
             if not ok:
                 out.append("the timing doesn't work:\n" + "\n".join(l for l in said.split("\n") if "MISS" in l or "Stopped" in l or "rror" in l)[:900])
             for n, head in self.script_shots():
@@ -421,7 +452,7 @@ class Project:
             elif any(os.path.isfile(full(f)) and os.path.getmtime(full(f)) > os.path.getmtime(full(self.film)) for f in self.files(step)[2:]) and self.approved(step, self.files(step)) is not True:
                 out.append("a picture, sound or subtitle is newer than the film, so make it again")
             elif (not out or all(o.startswith("Note") for o in out)) and self.approved(step, self.files(step)) is not True:
-                ok, said = tool("film.py", "check", self.film, "--edit", self.rel("edit.json"))
+                ok, said = self.slow("film", self.files(step), "film.py", "check", self.film, "--edit", self.rel("edit.json")) or (True, "")
                 out += [("" if l.startswith("MISS") else "Note: ") + l[5:].strip() for l in said.split("\n") if l.startswith(("MISS", "LOOK"))]
                 if not ok and "MISS" not in said:
                     out.append(said[-400:])
@@ -466,7 +497,7 @@ class Project:
             return "replan", "%d %ss were rejected. Change the plan, not the words. Last fault: %s" % (
                 self.replan(shot, kind), kind, [t for t in self.takes(shot, kind) if t["result"] == "rejected"][-1]["why"])
         if kind == "picture" and not f and s.get("scene"):           # work out whether it can happen before spending on it
-            ok, said = tool("stage.py", "check", s["scene"])
+            ok, said = self.slow("staging " + shot, [s["scene"], *self.plans(s["scene"])], "stage.py", "check", s["scene"]) or (True, "")
             if not ok:
                 return "staging", "the staging doesn't work yet:\n" + "\n".join(l for l in said.split("\n") if "FAIL" in l or "Stopped" in l or "  - " in l)[:600]
         if f and os.path.isfile(full(f)):
@@ -506,6 +537,25 @@ def first_do(p, f, kind, why):
         return "The checks found something in %s:\n  %s\nMake it again if that's a real fault. If you think the check is wrong, show the person the picture and every line above, and ask if they approve it even so." % (
             f, "\n  ".join(bad + doubt)), [yes + " --even-so"]
     return "Look at %s closely yourself, then show the person and ask if they approve it.%s" % (f, " Tell them what couldn't be checked:\n  " + "\n  ".join(doubt) if doubt else ""), [yes]
+
+
+def where(p, step, faults):
+    """(who acts, a fixed word for what, the shot, the file it's about). The same answer as how(), for a program."""
+    if not step:
+        return "done", "done", None, p.film
+    do, shot, f, first = {"roughcut": "rough_cut", "edit": "edit", "release": "facts"}.get(step, "write"), None, None, faults[0] if faults else ""
+    if not faults:
+        do, f = "check" if p.late else "approve", p.files(step)[0]
+    elif step in ("look", "cast"):
+        pic = re.match(r"(\S+\.(?:png|jpe?g|webp))( isn't there yet|:)", first)
+        if pic:
+            f = pic[1]
+            do = (p.not_ready(f) or ("approve",))[0] if pic[2] == ":" else "reality" if p.unreal(f) else "make"
+    elif step in ("pictures", "clips"):
+        shot, what = re.match(r"Shot (\w+):", first)[1], step[:-1]
+        do = p.shot_fault(shot, step)[0]
+        f = (p.shots.get(shot, {}).get(what) or p.target(shot, what)) if do in ("reality", "checks", "approve", "make") else None
+    return "person" if do in ("approve", "make") else "you", do, shot, f
 
 
 def how(p, step, faults):
@@ -639,13 +689,16 @@ def check_file(p, f):
     return bool(now or bad)
 
 
-def approve(p, thing, words, even_so=False):
+def approve(p, thing, words, even_so=False, seen=""):
     if len(words.split()) < 1 or words.strip(". ") == "":
         stop("--words is what the person said. Without it nothing is approved")
     if NOT_YES.search(words):
         stop("that doesn't sound like a plain yes: \"%s\". If they want something changed, change it and show them again. If they did mean yes, ask them to say so plainly" % words)
     if thing in ("pictures", "clips"):
         stop("approve each shot's %s by its file, so nobody passes one they haven't seen" % thing[:-1])
+    about = full(p.files(thing)[0] if thing in NAMES else thing)
+    if seen and os.path.isfile(about) and sha(about) != seen.lower():
+        stop("%s isn't the file the person saw. Show them this one, and ask again" % os.path.relpath(about, ROOT))
     if thing in NAMES:
         now, faults, _ = p.step()
         if now is None or NAMES.index(thing) < NAMES.index(now):
@@ -664,6 +717,8 @@ def approve(p, thing, words, even_so=False):
             stop("save a picture as %s, or a clip as %s, so it can be checked" % (", ".join(ENDS["picture"]), ", ".join(ENDS["clip"])))
         files = [thing]
     marks = {f: sha(full(f)) for f in files}
+    if seen and marks[files[0]] != seen.lower():
+        stop("%s changed just now, so it isn't the file the person saw" % files[0])
     more = {}
     if thing not in NAMES:
         now = p.not_ready(thing)
@@ -803,6 +858,7 @@ def main(argv=None):
             s.add_argument("thing")
             s.add_argument("--words", required=True)
             s.add_argument("--even-so", action="store_true")
+            s.add_argument("--sha", default="")
         if k == "take":
             s.add_argument("shot")
             s.add_argument("file")
@@ -835,7 +891,7 @@ def main(argv=None):
         ok, said = tool("film.py", "cut", p.rel("edit.json"), p.film)
         print(said)
         return not ok
-    return {"next": lambda: next_(p, a.json), "status": lambda: status(p), "check": lambda: check_file(p, a.file) if a.file else check(p), "approve": lambda: approve(p, a.thing, a.words, a.even_so), "take": lambda: take(p, a), "plan": lambda: plan(p, a)}[a.what]()
+    return {"next": lambda: next_(p, a.json), "status": lambda: status(p), "check": lambda: check_file(p, a.file) if a.file else check(p), "approve": lambda: approve(p, a.thing, a.words, a.even_so, a.sha), "take": lambda: take(p, a), "plan": lambda: plan(p, a)}[a.what]()
 
 
 if __name__ == "__main__":

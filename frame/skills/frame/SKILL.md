@@ -1,7 +1,7 @@
 ---
 name: frame
 description: Make a picture, photo, short clip, animation or GIF that matches what the person asked for, or fix or check one they already have. Use when someone asks for an image, photo, drawing, video clip, animation or looping GIF, says a generated picture or clip is wrong, wants one thing changed without changing the rest, wants a clip turned into a GIF, or wants a whole film, trailer, short or advert with a story, voices and several shots.
-version: "0.4.0"
+version: "0.5.0"
 lastUpdated: "2027-01-01"
 ---
 

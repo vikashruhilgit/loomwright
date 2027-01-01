@@ -14,11 +14,12 @@
   frame judge NAME ANSWER.json                keep the viewer's answers
   frame sheet NAME                            every version side by side
   frame fix NAME v2 EDITED --for m3 --box l,t,w,h      take only the change, in pixels, and leave the rest alone
-  frame approve NAME v3 --words "their yes" [--even-so]
+  frame approve NAME v3 --words "their yes" [--even-so] [--sha THE_FILE_THEY_SAW]
   frame reject NAME v1 --why "..."
   frame reopen NAME still|move --why "..."
   frame finish NAME                           save the finished file
-  frame status                                every request and where it stands
+  frame status [--json]                       every request and film, and where it stands
+  frame show NAME --json [--type request|film] [--quick]      everything about one, for another program
 
 On any file, without a request:
   frame same OLD NEW [--box l,t,w,h]          what changed between two pictures?
@@ -98,7 +99,7 @@ def main(argv=None):
         print("Something is missing. Run: frame doctor", file=sys.stderr)
         return 2
     p = argparse.ArgumentParser(prog="frame", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("do", choices="doctor new next list agree prompt add brief judge sheet fix approve reject reopen finish status same clip loop send make makers".split())
+    p.add_argument("do", choices="doctor new next list agree prompt add brief judge sheet fix approve reject reopen finish status same clip loop send make makers show".split())
     p.add_argument("rest", nargs="*")
     for f in ("words", "why", "note", "still", "maker"):
         p.add_argument("--" + f, default="")
@@ -111,10 +112,16 @@ def main(argv=None):
     p.add_argument("--width", type=int, default=640)
     p.add_argument("--mb", type=float, default=5.0)
     p.add_argument("--even-so", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.add_argument("--quick", action="store_true")
+    p.add_argument("--type", choices=["request", "film"], default="")
+    p.add_argument("--sha", default="")
     a = p.parse_args(argv)
     if a.do == "doctor":
         return doctor()
     if not (has("numpy") and has("cv2")):
+        if a.json:
+            print('{"format": 1, "ok": false, "error": "Something is missing. Run: frame doctor"}')
         print("Something is missing. Run: frame doctor", file=sys.stderr)
         return 2
     import clips
@@ -135,10 +142,20 @@ def main(argv=None):
         if a.do == "loop":
             return int(not clips.loop(*a.rest, a.least, a.most, a.way, a.width, a.mb))
         if a.do == "status":
-            for n in job.all_jobs():
-                who, what = job.Job(n).open().next()
-                print("%-20s %-7s %s" % (n, {"you": "working", "person": "waiting", "done": "done"}[who], what.split("\n")[0]))
+            import tell
+            d = tell.status()
+            if a.json:
+                print(json.dumps(d, indent=1, ensure_ascii=False))
+                return 0
+            for r in d["projects"]:
+                what = r.get("error") or ("step %s: %s" % (r["step"], r["do"]) if r["type"] == "film" and r["step"] else "finished" if r["type"] == "film" else job.Job(r["name"]).open().next()[1])
+                print("%-20s %-6s %-7s %s" % (r["name"], r["type"] or "", r["who"], what.split("\n")[0]))
             return 0
+        if a.do == "show":
+            import tell
+            d = tell.show(a.rest[0], a.type, a.quick)
+            print(json.dumps(d, indent=1, ensure_ascii=False))
+            return int(not d["ok"])
         j = job.Job(a.rest[0])
         if a.do == "new":
             j.new(a.rest[1], a.words)
@@ -174,7 +191,7 @@ def main(argv=None):
         elif a.do == "fix":
             j.fix(a.rest[1], a.rest[2], a.box, a.aim, a.maker)
         elif a.do == "approve":
-            j.approve(a.rest[1], a.words, a.even_so)
+            j.approve(a.rest[1], a.words, a.even_so, a.sha)
             say("ok", "%s is approved" % a.rest[1])
         elif a.do == "reject":
             j.reject(a.rest[1], a.why)
@@ -186,6 +203,8 @@ def main(argv=None):
             return int(not j.finish())
         return 0
     except Stop as e:
+        if a.json:
+            print(json.dumps({"format": 1, "ok": False, "error": str(e)}, ensure_ascii=False))
         print("Stopped: %s" % e, file=sys.stderr)
         return 1
 

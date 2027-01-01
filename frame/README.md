@@ -43,7 +43,7 @@ Python 3.9 or newer, `numpy`, `opencv-python` and `ffmpeg`. Films also need `Pil
 
 Frame works with any picture or video AI. For most, it gives you the words and the pictures to attach, and you bring the files back. If you have Grok's command-line tool and are signed in, Frame can ask it for you, with your yes each time. It makes sure only the prompt and the pictures you agreed to are shared, and not your own instructions, skills or settings. How, and how to add another AI: `skills/frame/references/sending.md`.
 
-Any other AI can use it too: start with `skills/frame/SKILL.md` and run `bin/frame`.
+Any other AI can use it too: start with `skills/frame/SKILL.md` and run `bin/frame`. Another program can read everything as JSON: `skills/frame/references/for-programs.md`.
 
 ## What it can't do
 It can't promise a perfect first try, tell whether a picture is good, or be sure about fingers and natural movement. You make the last check.

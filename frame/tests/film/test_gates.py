@@ -9,6 +9,7 @@ import contextlib
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -19,6 +20,7 @@ sys.path.insert(0, os.path.join(HERE, "film"))
 import cv2
 import numpy as np
 import record
+import agree
 import sheets
 import studio
 
@@ -53,7 +55,9 @@ def go(*args):
 
 
 def now():
-    return json.loads(go("next", "kite", "--json")[0])
+    n = json.loads(go("next", "kite", "--json")[0])
+    agree.same(studio, n)
+    return n
 
 
 def read(name):
@@ -193,6 +197,29 @@ with tempfile.TemporaryDirectory() as d:
     sheets.passing(d, "kite", V, start=B)
     say(take("2", V)[1] == 0 and not yes(V)[1] and now()["step"] == "edit", "with a passing sheet the clip is kept and approved", now())
 
+    # for other programs
+    import tell
+    d2 = tell.show("kite")
+    shot = d2["shots"][1]
+    say(d2["ok"] and d2["format"] == 1 and d2["film"]["format"] == "youtube" and len(d2["steps"]) == 10 and d2["steps"][8]["state"] == "open" and d2["do"] == "edit" and d2["missing"], "show gives the ten steps and what is missing", d2)
+    say(shot["picture"]["approved"] and shot["clip"]["sha"] == studio.sha(os.path.join(d, V)) and shot["tries"] and d2["picture"] == A, "and each shot's files, with their fingerprints", shot)
+    say([a["current"] for a in d2["approvals"] if a["thing"] == "brief"] == [True] and [a["accepted"] for a in d2["approvals"] if a["thing"] == A] == [[]], "and the approvals, in the person's words", d2["approvals"])
+    paint(B, 9)
+    gone = tell.show("kite")["shots"][1]["picture"]
+    say(not gone["approved"] and gone["why_not"], "a changed picture isn't shown as approved", gone)
+    say("isn't the file the person saw" in str(yes(B, "--sha", shot["picture"]["sha"])[1]), "a yes to what it was before is refused")
+    say("isn't the file the person saw" in str(go("approve", "kite", "brief", "--words", "Yes.", "--sha", "0" * 64)[1]), "for a step too")
+    paint(B, 3)
+    say(not yes(B, "--sha", shot["picture"]["sha"].upper())[1], "the same file passes")
+    put("stories/broken/project.json", "{")
+    shutil.copytree(S, os.path.join(d, "stories", "odd"))
+    put("stories/odd/shots.json", "[1]")
+    rows = {r["name"]: r for r in tell.status()["projects"]}
+    say(rows["kite"]["who"] == "working" and "isn't proper JSON" in rows["broken"]["error"] and rows["odd"]["who"] == "broken", "a broken film is an entry with an error, and the rest still show", rows)
+    say(not tell.show("broken")["ok"], "and show says it isn't ok")
+    for n in ("broken", "odd"):
+        shutil.rmtree(os.path.join(d, "stories", n))
+
     # names and settings that can't be right
     say("is a clip by its name, not a picture" in str(take("2", V, "kept", "--kind", "picture")[1]), "--kind has to fit the file's name")
     put("assets/x.txt", "x")
@@ -212,5 +239,6 @@ r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "bin", "frame"), "t
 say(r.returncode == 1 and "no tool called stagee" in r.stderr and "stage " in r.stdout, "a tool that doesn't exist is named, with the ones that do", r)
 r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "bin", "frame"), "tool"], capture_output=True, text=True)
 say(r.returncode == 0 and not r.stderr, "no name just lists them")
+say(not agree.wrong and all(x.startswith("reality ") for x in agree.late) and len(set(agree.asked)) > 4, "the quick status agreed every one of %d times, and ran and changed nothing" % len(agree.asked), (agree.wrong[:2], agree.late, set(agree.asked)))
 print("%d failed" % fails)
 sys.exit(bool(fails))

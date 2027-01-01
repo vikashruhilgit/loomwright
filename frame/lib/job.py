@@ -306,8 +306,9 @@ class Job:
         say("ok", "outside the box, every pixel is the same as %s" % parent)
         return new
 
-    def approve(self, v, said, even_so=False):
+    def approve(self, v, said, even_so=False, seen=""):
         r = self.version(v)
+        same(v, seen, r["sha"])
         self.settled()
         need(v not in self.state["rejected"], "%s was rejected" % v)
         need(r["stage"] == self.stage(), "%s isn't from the step that is open" % v)
@@ -376,34 +377,47 @@ class Job:
 
     # ------------------------------------------------------------ what now
 
+    def where(self):
+        """(who acts, a fixed word for what). Only reads, so it can be asked at any time."""
+        g, stage = self.state["agreed"], self.stage()
+        if self.faults():
+            return "you", "list"
+        if not g or g["mark"] != self.mark():
+            return "person", "agree"
+        if not stage:
+            d, last = self.state.get("done"), self.path(self.state["approved"][self.stages()[-1]]["version"])
+            made = d and d["from"] == sha(last) and os.path.isfile(self.result()) and sha(self.result()) == d["sha"]
+            return ("done", "done") if made else ("you", "finish")
+        if not [k for k in self.versions(stage) if k not in self.state["rejected"] and self.whole(k)]:
+            return ("you", "prompt") if self.prompt_faults(stage)[0] else ("person", "make")
+        return ("you", "view") if self.waiting(stage) else ("person", "choose")
+
     def next(self):
         """(who acts, what to do)"""
         me = "frame %%s %s" % self.name
-        bad = self.faults()
-        if bad:
+        do = self.where()[1]
+        if do == "list":
+            bad = self.faults()
             return "you", "Turn the person's words into the list in %s:\n- %s" % (self.ask_path, "\n- ".join(bad))
-        g = self.state["agreed"]
-        if not g or g["mark"] != self.mark():
+        if do == "agree":
             return "person", "Show the list (%s) and ask if it's right. Then: %s --words \"what they said\"" % (me % "list", me % "agree")
-        stage = self.stage()
-        if not stage:
-            d, last = self.state.get("done"), self.path(self.state["approved"][self.stages()[-1]]["version"])
-            if not d or d["from"] != sha(last) or not os.path.isfile(self.result()) or sha(self.result()) != d["sha"]:
-                return "you", "Make the finished file: %s" % (me % "finish")
+        if do == "finish":
+            return "you", "Make the finished file: %s" % (me % "finish")
+        if do == "done":
             return "done", "Finished: %s. Show it to the person" % self.result()
+        stage = self.stage()
         what = "clip" if stage == "move" else "picture"
-        live = [k for k in self.versions(stage) if k not in self.state["rejected"] and self.whole(k)]
-        bad, _ = self.prompt_faults(stage)
-        if bad and not live:
+        if do == "prompt":
+            bad, _ = self.prompt_faults(stage)
             return "you", "Write the prompt for the %s in %s:\n- %s" % (what, self.prompt_path(stage), "\n- ".join(bad))
-        if not live:
+        if do == "make":
             gone = [k for k in self.versions(stage)]
             extra = "\nAll %d so far were rejected. Change the plan, not just the words: another angle, a simpler scene, a reference picture, or another tool." % len(gone) if gone else ""
             start = " Attach the approved still, %s, as the first frame." % self.path(self.state["approved"]["still"]["version"]) if stage == "move" else ""
             return "person", "Ask before sending, and say how many. Then make %s from %s.%s Add each one: %s FILE%s" % (
                 "1 or 2 clips" if stage == "move" else "2 to 4 pictures", self.prompt_path(stage), start, me % "add", extra)
-        todo = self.waiting(stage)
-        if todo:
+        if do == "view":
+            todo = self.waiting(stage)
             return "you", "Give the words from '%s' to a fresh viewer that hasn't seen this work. Save its JSON, then: %s ANSWER.json. Waiting: %s" % (me % "brief", me % "judge", ", ".join(todo))
         b = self.best(stage)
         left, stuck = self.missing(b), self.stuck(stage)
@@ -418,6 +432,11 @@ class Job:
             text += "\nTo change it: fix the prompt and make another clip, or go back to the still with '%s still --why \"...\"'" % (me % "reopen")
         text += "\nIf they say yes: %s %s --words \"what they said\"%s" % (me % "approve", b, " --even-so" if left else "")
         return "person", text
+
+
+def same(what, seen, now):
+    """The person said yes to what they saw, so it has to be that exact file."""
+    need(not seen or seen.lower() == now, "%s isn't the file the person saw. Show them this one, and ask again" % what)
 
 
 def yes(said):

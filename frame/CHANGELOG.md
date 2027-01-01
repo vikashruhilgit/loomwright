@@ -2,6 +2,14 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.5.0 — 2027-01-01
+
+Other programs can read what Frame knows.
+
+- `frame status --json` and `frame show NAME --json`. How to read them: `skills/frame/references/for-programs.md`.
+- `frame status` lists films too, and one broken project no longer stops the rest.
+- `--sha` on both `approve` commands refuses a file that isn't the one the person saw.
+
 ## 0.4.0 — 2027-01-01
 
 New: Frame can ask an AI for the pictures and clips itself. Every time needs the person's yes. Grok's command-line tool is the first, and any other AI still works by hand.

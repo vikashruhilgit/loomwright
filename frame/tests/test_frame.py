@@ -175,7 +175,10 @@ with tempfile.TemporaryDirectory() as d:
     for t0 in j.state["versions"][new]["plain"]:
         print("      ", t0)
     say(go("approve", "mug", new, "--words", "I don't like it")[0] == 1, "a dislike isn't an approval")
-    c, t = go("approve", "mug", new, "--words", "yes, that one", *(["--even-so"] if j.missing(new) else []))
+    more = ["--even-so"] if j.missing(new) else []
+    c, t = go("approve", "mug", new, "--words", "yes, that one", "--sha", "0" * 64, *more)
+    say(c == 1 and "isn't the file the person saw" in t, "a yes to another file is refused", t)
+    c, t = go("approve", "mug", new, "--words", "yes, that one", "--sha", json.load(open("frame-work/mug/state.json"))["versions"][new]["sha"], *more)
     say(c == 0 and "finish" in go("next", "mug")[1], "a real yes moves on", t)
     say(go("finish", "mug")[0] == 0 and "DONE" in go("next", "mug")[1], "the finished photo is saved")
     with open("frame-work/mug/versions/%s.png" % new, "ab") as f:
@@ -258,6 +261,21 @@ with tempfile.TemporaryDirectory() as d:
     go("judge", "wave", "ans.json")
     c, t = go("approve", "wave", "v2", "--words", "yes please")
     say(c == 0 and go("finish", "wave")[0] == 0 and "DONE" in go("next", "wave")[1] and os.path.exists("frame-work/wave/result.gif"), "the GIF is finished", t)
+    os.makedirs("frame-work/torn")
+    open("frame-work/torn/state.json", "w").write("{")
+    c, t = go("status", "--json")
+    rows = {r["name"]: r for r in json.loads(t)["projects"]}
+    say(c == 0 and rows["wave"]["type"] == "gif" and rows["wave"]["who"] == "done" and os.path.isfile(rows["wave"]["picture"]) and rows["wave"]["changed"].endswith("Z"), "status as JSON has a picture and the last change", t)
+    say(rows["torn"]["who"] == "broken" and rows["torn"]["error"], "a broken request is an entry with an error", t)
+    c, t = go("show", "wave", "--json")
+    s = json.loads(t)
+    v = s["versions"][0]
+    say(c == 0 and s["list"][0]["id"] == "m1" and {x["sort"] for x in s["list"]} >= {"must", "moves"} and [x["state"] for x in s["stages"]] == ["approved", "approved"] and s["finished"]["current"], "show has the list, the stages and the finished file", t)
+    say(v["unchanged"] and not v["waiting_for_viewer"] and v["answers"][0]["id"] and len(v["sha"]) == 64 and s["approvals"][0]["words"], "and each version with what the viewer saw", v)
+    c, t = go("show", "nobody", "--json")
+    say(c == 1 and "no project called nobody" in t, "a name that isn't there is an error")
+    import shutil
+    shutil.rmtree("frame-work/torn")
     go("reopen", "wave", "still", "--why", "another colour")
     say("v2" in job.Job("wave").open().state["rejected"], "a new still throws out the clips made from the old one")
     say("mug" in go("status")[1] and "wave" in go("status")[1], "status lists everything")
