@@ -107,6 +107,17 @@ def room_tests(d):
     cv2.imwrite(p, paint(cv2.imread(files(wrong, "label")[1])))
     text = row(run("room", p, "--room", plan1)[1], "tin")
     say("tin" in text and " cm " not in text.split("off:")[0], "nor does a pattern painted on it: " + text)
+    large = json.loads(json.dumps(ROOM))                          # wide enough to measure, but left out, with two posts more than half its width away
+    large["fixed"]["crate"] = {"x": [-80, -40], "y": [140, 180], "z": [0, 2], "shade": 210}
+    plan4, grey4 = files(large, "large")
+    cv2.imwrite(os.path.join(d, ROOM["plate"]), cv2.imread(grey4))
+    say((-40 - -80) * 1300 / 418 > pc.REACH, "  (the crate is too large to be refused for being small)")
+    wrong = json.loads(json.dumps(ROOM))
+    wrong["fixed"].update(post={"x": [-106, -102], "y": [130, 190], "z": [0, 2], "shade": 210}, post2={"x": [-18, -14], "y": [130, 190], "z": [0, 2], "shade": 210})
+    for name, img, sure in (("painted where it should be", grey4, True), ("left out between two posts", files(wrong, "far")[1], False)):
+        cv2.imwrite(p, paint(cv2.imread(img)))
+        text = row(run("room", p, "--room", plan4)[1], "crate")
+        say((" cm wide" in text) == sure and ("can't tell its size" in text) != sure, "a large thing, %s, %s: %s" % (name, "gets its size" if sure else "gets none", text))
     vented = json.loads(json.dumps(ROOM))
     vented["fixed"]["vent"] = {"x": [-90, -50], "y": [130, 200], "z": [0, 1], "shade": 50}
     plan2, grey2 = files(vented, "vented")
