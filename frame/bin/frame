@@ -10,7 +10,7 @@
   frame makers                                which AIs can be asked from here?
   frame make NAME --maker WHICH --count 3 --words "their yes"      ask one, and keep what it makes. See: frame make --help
   frame add NAME FILE [--maker WHICH]         keep a version made somewhere else
-  frame brief NAME                            what to give a fresh viewer
+  frame brief NAME [--json]                   what to give a fresh viewer
   frame judge NAME ANSWER.json                keep the viewer's answers
   frame sheet NAME                            every version side by side
   frame fix NAME v2 EDITED --for m3 --box l,t,w,h      take only the change, in pixels, and leave the rest alone
@@ -193,7 +193,11 @@ def main(argv=None):
         elif a.do == "add":
             j.add(a.rest[1], a.note, maker=a.maker)
         elif a.do == "brief":
-            j.brief()
+            stage, looks = j.brief()
+            if a.json:
+                print(json.dumps({"format": FORMAT, "ok": True, "name": j.name, "step": stage, "text": j.brief_text(stage, looks, attached=True), "versions": looks}, indent=1, ensure_ascii=False))
+            else:
+                print(j.brief_text(stage, looks))
         elif a.do == "judge":
             j.judge(a.rest[1])
         elif a.do == "sheet":

@@ -2,6 +2,11 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.7.0 — 2027-01-01
+
+- A picture too large for an AI to open no longer gets stuck. The fresh viewer gets a smaller copy, and is told so. The approved file stays the original.
+- `frame brief NAME --json` gives other programs the viewer's words and each picture to attach.
+
 ## 0.6.0 — 2027-01-01
 
 - A film keeps one quality for all its clips: `frame film quality NAME 720p`, then `frame send … --film NAME`. One clip can still have its own.

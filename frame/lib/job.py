@@ -211,29 +211,41 @@ class Job:
         ids = [i for i, _ in self.items(stage)]
         return [k for k, v in self.versions(stage).items() if k not in self.state["rejected"] and self.whole(k) and (not v["seen"] or v["seen"]["ids"] != ids or v["seen"]["mark"] != self.mark(seen=True))]
 
+    def look(self, v):
+        """The file a viewer is given for one version: itself, the moments of a clip, or a smaller copy if an AI couldn't open it."""
+        src, clip = self.path(v), is_clip(self.path(v))
+        if clip:
+            src = os.path.join(self.dir, "versions", v + "-moments.png")
+            pics.write_png(src, pics.strip(self.path(v)))
+        d = pics.for_viewer(src, os.path.join(self.dir, "versions", v + "-view"))
+        boxes = [pics.smaller(b, d["scale"]) for b in self.state["versions"][v].get("boxes") or []]
+        return {"id": v, "sha": self.state["versions"][v]["sha"], "file": self.path(v), "moments": clip, **d, "boxes": boxes}
+
     def brief(self):
-        """What a fresh viewer gets. It names no favourite, so they can't just agree."""
+        """What a fresh viewer gets: the words, and each picture. It names no favourite, so they can't just agree."""
         stage = self.stage() or self.stages()[-1]
         todo = self.waiting(stage)
         need(self.versions(stage), "there are no versions yet")
         need(todo, "every version has been looked at")
-        print("You are checking pictures you have never seen. Open each file below and answer from what you can see, not from what was probably meant.")
-        print("Count things. Enlarge hands, faces, writing and places where things touch. If you can't tell, say \"unsure\".\n")
-        for v in todo:
-            p = self.path(v)
-            if is_clip(p):
-                s = os.path.join(self.dir, "versions", v + "-moments.png")
-                pics.write_png(s, pics.strip(p))
-                p = s
-            print("%s: %s%s" % (v, os.path.abspath(p), "   (moments of one clip, in order. The times written in the corners were added for you, so ignore them as writing)" if stage == "move" else ""))
-            if self.state["versions"][v].get("boxes"):
-                print("    Part of it was replaced, inside left,top,width,height %s. Enlarge that and look for a patch, an edge or a colour that doesn't belong." % " and ".join(self.state["versions"][v]["boxes"]))
-        print("\nFor each one, is this true?")
-        for i, t in self.items(stage):
-            print("%s: %s" % (i, t if i[0] != "n" else "This is NOT there: " + t))
-        print("\nThen list under \"extra\" anything broken or odd: wrong fingers, melted or doubled parts, things that couldn't stand or hold, unreadable writing.")
-        print("Reply with only this JSON, with every version and every line. Say what you saw each time, in a few words.")
-        print(json.dumps({todo[0]: {**{i: ["yes, no or unsure", "what you saw"] for i, _ in self.items(stage)}, "extra": ["..."]}}))
+        return stage, [self.look(v) for v in todo]
+
+    def brief_text(self, stage, looks, attached=False):
+        """attached: the pictures go along with the words, in this order, so no file is named."""
+        t = ["You are checking pictures you have never seen. %s and answer from what you can see, not from what was probably meant." % ("Look at each attached picture" if attached else "Open each file below"),
+             "Count things. Enlarge hands, faces, writing and places where things touch. If you can't tell, say \"unsure\".\n"]
+        for i, d in enumerate(looks):
+            t.append("%s: %s%s" % (d["id"], "picture %d of %d" % (i + 1, len(looks)) if attached else os.path.abspath(d["view"]),
+                                   "   (moments of one clip, in order. The times written in the corners were added for you, so ignore them as writing)" if d["moments"] else ""))
+            if d["scale"] < 1:
+                t.append("    This is a smaller copy, %d by %d. The original is %d by %d. Say \"unsure\" about anything too small to see in it." % (d["view_width"], d["view_height"], d["width"], d["height"]))
+            if d["boxes"]:
+                t.append("    Part of it was replaced, inside left,top,width,height %s. Enlarge that and look for a patch, an edge or a colour that doesn't belong." % " and ".join(d["boxes"]))
+        t.append("\nFor each one, is this true?")
+        t += ["%s: %s" % (i, x if i[0] != "n" else "This is NOT there: " + x) for i, x in self.items(stage)]
+        t.append("\nThen list under \"extra\" anything broken or odd: wrong fingers, melted or doubled parts, things that couldn't stand or hold, unreadable writing.")
+        t.append("Reply with only this JSON, with every version and every line. Say what you saw each time, in a few words.")
+        t.append(json.dumps({looks[0]["id"]: {**{i: ["yes, no or unsure", "what you saw"] for i, _ in self.items(stage)}, "extra": ["..."]}}))
+        return "\n".join(t)
 
     def judge(self, path):
         got = load(path, "answer from the viewer")
