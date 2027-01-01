@@ -19,8 +19,8 @@ python3 "$here/tests/test_send.py" || bad=1
 python3 "$here/tests/test_folder.py" || bad=1
 for t in "$here"/tests/film/test_*.py; do
   name="$(basename "$t" .py)"
-  # these need the Mac's own voices or its face finder
-  if [ "$(uname)" != Darwin ] && case "$name" in test_rough|test_studio|test_picture|test_lips) true ;; *) false ;; esac; then echo "skip  $name: Mac only"; continue; fi
+  # these need the Mac's own voices or its face finder. test_picture skips its own Mac parts and runs the rest
+  if [ "$(uname)" != Darwin ] && case "$name" in test_rough|test_studio|test_lips) true ;; *) false ;; esac; then echo "skip  $name: Mac only"; continue; fi
   if out="$(python3 "$t" 2>&1)"; then echo "ok    film: $name"; else echo "FAIL  film: $name"; printf '%s\n' "$out" | grep -v '^ok'; bad=1; fi
 done
 exit "$bad"

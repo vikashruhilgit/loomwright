@@ -425,12 +425,18 @@ def against_layout(room, grey, img, out, scene=None):
                 line("%s: should fill %.1f%% of the picture, but none of its edges could be found%s" % (name, shows[name] * 100, ", and something the plan doesn't have is painted beside it" if beside else ""), False if beside else "unsure")
             continue
         off = {e: s for e, s in mine.items() if abs(s) > stage.ROOM_PX}
-        b, text = room["fixed"][name], []
+        b, text, lost = room["fixed"][name], [], False
         k = cam["f"] / max(1, cam["z"] - b["z"][1])
         for lo, hi, axis, word in (("front left side", "front right side", "x", "wide"), ("front top", "front bottom", "y", "high")):
             real = b[axis][1] - b[axis][0]
             if lo in mine and hi in mine and real >= 5:                         # a thinner thing can't be measured from a painting
+                # lines are looked for REACH px either side, so a thing smaller than that can be given its neighbour's, or its own pattern's
+                if real * k < REACH or max(abs(mine[lo]), abs(mine[hi])) > real * k / 2:
+                    lost = True
+                    continue
                 text.append("%.0f cm %s, plan %.0f" % (real + (mine[hi] - mine[lo]) / k, word, real))
+        if lost:                                                 # one way in doubt puts the whole thing in doubt, so the other size goes too
+            text = ["can't tell its size, because it's small or far off, and the lines may belong to something else. Look by eye"]
         if off:
             text.append("off: " + ", ".join("%s %d px %s" % (e, abs(s), way[(name, e)][s > 0]) for e, s in off.items()))
         if not off and hoped[name] < 2:

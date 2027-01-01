@@ -93,6 +93,31 @@ def room_tests(d):
         if name == "hatch":
             cm = float(row(text, name).split("; ")[1].split(" cm")[0]) if " cm wide" in text else 0
             say(abs(cm - 140) <= 2, "  its painted width, 140 cm, reads as %.0f" % cm)
+    small = json.loads(json.dumps(ROOM))                          # a small thing left out, and two posts painted either side of its place
+    small["fixed"]["tin"] = {"x": [-60, -44], "y": [150, 174], "z": [0, 2], "shade": 210}
+    plan1, grey1 = files(small, "small")
+    cv2.imwrite(os.path.join(d, ROOM["plate"]), cv2.imread(grey1))
+    wrong = json.loads(json.dumps(ROOM))
+    wrong["fixed"].update(post={"x": [-84, -80], "y": [140, 184], "z": [0, 2], "shade": 210}, post2={"x": [-24, -20], "y": [140, 184], "z": [0, 2], "shade": 210})
+    cv2.imwrite(p, paint(cv2.imread(files(wrong, "posts")[1])))
+    text = row(run("room", p, "--room", plan1)[1], "tin")
+    say(text.startswith("MISS") and "can't tell its size" in text and " cm " not in text, "lines that belong to something else never become a small thing's size: " + text)
+    wrong = json.loads(json.dumps(ROOM))                          # the same small thing painted twice as large, with a pattern on it where its own sides should be
+    wrong["fixed"].update(tin={"x": [-68, -36], "y": [150, 198], "z": [0, 2], "shade": 210}, label={"x": [-58, -46], "y": [152, 172], "z": [2, 3], "shade": 60})
+    cv2.imwrite(p, paint(cv2.imread(files(wrong, "label")[1])))
+    text = row(run("room", p, "--room", plan1)[1], "tin")
+    say("tin" in text and " cm " not in text.split("off:")[0], "nor does a pattern painted on it: " + text)
+    large = json.loads(json.dumps(ROOM))                          # wide enough to measure, but left out, with two posts more than half its width away
+    large["fixed"]["crate"] = {"x": [-80, -40], "y": [140, 180], "z": [0, 2], "shade": 210}
+    plan4, grey4 = files(large, "large")
+    cv2.imwrite(os.path.join(d, ROOM["plate"]), cv2.imread(grey4))
+    say((-40 - -80) * 1300 / 418 > pc.REACH, "  (the crate is too large to be refused for being small)")
+    wrong = json.loads(json.dumps(ROOM))
+    wrong["fixed"].update(post={"x": [-106, -102], "y": [130, 190], "z": [0, 2], "shade": 210}, post2={"x": [-18, -14], "y": [130, 190], "z": [0, 2], "shade": 210})
+    for name, img, sure in (("painted where it should be", grey4, True), ("left out between two posts", files(wrong, "far")[1], False)):
+        cv2.imwrite(p, paint(cv2.imread(img)))
+        text = row(run("room", p, "--room", plan4)[1], "crate")
+        say((" cm wide" in text) == sure and ("can't tell its size" in text) != sure, "a large thing, %s, %s: %s" % (name, "gets its size" if sure else "gets none", text))
     vented = json.loads(json.dumps(ROOM))
     vented["fixed"]["vent"] = {"x": [-90, -50], "y": [130, 200], "z": [0, 1], "shade": 50}
     plan2, grey2 = files(vented, "vented")
@@ -265,7 +290,12 @@ if ONLY:
     with tempfile.TemporaryDirectory() as tmp:
         parts[ONLY](os.path.realpath(tmp))
     sys.exit(1 if fails else 0)
-pc.finder()                                                       # built once, before the parts run side by side
+if sys.platform != "darwin":                                      # these need the Mac's own people, hand and text finders
+    for n in ("prop", "people", "hand", "writing"):
+        del parts[n]
+        print("skip  the %s part: Mac only" % n)
+else:
+    pc.finder()                                                   # built once, before the parts run side by side
 jobs = [subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), FIGURE, "--part", n], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) for n in parts]
 for n, job in zip(parts, jobs):
     text = job.communicate()[0]
