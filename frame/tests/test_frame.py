@@ -39,6 +39,14 @@ def go(*a):
     return code, o.getvalue()
 
 
+def told(*a):
+    """What a program gets: the exit code, and the one object on the normal output."""
+    o = io.StringIO()
+    with contextlib.redirect_stdout(o), contextlib.redirect_stderr(io.StringIO()):
+        code = frame.main([str(x) for x in a])
+    return code, json.loads(o.getvalue())
+
+
 def scene(seed=3, w=1280, h=720):
     r = np.random.default_rng(seed)
     img = cv2.resize(r.integers(60, 190, (18, 32, 3), np.uint8), (w, h), interpolation=cv2.INTER_CUBIC)
@@ -293,7 +301,20 @@ with tempfile.TemporaryDirectory() as d:
     say(b["moments"] and b["view"].endswith("v2-moments.png") and b["file"].endswith("v2.mp4") and b["sha"] == json.load(open("frame-work/wave/state.json"))["versions"]["v2"]["sha"], "and a program gets the moments, with the clip's own sha", b)
     json.dump({"v2": {"m1": y, "m2": ["yes", "one"], "a1": y, "extra": []}}, open("ans.json", "w"))
     go("judge", "wave", "ans.json")
+    row = lambda: {r["name"]: r for r in told("status", "--json")[1]["projects"]}["wave"]
+    w, sway_sha = row(), hashlib.sha256(open("sway.mp4", "rb").read()).hexdigest()
+    say(w["do"] == "choose" and w["finished"] is None and w["clip"] == "frame-work/wave/versions/v2.mp4" and w["clip_sha"] == sway_sha and w["picture"].endswith("v1.png"), "status names the clip that waits for the person, beside its still", w)
+    c, w = told("finish", "wave", "--json")
+    say(c == 1 and not w["ok"] and "isn't approved" in w["error"], "finishing too early is an error a program can read", w)
     c, t = go("approve", "wave", "v2", "--words", "yes please")
+    real = clips.seam
+    clips.seam = lambda seq: 3.0
+    (c1, w), c2 = told("finish", "wave", "--json"), go("finish", "wave")[0]
+    clips.seam = real
+    say(c1 == 0 and w["ok"] and "a jump may show" in " ".join(w["warnings"]) and w["file"] == "frame-work/wave/result.gif" and w["sha"] == row()["finished"]["sha"], "a GIF that may jump is saved, and the warning is a field", w)
+    say(c2 == 1, "without --json it still ends with code 1")
+    c1, w = told("finish", "wave", "--json")
+    say(c1 == 0 and w["warnings"] == [], "one that runs smoothly has no warning", w)
     say(c == 0 and go("finish", "wave")[0] == 0 and "DONE" in go("next", "wave")[1] and os.path.exists("frame-work/wave/result.gif"), "the GIF is finished", t)
     os.makedirs("frame-work/torn")
     open("frame-work/torn/state.json", "w").write("{")
@@ -319,6 +340,7 @@ with tempfile.TemporaryDirectory() as d:
     import shutil
     shutil.rmtree("frame-work/torn")
     go("reopen", "wave", "still", "--why", "another colour")
+    say(row()["clip"] is None and row()["clip_sha"] is None, "a clip that is out isn't shown", row())
     say("v2" in job.Job("wave").open().state["rejected"], "a new still throws out the clips made from the old one")
     say("mug" in go("status")[1] and "wave" in go("status")[1], "status lists everything")
     os.chdir(HERE)

@@ -253,17 +253,22 @@ def save_gif(src, out, width, limit):
     raise Stop("the smallest version is %.1f MB, over your %.1f MB. Make it shorter or simpler" % (tried[2], limit))
 
 
-def loop(path, out, least=1.0, most=6.0, way="auto", width=640, limit=5.0):
+def loop(path, out, least=1.0, most=6.0, way="auto", width=640, limit=5.0, looks=None):
+    """True if it runs smoothly. It's saved either way. What is worth a look is added to looks."""
+    def worth(ok, text):
+        say("ok" if ok else "LOOK", text)
+        if not ok and looks is not None:
+            looks.append(text)
     need(out.lower().endswith((".gif", ".mp4")), "the result has to end in .gif or .mp4")
     need(0 < least <= most, "the shortest length can't be over the longest")
     f = clip_facts(path)
     seq, how = loop_frames(frames(path, 1280), f["fps"], least, most, way)
     s = seam(np.array([cv2.resize(x, (96, 54), interpolation=cv2.INTER_AREA).astype(np.float32) for x in seq]))
-    say("LOOK" if how.startswith("blended") else "ok", how)
+    worth(not how.startswith("blended"), how)
     dead = float(np.percentile(np.ptp(np.array([cv2.resize(x, (160, 90), interpolation=cv2.INTER_AREA) for x in seq]).astype(np.float32), axis=0), 99)) < 8
     if dead:
-        say("LOOK", "nothing in it moves")
-    say("ok" if s <= 1.8 else "LOOK", "the join is %.1f times an ordinary step%s" % (s, "" if s <= 1.8 else ", so a jump may show"))
+        worth(False, "nothing in it moves")
+    worth(s <= 1.8, "the join is %.1f times an ordinary step%s" % (s, "" if s <= 1.8 else ", so a jump may show"))
     s = 9 if dead else s
     if out.lower().endswith(".mp4"):
         save_mp4(seq, f["fps"], out)

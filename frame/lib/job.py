@@ -365,7 +365,8 @@ class Job:
     def result(self):
         return os.path.join(self.dir, "result" + {"photo": ".png", "gif": ".gif", "clip": ".mp4"}[self.ask["kind"]])
 
-    def finish(self):
+    def finish(self, looks=None):
+        """True if it came out well. It's saved either way, and what is worth a look is added to looks."""
         need(not self.stage(), "%s isn't approved yet" % self.stage())
         out, last = self.result(), self.stages()[-1]
         src = self.path(self.state["approved"][last]["version"])
@@ -377,7 +378,7 @@ class Job:
                 pics.write_png(out, pics.picture(src))
         elif self.ask["kind"] == "gif":
             s = self.ask["seconds"]
-            good = clips.loop(src, out, max(0.5, s * 0.6), s * 1.2, "auto", self.ask["width"], self.ask["limit_mb"])
+            good = clips.loop(src, out, max(0.5, s * 0.6), s * 1.2, "auto", self.ask["width"], self.ask["limit_mb"], looks)
         elif src.endswith(".mp4"):
             shutil.copyfile(src, out)
         else:
