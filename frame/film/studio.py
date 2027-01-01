@@ -760,7 +760,7 @@ def approve_json(a):
             why = "its files can't be read: %s: %s" % (type(e).__name__, e)
     if why:
         print(why, file=sys.stderr)
-    print(json.dumps({"format": FORMAT, "ok": not why, **({"error": re.sub(r"^Stopped: ", "", why)} if why else {"name": a.name, "thing": a.thing})}, ensure_ascii=False))
+    print(json.dumps({"format": FORMAT, "ok": not why, **({"error": re.sub(r"^Stopped: ", "", why)} if why else {"name": a.name, "thing": a.thing if a.thing in NAMES else inside(a.thing)})}, ensure_ascii=False))
     return int(bool(why))
 
 

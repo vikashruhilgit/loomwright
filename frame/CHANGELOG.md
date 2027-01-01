@@ -2,6 +2,10 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.8.1 — 2027-01-02
+
+- `frame film approve --json` names the file as the approval does, such as `assets/x.png`, however it was typed.
+
 ## 0.8.0 — 2027-01-01
 
 For other programs. Nothing they read before has changed.
