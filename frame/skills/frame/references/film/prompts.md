@@ -32,4 +32,4 @@ Change only [the thing, by its place in the picture] to [what it should look lik
 - Pose the hand so that the detail that matters is in plain view.
 - Say what it holds or rests on, and how large it is beside the face. Without that, Grok drew hands far too big.
 - Say which way the hand faces. With its back to us and the fingers up, a left hand's thumb is on our right.
-- Work out the pose with a real arm before you generate it: where the shoulder is, which way the elbow bends, and where the thumb ends up. An AI can't do this, so it asks the person to. Near the face, the elbow and sleeve have to be in view, or the arm looks like someone else's.
+- Work out the pose with a real arm before you generate it: where the shoulder is, which way the elbow bends, and where the thumb ends up. An AI has no arm to try it with, so it asks the person to strike the pose and describe it. Near the face, the elbow and sleeve have to be in view, or the arm looks like someone else's.
