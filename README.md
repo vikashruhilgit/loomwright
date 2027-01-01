@@ -142,7 +142,7 @@ It is optional and holds no state: it reads `lane-status --json` / `lane-feed` a
 
 ### Optional: pictures, clips and GIFs
 
-The sibling **frame** plugin turns a plain request into the picture, short clip, GIF or whole film you asked for, using any image or video tool you already have. It writes the request down as a list, checks every version against it, and fixes one thing at a time.
+The sibling **frame** plugin turns a plain request into the picture, short clip or GIF you asked for, using any image or video tool you already have. It writes the request down as a list, checks every version against it, and fixes one thing at a time.
 
 ```
 /plugin install frame@atelier
