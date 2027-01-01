@@ -2,7 +2,7 @@
 
 Run these from the folder that holds `frame-work/` and `stories/`, or name it in `FRAME_PROJECT`. Everything Frame keeps for a project stays in that folder, and it lists only that folder. The same name can be used again in another one. While an AI is being asked, copies of the prompt and pictures are in a temporary folder, deleted afterwards.
 
-`status` and `show` change nothing in a project, except that `show` keeps the answers of the checks it ran. Each prints one object with a `format` number, now 1, which goes up when a change could break a reader. New fields can appear without that. Paths are relative to the folder.
+`status` and `show` change nothing in a project. Each prints one object with a `format` number, now 1, which goes up when a change could break a reader. New fields can appear without that. Paths are relative to the folder.
 
 ## `frame status --json`
 Every picture, clip, GIF and film. It's quick, so it can be asked often. Exit code 0 even if a project is broken.
@@ -25,7 +25,7 @@ Every picture, clip, GIF and film. It's quick, so it can be asked often. Exit co
 The person acts on `agree`, `make`, `choose` and `approve`.
 
 ## `frame show NAME --json`
-The same fields for one project, and everything else about it. Add `--type request` or `--type film` if the name is both. A film's slow checks are run, which can take a minute. Add `--quick` to skip them as `status` does.
+The same fields for one project, and everything else about it. Add `--type request` or `--type film` if the name is both. A film's slow checks are run, which can take a minute, and their answers aren't kept. `frame film next NAME` runs them and keeps the answers, so `status` knows them too. Add `--quick` to skip them as `status` does.
 
 | A picture, GIF or clip | |
 |---|---|

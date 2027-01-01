@@ -307,13 +307,13 @@ class Job:
         return new
 
     def approve(self, v, said, even_so=False, seen=""):
+        yes(said)
         r = self.version(v)
         same(v, seen, r["sha"])
         self.settled()
         need(v not in self.state["rejected"], "%s was rejected" % v)
         need(r["stage"] == self.stage(), "%s isn't from the step that is open" % v)
         need(v not in self.waiting(r["stage"]), "a fresh viewer has to look at %s first" % v)
-        yes(said)
         left = self.missing(v)
         need(not left or even_so, "%s still has faults. Show them to the person, and add --even-so only if they accept them:\n  - %s" % (v, "\n  - ".join(left)))
         self.state["approved"][r["stage"]] = {"version": v, "words": said, "accepted": left}

@@ -199,7 +199,9 @@ with tempfile.TemporaryDirectory() as d:
 
     # for other programs
     import tell
+    before = agree.files(d)
     d2 = tell.show("kite")
+    say(agree.files(d) == before, "show runs the slow checks and changes nothing")
     shot = d2["shots"][1]
     say(d2["ok"] and d2["format"] == 1 and d2["film"]["format"] == "youtube" and len(d2["steps"]) == 10 and d2["steps"][8]["state"] == "open" and d2["do"] == "edit" and d2["missing"], "show gives the ten steps and what is missing", d2)
     say(shot["picture"]["approved"] and shot["clip"]["sha"] == studio.sha(os.path.join(d, V)) and shot["tries"] and d2["picture"] == A, "and each shot's files, with their fingerprints", shot)

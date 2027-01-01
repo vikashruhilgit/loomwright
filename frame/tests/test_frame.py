@@ -178,7 +178,7 @@ with tempfile.TemporaryDirectory() as d:
     more = ["--even-so"] if j.missing(new) else []
     c, t = go("approve", "mug", new, "--words", "yes, that one", "--sha", "0" * 64, *more)
     say(c == 1 and "isn't the file the person saw" in t, "a yes to another file is refused", t)
-    c, t = go("approve", "mug", new, "--words", "yes, that one", "--sha", json.load(open("frame-work/mug/state.json"))["versions"][new]["sha"], *more)
+    c, t = go("approve", "mug", new, "--words", "yes, that one", "--sha", json.load(open("frame-work/mug/state.json"))["versions"][new]["sha"].upper(), *more)
     say(c == 0 and "finish" in go("next", "mug")[1], "a real yes moves on", t)
     say(go("finish", "mug")[0] == 0 and "DONE" in go("next", "mug")[1], "the finished photo is saved")
     with open("frame-work/mug/versions/%s.png" % new, "ab") as f:

@@ -717,7 +717,7 @@ def approve(p, thing, words, even_so=False, seen=""):
             stop("save a picture as %s, or a clip as %s, so it can be checked" % (", ".join(ENDS["picture"]), ", ".join(ENDS["clip"])))
         files = [thing]
     marks = {f: sha(full(f)) for f in files}
-    if seen and marks[files[0]] != seen.lower():
+    if seen and marks[files[0]] != seen.lower():                 # again, because the checks above can take a minute
         stop("%s changed just now, so it isn't the file the person saw" % files[0])
     more = {}
     if thing not in NAMES:
