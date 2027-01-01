@@ -52,7 +52,7 @@ What to give a fresh viewer: an AI that hasn't seen this work. Frame stops with 
 | `text` | The words to give it. Add nothing. Attach each `view`, in the order of `versions` |
 | `versions` | Each picture waiting: `id`, and the `file` and `sha` it was added with |
 | `view` | The picture to attach. It's the file itself if that is a PNG, JPEG or WebP of at most 2000 pixels along its longest side and 3.5 MB. If not, it's a copy that is. For a clip it's its moments in one picture, and `moments` is true |
-| `width`, `height`, `view_width`, `view_height`, `scale` | The size before and after. `scale` is 1 if nothing was made smaller. If it was, `text` tells the viewer so, and to say "unsure" about what is too small to see |
+| `width`, `height`, `view_width`, `view_height`, `scale` | The size before and after. For a clip, both are of the picture of its moments, not of the clip. `scale` is 1 if nothing was made smaller. If it was, `text` tells the viewer so, and to say "unsure" about what is too small to see |
 | `boxes` | Parts that were replaced, in the pixels of `view` |
 
 Save its JSON answer to a file, and keep it with `frame judge NAME ANSWER.json`. Copies stay beside the versions. They aren't versions, and are never approved.
