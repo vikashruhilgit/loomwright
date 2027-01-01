@@ -2,6 +2,10 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.3.1 — 2027-01-01
+
+The film guides hold more of what was learned by making real pictures: cropping references, when to attach a cut-out object, changing only the light, and how to check hands, cords, faces and every object in a new picture.
+
 ## 0.3.0 — 2027-01-01
 
 In a film, two checks can't be skipped any more.

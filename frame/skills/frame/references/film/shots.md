@@ -85,6 +85,15 @@ Before the person sees a new picture of a place, give this brief to a new agent,
 frame tool same_place brief PICTURE.png --room previz/rooms/NAME.json
 ```
 
+## Looking closely at a finished picture
+Do this on every version, before the person sees it.
+
+- **Every object, not only the changed part.** Compare each one with the approved picture.
+- **Hands:** measure a hand against the face of the same person. From the heel of the palm to the longest fingertip is about as long as from chin to hairline. A wrong size is a fail: make the picture again. Don't shrink or patch the hand, because the wrist and arm were drawn to fit it.
+- **Cords, straps and handles:** follow each one from end to end. It has to start somewhere, go over or under things in a way that's possible, and arrive somewhere. Where it passes behind something, it has to come out in line.
+- **Faces:** put both crops side by side at the same scale, and compare only faces turned the same way. A different angle looks like a different person.
+- **What changed:** measure two pictures only after decoding both the same way: the same tool, colour setting and size, both from their original files. A JPEG against a PNG, or a screenshot against a file, shows changes that aren't there. `frame same OLD NEW` opens both the same way.
+
 ## Your story's own facts
 - `previz/canon.json`: real sizes in cm, such as `{"cup": {"w": 8, "h": 6}}`. Optional.
 - `previz/style-groups.json`: which approved pictures share a look, for `measure_style`.
