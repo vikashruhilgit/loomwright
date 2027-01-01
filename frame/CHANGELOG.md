@@ -2,6 +2,17 @@
 
 Frame releases on its own: each release bumps `frame/.claude-plugin/plugin.json`, its entry in `.claude-plugin/marketplace.json` and this file together.
 
+## 0.4.0 — 2027-01-01
+
+New: Frame can ask an AI for the pictures and clips itself. Every time needs the person's yes. Grok's command-line tool is the first, and any other AI still works by hand.
+
+- `frame makers` lists the AIs, what each can do, and whether it's ready.
+- `frame make NAME --maker grok --count 3` makes the open step of a request, and each version remembers who made it. `frame send` makes one loose file.
+- A maker runs with an empty home folder, so the person's own instructions, skills, plugins and settings can't go along. Nothing is sent unless the maker shows that it sees none.
+- Attached pictures go under plain names, without the place and date a photo can carry.
+- `--json` gives other programs a clear answer, including whether anything left the computer.
+- New pictures have worked on the real Grok, six out of six. Clips, and changing a picture, have only been tried on a stand-in.
+
 ## 0.3.1 — 2027-01-01
 
 The film guides hold more of what was learned by making real pictures: cropping references, when to attach a cut-out object, changing only the light, and how to check hands, cords, faces and every object in a new picture.
