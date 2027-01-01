@@ -146,7 +146,7 @@ def settings(path):
         stop("%s, seconds: it's the shortest and longest the film may be, like \"60:80\", not %s" % (where, json.dumps(d.get("seconds"))))
     if isinstance(d.get("pace"), bool) or not isinstance(d.get("pace"), (int, float)):
         stop("%s, pace: it's how many words are said in a second, like 3, not %s" % (where, json.dumps(d.get("pace"))))
-    if d.get("quality") is not None and not (isinstance(d["quality"], str) and re.match(r"\w{1,12}$", d["quality"])):
+    if d.get("quality") is not None and not (isinstance(d["quality"], str) and re.fullmatch(r"\w{1,12}", d["quality"])):
         stop("%s, quality: it's one word, like \"720p\", not %s" % (where, json.dumps(d["quality"])))
     return d
 
@@ -808,7 +808,15 @@ def plan(p, a):
     return 0
 
 
+def one_quality(word):
+    """The word to keep, or None for 'none'."""
+    if word is not None and not re.fullmatch(r"\w{1,12}", word):
+        stop("a quality is one word, like 720p. What an AI can make: frame makers --json")
+    return None if word == "none" else word
+
+
 def new(a):
+    a.quality = one_quality(a.quality)
     if not re.match(r"[a-z0-9][a-z0-9-]*$", a.name):
         stop("a project's name is small letters, numbers and dashes")
     d = full("stories", a.name)
@@ -835,10 +843,8 @@ def new(a):
 
 def quality(p, word):
     """Shows or sets the one quality all the film's clips are made in. What is already made stays as it is."""
-    if word:
-        p.d["quality"] = None if word == "none" else word
-        if not re.match(r"\w{1,12}$", word):
-            stop("a quality is one word, like 720p. What an AI can make: frame makers --json")
+    if word is not None:
+        p.d["quality"] = one_quality(word)
         save(p.at("project.json"), p.d)
     print("ok    %s" % ("clips are made in %s" % p.d["quality"] if p.d.get("quality") else "no quality is chosen, so each clip is made in the best the AI offers"))
     return 0

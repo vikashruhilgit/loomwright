@@ -12,7 +12,7 @@ Every picture, clip, GIF and film. It's quick, so it can be asked often. Exit co
 | `name`, `type` | `photo`, `gif`, `clip` or `film`. `null` if it's too broken to tell |
 | `who` | Who acts next: `working` (the AI), `waiting` (the person), `done`, or `broken` |
 | `step`, `do` | Where it is, and a fixed word for what happens next, listed below |
-| `picture`, `picture_sha` | A picture to show for it, full size, and its `sha`, or `null`. If the file doesn't match the `sha`, it was swapped or edited: don't show it |
+| `picture`, `picture_sha` | A picture to show for it, full size, and its `sha`, or `null`. If the file doesn't match the `sha`, it was swapped or edited: don't show it. A film's `sha` is of the file as it is now |
 | `finished` | The finished file, as `file`, `sha` and `current`, or `null`. `current` is false if something has changed since it was made |
 | `changed` | When its own files last changed, in UTC |
 | `not_checked` | Slow checks that weren't run, because something changed since the last time. Until they are, `who` is `working` |
