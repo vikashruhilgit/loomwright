@@ -33,6 +33,7 @@ A whole film, from idea to finished:
 LOOK means a person should look. UNSURE means it couldn't be checked. Neither is a pass.
 """
 import argparse
+import json
 import os
 import shutil
 import sys
@@ -92,7 +93,8 @@ def main(argv=None):
             import send
             return send.main(argv[0], argv[1:])
         if "--json" in argv:
-            print('{"format": 1, "ok": false, "sent": false, "private": [], "stage": "setup", "why": "Something is missing. Run: frame doctor"}')
+            from answer import FORMAT
+            print(json.dumps({"format": FORMAT, "ok": False, "sent": False, "private": [], "stage": "setup", "why": "Something is missing. Run: frame doctor"}))
         print("Something is missing. Run: frame doctor", file=sys.stderr)
         return 2
     p = argparse.ArgumentParser(prog="frame", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

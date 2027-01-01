@@ -109,13 +109,19 @@ with tempfile.TemporaryDirectory() as d:
     for name, a in (("no yes", ("p.txt", "no.png")), ("a question", ("p.txt", "no.png", "--words", "is it private?")), ("a yes with a condition", ("p.txt", "no.png", "--words", "yes but make it blue")),
                     ("a file that's already there", ("p.txt", "full/a.png") + yes), ("an empty prompt", ("empty.txt", "no.png") + yes), ("no prompt", ("none.txt", "no.png") + yes),
                     ("a broken picture", ("p.txt", "no.png", "--with", "full/a.png") + yes), ("a secret that isn't a picture", ("p.txt", "no.png", "--with", "person-name/.grok/auth.json") + yes),
-                    ("a clip with no first picture", ("p.txt", "no.mp4") + yes), ("a picture with a length", ("p.txt", "no.png", "--seconds", "5") + yes), ("a kind nobody makes", ("p.txt", "no.gif") + yes), ("a shape it can't make", ("p.txt", "no.png", "--shape", "4:5") + yes)):
+                    ("a clip with no first picture", ("p.txt", "no.mp4") + yes), ("a picture with a length", ("p.txt", "no.png", "--seconds", "5") + yes), ("a kind nobody makes", ("p.txt", "no.gif") + yes),
+                    ("a clip of 0 seconds", ("p.txt", "no.mp4", "--start", "made.jpg", "--seconds", "0") + yes), ("a picture of 0 seconds", ("p.txt", "no.png", "--seconds", "0") + yes),
+                    ("an empty quality", ("p.txt", "no.mp4", "--start", "made.jpg", "--quality", "") + yes), ("an empty shape", ("p.txt", "no.png", "--shape", "") + yes), ("a shape it can't make", ("p.txt", "no.png", "--shape", "4:5") + yes)):
         c, o, s, e = go(*a)
         say(c == 1 and o.get("sent") is False and o.get("why") and not s, "nothing is sent with %s" % name, (o, s, e))
     c, o, s, e = go("p.txt", "no.png", *yes, env={"HOME": d})
     say(c == 1 and "signed in" in o.get("why", "") and not s, "nothing is sent without a login", (o, e))
 
     say(set(glob.glob("/tmp/frame-*")) <= before, "a stop leaves no folder behind", set(glob.glob("/tmp/frame-*")) - before)
+
+    r = subprocess.run([sys.executable, "-S", os.path.join(HERE, "bin", "frame"), "send", "p.txt", "no.png", "--json"], capture_output=True, text=True)      # -S: as if numpy and cv2 weren't installed
+    o = json.loads(r.stdout or "{}")
+    say(r.returncode == 2 and (o.get("format"), o.get("ok"), o.get("sent")) == (1, False, False) and "frame doctor" in o["why"], "a missing package is a clear answer too", (r.stdout, r.stderr[-300:]))
 
     # ---- one picture
     c, o, s, e = go("p.txt", "out/one.png", *yes)

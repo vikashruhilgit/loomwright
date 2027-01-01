@@ -34,10 +34,10 @@ import numpy as np
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from answer import FORMAT
 from common import Stop, clip_facts, need, picture, write_png
 from job import Job, yes
 
-FORMAT = 1           # goes up when the JSON changes in a way that could break its reader
 PICTURES, LONGEST_WAIT, MOST = (".png", ".jpg", ".jpeg", ".webp"), 600, 6
 MAKES = (".png", ".jpg", ".jpeg")
 HAND = {"id": "hand", "label": "By hand", "by_hand": True, "ready": True, "private": [], "can": {"picture": {}, "change": {}, "clip": {}}, "tried": ["picture", "change", "clip"]}
@@ -94,7 +94,7 @@ def check(m, want, out):
     clip = out.lower().endswith(".mp4")
     need(clip or out.lower().endswith(MAKES), "the file to make ends in .png, .jpg or .mp4")
     need(want["prompt"].strip(), "the prompt is empty")
-    need(clip or not (want["start"] or want["end"] or want["seconds"]), "a first picture, a last picture and seconds are for a clip, and %s is a picture" % out)
+    need(clip or not (want["start"] or want["end"] or want["seconds"] is not None), "a first picture, a last picture and seconds are for a clip, and %s is a picture" % out)
     need(not clip or want["start"], "a clip starts from an approved picture. Name it with --start")
     job = "clip" if clip else "change" if want["pictures"] else "picture"
     can = m.CAN.get(job)
@@ -102,8 +102,8 @@ def check(m, want, out):
     need(want["shape"] in can["shapes"], "%s can't make %s here. It can make: %s" % (m.LABEL, want["shape"], ", ".join(can["shapes"])))
     if clip:
         low, high = can["seconds"]
-        want["seconds"] = want["seconds"] or min(6, high)
-        want["quality"] = want["quality"] or can["quality"][-1]
+        want["seconds"] = min(6, high) if want["seconds"] is None else want["seconds"]      # 0 is a wrong length, not a missing one
+        want["quality"] = can["quality"][-1] if want["quality"] is None else want["quality"]
         need(low <= want["seconds"] <= high, "%s makes clips of %g to %g seconds" % (m.LABEL, low, high))
         need(want["quality"] in can["quality"], "%s makes clips in: %s" % (m.LABEL, ", ".join(can["quality"])))
         need(not want["end"] or can["last_frame"], "%s can't end a clip on a picture" % m.LABEL)
@@ -198,7 +198,7 @@ def send(a):
     m = maker(a.maker)
     need(os.path.isfile(a.rest[0]), "there is no prompt at %s" % a.rest[0])
     with open(a.rest[0], encoding="utf-8") as f:
-        want = {"prompt": f.read().strip(), "shape": a.shape or "16:9", "pictures": a.pictures, "start": a.start, "end": a.end, "seconds": a.seconds, "quality": a.quality}
+        want = {"prompt": f.read().strip(), "shape": "16:9" if a.shape is None else a.shape, "pictures": a.pictures, "start": a.start, "end": a.end, "seconds": a.seconds, "quality": a.quality}
     check(m, dict(want), a.rest[1])
     yes(a.words)
     return once(m, want, a.rest[1])
@@ -213,7 +213,7 @@ def near(shape, shapes):
 def make(a):
     """The open step of a request, from its own prompt. The request is read again for every one, because the person can change it meanwhile."""
     need(len(a.rest) == 1, "name one request. See: frame make --help")
-    need(not (a.pictures or a.start or a.end or a.seconds or a.shape), "the request already says what to make. Those are for frame send")
+    need(not (a.pictures or a.start or a.end or a.seconds is not None or a.shape is not None), "the request already says what to make. Those are for frame send")
     need(1 <= a.count <= MOST, "--count is 1 to %d" % MOST)
     j = Job(a.rest[0]).open()
     stage = j.stage()
