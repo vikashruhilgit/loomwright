@@ -42,8 +42,8 @@ def for_viewer(path, out):
     d = {"width": w, "height": h}
     if path.lower().endswith(OPENS) and max(w, h) <= LONGEST and os.path.getsize(path) <= HEAVIEST:
         return dict(d, view=path, view_width=w, view_height=h, scale=1)
-    for longest in (LONGEST, 1600, 1200, 800):
-        k = min(1, longest / max(w, h))
+    start = min(1, LONGEST / max(w, h))
+    for k in (start, start * .8, start * .6, start * .4, start * .2):        # each smaller than the last
         small = img if k == 1 else cv2.resize(img, (max(1, round(w * k)), max(1, round(h * k))), interpolation=cv2.INTER_AREA)
         for end, how in ((".png", []), (".jpg", [cv2.IMWRITE_JPEG_QUALITY, 95]), (".jpg", [cv2.IMWRITE_JPEG_QUALITY, 88])):
             ok, data = cv2.imencode(end, small, how)

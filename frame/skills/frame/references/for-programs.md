@@ -48,6 +48,7 @@ What to give a fresh viewer: an AI that hasn't seen this work. Frame stops with 
 
 | Field | Meaning |
 |---|---|
+| `ok`, `name`, `step` | `step` is the same as in `status` |
 | `text` | The words to give it. Add nothing. Attach each `view`, in the order of `versions` |
 | `versions` | Each picture waiting: `id`, and the `file` and `sha` it was added with |
 | `view` | The picture to attach. It's the file itself if that is a PNG, JPEG or WebP of at most 2000 pixels along its longest side and 3.5 MB. If not, it's a copy that is. For a clip it's its moments in one picture, and `moments` is true |

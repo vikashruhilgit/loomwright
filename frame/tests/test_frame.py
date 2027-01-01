@@ -117,6 +117,17 @@ with tempfile.TemporaryDirectory() as d:
         r = pics.for_viewer(f, f[:-4] + "-view")
         say(r["view"] != f and r["view"].endswith((".png", ".jpg")) and os.path.getsize(r["view"]) <= pics.HEAVIEST and cv2.imread(r["view"]).shape[:2] == size == (r["view_height"], r["view_width"]) and r["scale"] == k,
             "a viewer can open a copy of %s" % f, (r, os.path.getsize(r["view"])))
+    whole = pics.HEAVIEST
+    pics.HEAVIEST = 300_000
+    r = pics.for_viewer("heavy.png", "lighter-view")
+    say(os.path.getsize(r["view"]) <= 300_000 and r["view_width"] < 1920 and r["scale"] < 1, "a copy that is still too heavy is made smaller again", r)
+    pics.HEAVIEST = 10
+    try:
+        r = pics.for_viewer("heavy.png", "never-view")
+    except job.Stop as e:
+        r = str(e)
+    pics.HEAVIEST = whole
+    say("small enough" in str(r) and not [f for f in os.listdir(".") if f.startswith("never-view")], "if none is small enough it says so, and leaves no copy", r)
     say(pics.smaller("401,201,100,51", .5) == "200,100,51,26", "a replaced part is pointed at in the copy's own pixels", pics.smaller("401,201,100,51", .5))
     y = ["yes", "seen"]
     good = {"m1": ["yes", "it is red"], "m2": y, "m3": y, "n1": y, "extra": []}
