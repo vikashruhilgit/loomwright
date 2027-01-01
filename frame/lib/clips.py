@@ -14,7 +14,7 @@ from common import Stop, clip_facts, frames, is_clip, need, picture, run, say, s
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SAME_FACE = 0.55     # one face through a clip stayed within 0.52; different people started at 0.55. Measured 2027-01-01, 4 clips and 12 stills
-COLOURS = 0.015      # share of the picture that suddenly takes on another colour. It also has to be 8 times the usual change: 8 real clips reached 6, a faulty one 37
+COLOURS = 0.015      # share of the picture that suddenly takes on another colour. It also has to be 4 times the clip's busier moments: 9 real clips reached 3.1, a made-up fault 4.9
 GIF_RATES = (25, 20, 12.5, 10)        # a GIF counts in hundredths of a second, so only these play at the right speed
 
 
@@ -49,7 +49,7 @@ def face_drift(all_, fps):
             write_png(ps[-1], all_[i])
         got = faces(ps)
     if got is None:
-        return "UNSURE", "this computer can't compare faces. Look at the first and last face side by side"
+        return "note", "this computer can't compare faces. If someone is in it, look at the first and last face side by side"
     first = [f for f in got[0] if f["box"][2] >= 48]
     if not first:
         return ("UNSURE", "the faces are too small to compare") if any(got) else None
@@ -95,7 +95,7 @@ def steady(path, still=None, camera="still", most=None):
 
     def tell(kind, text):
         say(kind, text)
-        if kind != "ok":
+        if kind not in ("ok", "note"):                           # a note is about this computer, not a fault in the clip
             found.append(text)
     say("ok", "%dx%d, %.2f s, %.4g frames a second, %s" % (f["w"], f["h"], f["seconds"], f["fps"], "with sound" if f["sound"] else "no sound"))
     if most and abs(f["seconds"] - most) > max(0.6, 0.25 * most):
@@ -130,7 +130,7 @@ def steady(path, still=None, camera="still", most=None):
     blink = [i for i in range(1, len(light) - 1) if (light[i] - light[i - 1]) * (light[i] - light[i + 1]) > 0 and min(abs(light[i] - light[i - 1]), abs(light[i] - light[i + 1])) > 3]
     tell("LOOK" if blink else "ok", "the light flickers at " + ", ".join("%.2f s" % (i / f["fps"]) for i in blink[:5]) if blink else "the light is steady")
     far = recolour(all_)
-    odd = np.flatnonzero(far > max(COLOURS, 8 * float(np.median(far))))
+    odd = np.flatnonzero(far > max(COLOURS, 4 * float(np.percentile(far, 85))))
     if len(odd) and not jump:
         tell("LOOK", "a colour changes suddenly at %.2f s. Something may have turned another colour" % ((odd[0] + 2) / f["fps"]))
     if camera == "still" and not jump:

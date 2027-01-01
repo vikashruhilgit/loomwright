@@ -201,6 +201,10 @@ with tempfile.TemporaryDirectory() as d:
         c, t = go("clip", n + ".mp4")
         say(c == 1 and word in t, "found in a clip: " + word, t)
     say("isn't the approved still" in go("clip", "sway.mp4", "--still", "b.png")[1], "a clip that starts from another picture is found")
+    real, clips.faces = clips.faces, lambda ps: None
+    c, t = go("clip", "sway.mp4", "--still", "first.png")
+    clips.faces = real
+    say(c == 0 and "can't compare faces" in t, "a computer that can't compare faces says so, and doesn't blame the clip", t)
     green = [f.copy() for f in sway]
     for i in range(50, 60):
         green[i][(green[i][..., 2] > 200) & (green[i][..., 0] < 80)] = (40, 200, 40)
