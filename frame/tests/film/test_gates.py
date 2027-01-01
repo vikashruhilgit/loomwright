@@ -235,6 +235,7 @@ with tempfile.TemporaryDirectory() as d:
     put("stories/kite/project.json", dict(good, seconds="5.5:9"))
     say(not go("next", "kite")[1], "half a second is fine")
 
+os.environ.pop("FRAME_PROJECT", None)                       # its folder is gone now
 r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "bin", "frame"), "tool", "stagee"], capture_output=True, text=True)
 say(r.returncode == 1 and "no tool called stagee" in r.stderr and "stage " in r.stdout, "a tool that doesn't exist is named, with the ones that do", r)
 r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "bin", "frame"), "tool"], capture_output=True, text=True)

@@ -8,6 +8,7 @@ Other programs can read what Frame knows.
 
 - `frame status --json` and `frame show NAME --json`. How to read them: `skills/frame/references/for-programs.md`.
 - `frame status` lists films too, and one broken project no longer stops the rest.
+- `FRAME_PROJECT` names the folder for requests too, not only for films.
 - `--sha` on both `approve` commands refuses a file that isn't the one the person saw.
 
 ## 0.4.0 — 2027-01-01

@@ -31,6 +31,7 @@ A whole film, from idea to finished:
   frame film doctor
   frame tool [NAME ...]                       the tools a film uses. Without a name, lists them
 
+Everything is kept in the folder you run it from, or in FRAME_PROJECT if that is set.
 LOOK means a person should look. UNSURE means it couldn't be checked. Neither is a pass.
 """
 import argparse
@@ -87,6 +88,15 @@ def has(name):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
+    if os.environ.get("FRAME_PROJECT"):                           # one rule for requests and films: everything is in this folder
+        where = os.path.abspath(os.environ["FRAME_PROJECT"])
+        if not os.path.isdir(where):
+            if "--json" in argv:
+                print(json.dumps({"format": 1, "ok": False, "sent": False, "private": [], "error": "FRAME_PROJECT isn't a folder", "stage": "setup", "why": "FRAME_PROJECT isn't a folder"}))
+            print("Stopped: FRAME_PROJECT isn't a folder: %s" % where, file=sys.stderr)
+            return 1
+        os.environ["FRAME_PROJECT"] = where
+        os.chdir(where)
     if argv and argv[0] in ("film", "tool"):
         return film(argv)
     if argv and argv[0] in ("send", "make", "makers"):
